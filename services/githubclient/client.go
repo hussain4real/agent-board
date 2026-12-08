@@ -115,6 +115,17 @@ func (c *Client) apiBase() string {
 	return DefaultAPIBaseURL
 }
 
+// WithToken returns a shallow copy of Client configured with token when non-empty.
+func (c *Client) WithToken(token string) *Client {
+	clean := strings.TrimSpace(token)
+	if c == nil || clean == "" {
+		return c
+	}
+	clone := *c
+	clone.Token = clean
+	return &clone
+}
+
 func (c *Client) PostIssueComment(ctx context.Context, repo string, issueNumber int64, body string) (int64, error) {
 	if c == nil || strings.TrimSpace(c.Token) == "" {
 		return 0, errors.New("githubclient: GITHUB_TOKEN is not configured")

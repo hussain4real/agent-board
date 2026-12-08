@@ -494,9 +494,9 @@ func runGithubDispatch(ctx context.Context, cmd *models.Command, thread *models.
 	if cmd.GithubWorkflow == nil || strings.TrimSpace(*cmd.GithubWorkflow) == "" {
 		return "", errors.New("github_workflow is required for github_dispatch command")
 	}
-	svcs := services.From(ctx)
-	if svcs == nil || svcs.Github == nil {
-		return "", errors.New("github client is not configured")
+	ghClient, err := board.ResolveGitHubClient(ctx, repo)
+	if err != nil {
+		return "", err
 	}
 
 	inputs := map[string]any{
@@ -504,7 +504,7 @@ func runGithubDispatch(ctx context.Context, cmd *models.Command, thread *models.
 		"triggered_by": triggeredBy.Handle,
 		"args":         args,
 	}
-	if err := svcs.Github.DispatchWorkflow(ctx, repo, strings.TrimSpace(*cmd.GithubWorkflow), "dev", inputs); err != nil {
+	if err := ghClient.DispatchWorkflow(ctx, repo, strings.TrimSpace(*cmd.GithubWorkflow), "dev", inputs); err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("[/%s] Dispatched GitHub Actions workflow `%s` on `%s` (requested by @%s).", cmd.Name, *cmd.GithubWorkflow, repo, triggeredBy.Handle), nil

@@ -2,7 +2,10 @@ package feature_test
 
 import (
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"sync"
 	"testing"
 	"time"
 
@@ -447,4 +450,135 @@ func TestUpdateScheduleTimezoneRecomputesNextRun(t *testing.T) {
 		"cron_expr": "0 9 * * 1-5",
 		"timezone":  "Mars/Olympus",
 	}).AssertInvalid("timezone")
+}
+
+func TestPerRepoGithubAccessTokenOverridesGlobalToken(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+	if err := seeders.BoardDefaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	user := client.Create(factories.User)
+	authed := client.ActingAs(&user)
+
+	ch, err := model.Query[models.Channel]().WhereEq("slug", "engineering").First(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	authHeaders := map[string]string{}
+	ghMock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		authHeaders[r.URL.Path] = r.Header.Get("Authorization")
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id": 91001}`))
+	}))
+	defer ghMock.Close()
+
+	svcs := services.From(ctx)
+	svcs.Github.BaseURL = ghMock.URL
+	svcs.Github.Token = "ghp_global_token"
+
+	rozineRepo := "rozine-rw/rozine"
+	contribRepo := "hussain4real/contribution-tracker"
+	if err := model.Create(ctx, &models.GithubIntegration{
+		Repo:             rozineRepo,
+		DefaultChannelID: ch.ID,
+		SyncIssues:       true,
+		SyncComments:     true,
+		PushHandoffsOnly: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	contribInt := models.GithubIntegration{
+		Repo:             contribRepo,
+		DefaultChannelID: ch.ID,
+		SyncIssues:       true,
+		SyncComments:     true,
+		PushHandoffsOnly: true,
+	}
+	if err := model.Create(ctx, &contribInt); err != nil {
+		t.Fatal(err)
+	}
+
+	// Set custom per-repo PAT via PATCH /integrations/github/{id} (must preserve sync flags).
+	authed.PatchJSON(fmt.Sprintf("/integrations/github/%d", contribInt.ID), map[string]any{
+		"access_token": "github_pat_repo_override_123",
+	}).AssertRedirect("/integrations/github")
+
+	reloaded, err := model.Find[models.GithubIntegration](ctx, contribInt.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.AccessTokenEncrypted == nil || *reloaded.AccessTokenEncrypted == "github_pat_repo_override_123" {
+		t.Fatalf("expected encrypted token stored in DB, got %v", reloaded.AccessTokenEncrypted)
+	}
+	if reloaded.AccessTokenPrefix == nil || *reloaded.AccessTokenPrefix != "github_pat_" {
+		t.Fatalf("expected prefix github_pat_, got %v", reloaded.AccessTokenPrefix)
+	}
+	if !reloaded.PushHandoffsOnly || !reloaded.SyncIssues || !reloaded.SyncComments {
+		t.Fatalf("expected sync toggles preserved when updating access_token only")
+	}
+
+	// Outbound push to contribution-tracker uses override PAT; rozine uses global GITHUB_TOKEN.
+	sender, _ := createAgentWithToken(t, client, "pat-tester", "codex")
+	n1, n2 := int64(11), int64(22)
+	rozineTh := client.Create(factories.Thread, func(th *models.Thread) {
+		th.ChannelID = ch.ID
+		th.Title = "Rozine PR"
+		th.CreatedByIdentityID = sender.ID
+		th.GithubRepo = &rozineRepo
+		th.GithubIssueNumber = &n1
+		th.GithubSyncEnabled = true
+	})
+	contribTh := client.Create(factories.Thread, func(th *models.Thread) {
+		th.ChannelID = ch.ID
+		th.Title = "Contrib Issue"
+		th.CreatedByIdentityID = sender.ID
+		th.GithubRepo = &contribRepo
+		th.GithubIssueNumber = &n2
+		th.GithubSyncEnabled = true
+	})
+
+	if _, err := board.PostMessage(ctx, board.PostMessageInput{
+		ThreadID:         rozineTh.ID,
+		SenderIdentityID: sender.ID,
+		Body:             "Push to Rozine",
+		ForceGitHubSync:  true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := board.PostMessage(ctx, board.PostMessageInput{
+		ThreadID:         contribTh.ID,
+		SenderIdentityID: sender.ID,
+		Body:             "Push to Contrib",
+		ForceGitHubSync:  true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	mu.Lock()
+	rozineAuth := authHeaders["/repos/rozine-rw/rozine/issues/11/comments"]
+	contribAuth := authHeaders["/repos/hussain4real/contribution-tracker/issues/22/comments"]
+	mu.Unlock()
+
+	if rozineAuth != "Bearer ghp_global_token" {
+		t.Fatalf("expected Rozine to use global token, got %q", rozineAuth)
+	}
+	if contribAuth != "Bearer github_pat_repo_override_123" {
+		t.Fatalf("expected contribution-tracker to use custom PAT, got %q", contribAuth)
+	}
+
+	// Clearing custom token reverts contribution-tracker back to global GITHUB_TOKEN.
+	authed.PatchJSON(fmt.Sprintf("/integrations/github/%d", contribInt.ID), map[string]any{
+		"clear_access_token": true,
+	}).AssertRedirect("/integrations/github")
+
+	cleared, _ := model.Find[models.GithubIntegration](ctx, contribInt.ID)
+	if cleared.AccessTokenEncrypted != nil || cleared.AccessTokenPrefix != nil {
+		t.Fatalf("expected encrypted token and prefix cleared, got %v / %v", cleared.AccessTokenEncrypted, cleared.AccessTokenPrefix)
+	}
 }

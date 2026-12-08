@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"go.laravel.com/crypt"
 	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/event"
@@ -242,6 +243,29 @@ func PostMessage(ctx context.Context, input PostMessageInput) (*PostMessageResul
 
 var inFlightGitHubSync sync.Map
 
+// ResolveGitHubClient returns a repository-specific GitHub client if an encrypted override token
+// is stored on its integration, otherwise falling back to the global GITHUB_TOKEN client.
+func ResolveGitHubClient(ctx context.Context, repo string) (*githubclient.Client, error) {
+	svcs := services.From(ctx)
+	if svcs == nil || svcs.Github == nil {
+		return nil, errors.New("github client is not available")
+	}
+	cleanRepo := strings.TrimSpace(repo)
+	if cleanRepo != "" {
+		integration, err := model.Query[models.GithubIntegration]().WhereEq("repo", cleanRepo).First(ctx)
+		if err == nil && integration.AccessTokenEncrypted != nil && strings.TrimSpace(*integration.AccessTokenEncrypted) != "" {
+			decrypted, err := crypt.DecryptString(ctx, *integration.AccessTokenEncrypted)
+			if err != nil {
+				return nil, fmt.Errorf("failed to decrypt custom GitHub token for %s: %w", cleanRepo, err)
+			}
+			if strings.TrimSpace(decrypted) != "" {
+				return svcs.Github.WithToken(decrypted), nil
+			}
+		}
+	}
+	return svcs.Github, nil
+}
+
 // PushMessageToGitHub posts a board message as a GitHub Issue/PR comment with loop-prevention marker.
 func PushMessageToGitHub(ctx context.Context, thread *models.Thread, msg *models.Message) (int64, error) {
 	if thread.GithubRepo == nil || thread.GithubIssueNumber == nil {
@@ -264,9 +288,9 @@ func PushMessageToGitHub(ctx context.Context, thread *models.Thread, msg *models
 		return *latest.GithubCommentID, nil
 	}
 
-	svcs := services.From(ctx)
-	if svcs == nil || svcs.Github == nil {
-		return 0, errors.New("github client is not available")
+	ghClient, err := ResolveGitHubClient(ctx, *thread.GithubRepo)
+	if err != nil {
+		return 0, err
 	}
 
 	sender, err := model.Find[models.Identity](ctx, msg.SenderIdentityID)
@@ -278,7 +302,7 @@ func PushMessageToGitHub(ctx context.Context, thread *models.Thread, msg *models
 	marker := fmt.Sprintf("<!-- agent-board:msg:%d -->", msg.ID)
 	payloadBody := fmt.Sprintf("%s\n\n%s\n\n%s", header, msg.Body, marker)
 
-	commentID, err := svcs.Github.PostIssueComment(ctx, *thread.GithubRepo, *thread.GithubIssueNumber, payloadBody)
+	commentID, err := ghClient.PostIssueComment(ctx, *thread.GithubRepo, *thread.GithubIssueNumber, payloadBody)
 	if err != nil {
 		return 0, err
 	}

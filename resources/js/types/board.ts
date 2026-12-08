@@ -131,6 +131,7 @@ export interface GithubIntegration {
     id: number;
     repo: string;
     default_channel_id: number;
+    access_token_prefix: string | null;
     sync_issues: boolean;
     sync_comments: boolean;
     push_handoffs_only: boolean;

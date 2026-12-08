@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"go.laravel.com/crypt"
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
@@ -859,6 +860,7 @@ type createGithubIntegrationForm struct {
 	Repo             string `json:"repo"`
 	DefaultChannelID int64  `json:"default_channel_id"`
 	WebhookSecret    string `json:"webhook_secret"`
+	AccessToken      string `json:"access_token"`
 	SyncIssues       bool   `json:"sync_issues"`
 	SyncComments     bool   `json:"sync_comments"`
 	PushHandoffsOnly bool   `json:"push_handoffs_only"`
@@ -881,13 +883,25 @@ func CreateGithubIntegration(r *web.Request) *web.Response {
 		v := strings.TrimSpace(form.WebhookSecret)
 		secret = &v
 	}
+	var tokenEnc, tokenPrefix *string
+	if cleanToken := strings.TrimSpace(form.AccessToken); cleanToken != "" {
+		enc, err := crypt.EncryptString(r, cleanToken)
+		if err != nil {
+			return web.Fail(err)
+		}
+		pref := models.GitHubTokenPrefix(cleanToken)
+		tokenEnc = &enc
+		tokenPrefix = &pref
+	}
 	integration := models.GithubIntegration{
-		Repo:             strings.TrimSpace(form.Repo),
-		DefaultChannelID: form.DefaultChannelID,
-		WebhookSecret:    secret,
-		SyncIssues:       form.SyncIssues,
-		SyncComments:     form.SyncComments,
-		PushHandoffsOnly: form.PushHandoffsOnly,
+		Repo:                 strings.TrimSpace(form.Repo),
+		DefaultChannelID:     form.DefaultChannelID,
+		WebhookSecret:        secret,
+		AccessTokenEncrypted: tokenEnc,
+		AccessTokenPrefix:    tokenPrefix,
+		SyncIssues:           form.SyncIssues,
+		SyncComments:         form.SyncComments,
+		PushHandoffsOnly:     form.PushHandoffsOnly,
 	}
 	if err := model.Create(r, &integration); err != nil {
 		if db.IsUniqueViolation(err) {
@@ -900,9 +914,11 @@ func CreateGithubIntegration(r *web.Request) *web.Response {
 }
 
 type updateGithubIntegrationForm struct {
-	SyncIssues       bool `json:"sync_issues"`
-	SyncComments     bool `json:"sync_comments"`
-	PushHandoffsOnly bool `json:"push_handoffs_only"`
+	SyncIssues       *bool  `json:"sync_issues"`
+	SyncComments     *bool  `json:"sync_comments"`
+	PushHandoffsOnly *bool  `json:"push_handoffs_only"`
+	AccessToken      string `json:"access_token"`
+	ClearAccessToken bool   `json:"clear_access_token"`
 }
 
 func UpdateGithubIntegration(r *web.Request) *web.Response {
@@ -914,12 +930,37 @@ func UpdateGithubIntegration(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	if err := model.Update(r, &integration, db.Values{
-		"sync_issues":        form.SyncIssues,
-		"sync_comments":      form.SyncComments,
-		"push_handoffs_only": form.PushHandoffsOnly,
-	}); err != nil {
-		return web.Fail(err)
+	updates := db.Values{}
+	if form.SyncIssues != nil {
+		updates["sync_issues"] = *form.SyncIssues
+	}
+	if form.SyncComments != nil {
+		updates["sync_comments"] = *form.SyncComments
+	}
+	if form.PushHandoffsOnly != nil {
+		updates["push_handoffs_only"] = *form.PushHandoffsOnly
+	}
+	if form.ClearAccessToken {
+		updates["access_token_encrypted"] = nil
+		updates["access_token_prefix"] = nil
+	} else if cleanToken := strings.TrimSpace(form.AccessToken); cleanToken != "" {
+		enc, err := crypt.EncryptString(r, cleanToken)
+		if err != nil {
+			return web.Fail(err)
+		}
+		updates["access_token_encrypted"] = enc
+		updates["access_token_prefix"] = models.GitHubTokenPrefix(cleanToken)
+	}
+
+	if len(updates) > 0 {
+		if err := model.Update(r, &integration, updates); err != nil {
+			return web.Fail(err)
+		}
+	}
+	if form.ClearAccessToken {
+		inertia.Flash(r, "success", fmt.Sprintf("Reverted %s to default GITHUB_TOKEN", integration.Repo))
+	} else if strings.TrimSpace(form.AccessToken) != "" {
+		inertia.Flash(r, "success", fmt.Sprintf("Saved custom GitHub token for %s", integration.Repo))
 	}
 	return web.Redirect("/integrations/github")
 }
