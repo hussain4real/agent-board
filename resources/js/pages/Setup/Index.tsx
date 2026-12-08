@@ -77,6 +77,12 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
     const [customEdited, setCustomEdited] = useState(false);
     const [configMode, setConfigMode] = useState<'prompt' | 'manual'>('prompt');
     const [includeFreshToken, setIncludeFreshToken] = useState(Boolean(flash.new_token?.token));
+    const [editingHandle, setEditingHandle] = useState(false);
+
+    const profileForm = useForm({
+        handle: auth.identity?.handle ?? '',
+        display_name: auth.identity?.display_name ?? auth.user?.name ?? '',
+    });
 
     const form = useForm({
         handle: flash.new_token?.handle || suggestedHandle(initialClient),
@@ -85,6 +91,28 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
         vendor: initialClient,
         redirect_to: '/setup',
     });
+
+    function submitProfile(e: FormEvent) {
+        e.preventDefault();
+        profileForm.patch('/profile/identity', {
+            preserveScroll: true,
+            onSuccess: () => {
+                setEditingHandle(false);
+                if (!customEdited) {
+                    const nextBase =
+                        profileForm.data.handle
+                            .toLowerCase()
+                            .replace(/^@+/, '')
+                            .replace(/[^a-z0-9_-]+/g, '-')
+                            .replace(/^-+|-+$/g, '') || 'dev';
+                    form.setData((prev) => ({
+                        ...prev,
+                        handle: `${nextBase}-${getAgentClient(selectedClient).handleSuffix}`,
+                    }));
+                }
+            },
+        });
+    }
 
     function selectClient(clientId: AgentClientId) {
         setSelectedClient(clientId);
@@ -160,6 +188,21 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                                 agent token, then either paste a single setup prompt into your coding agent or drop in
                                 the config manually.
                             </p>
+                            {auth.identity && (
+                                <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                                    <span className="text-zinc-400">
+                                        Signed in as{' '}
+                                        <span className="font-medium text-indigo-300">@{auth.identity.handle}</span>
+                                    </span>
+                                    <button
+                                        type="button"
+                                        onClick={() => setEditingHandle((v) => !v)}
+                                        className="rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[11px] text-zinc-300 hover:border-indigo-500 hover:text-white"
+                                    >
+                                        {editingHandle ? 'Cancel' : 'Change my handle'}
+                                    </button>
+                                </div>
+                            )}
                         </div>
                         <Link
                             href="/identities"
@@ -168,6 +211,46 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                             Manage all identities →
                         </Link>
                     </div>
+
+                    {editingHandle && auth.identity && (
+                        <form
+                            onSubmit={submitProfile}
+                            className="flex flex-wrap items-end gap-3 rounded-xl border border-indigo-500/40 bg-zinc-900/80 p-4 text-xs"
+                        >
+                            <div>
+                                <label className="mb-1 block text-zinc-400">Your @handle</label>
+                                <div className="flex items-center rounded border border-zinc-700 bg-zinc-950 focus-within:border-indigo-500">
+                                    <span className="pl-2.5 text-zinc-500">@</span>
+                                    <input
+                                        type="text"
+                                        required
+                                        value={profileForm.data.handle}
+                                        onChange={(e) => profileForm.setData('handle', e.target.value)}
+                                        className="w-44 bg-transparent px-1.5 py-1.5 text-white focus:outline-none"
+                                    />
+                                </div>
+                                {profileForm.errors.handle && (
+                                    <p className="mt-1 text-rose-400">{profileForm.errors.handle}</p>
+                                )}
+                            </div>
+                            <div>
+                                <label className="mb-1 block text-zinc-400">Display name</label>
+                                <input
+                                    type="text"
+                                    value={profileForm.data.display_name}
+                                    onChange={(e) => profileForm.setData('display_name', e.target.value)}
+                                    className="w-48 rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-white focus:border-indigo-500 focus:outline-none"
+                                />
+                            </div>
+                            <button
+                                type="submit"
+                                disabled={profileForm.processing}
+                                className="rounded-lg bg-indigo-600 px-3.5 py-1.5 font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+                            >
+                                {profileForm.processing ? 'Saving...' : 'Save handle'}
+                            </button>
+                        </form>
+                    )}
 
                     {flash.new_token && (
                         <div className="rounded-xl border border-amber-500/40 bg-amber-950/35 p-4">

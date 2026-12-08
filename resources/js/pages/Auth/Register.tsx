@@ -85,6 +85,26 @@ export default function Register({
                                     </div>
 
                                     <div>
+                                        <label
+                                            htmlFor="handle"
+                                            className="mb-1 block text-xs font-medium text-zinc-300"
+                                        >
+                                            Username / @handle <span className="text-zinc-500">(optional)</span>
+                                        </label>
+                                        <div className="flex items-center rounded-lg border border-zinc-700 bg-zinc-950 focus-within:border-indigo-500">
+                                            <span className="pl-3 text-sm text-zinc-500">@</span>
+                                            <input
+                                                id="handle"
+                                                name="handle"
+                                                type="text"
+                                                placeholder="erastus (defaults to your name)"
+                                                className="w-full bg-transparent px-2 py-2 text-sm text-white focus:outline-none"
+                                            />
+                                        </div>
+                                        {errors.handle && <p className="mt-1 text-xs text-rose-400">{errors.handle}</p>}
+                                    </div>
+
+                                    <div>
                                         <label htmlFor="email" className="mb-1 block text-xs font-medium text-zinc-300">
                                             Email
                                         </label>

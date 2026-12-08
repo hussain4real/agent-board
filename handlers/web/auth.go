@@ -71,6 +71,7 @@ func ShowRegister(r *web.Request) *web.Response {
 
 type registerForm struct {
 	Name                 string `json:"name"`
+	Handle               string `json:"handle"`
 	Email                string `json:"email"`
 	Password             string `json:"password"`
 	PasswordConfirmation string `json:"password_confirmation"`
@@ -80,6 +81,7 @@ type registerForm struct {
 func (f *registerForm) Rules() validation.Rules {
 	return validation.For(f,
 		rule.Field(&f.Name, rule.Required, rule.Max(120)),
+		rule.Field(&f.Handle, rule.Max(40)),
 		rule.Field(&f.Email, rule.Required, rule.Email, rule.Unique("users", "email")),
 		rule.Field(&f.Password, rule.Required, rule.Min(8), rule.Same(&f.PasswordConfirmation)),
 	)
@@ -123,7 +125,7 @@ func Register(r *web.Request) *web.Response {
 	if err := seeders.BoardDefaults(r); err != nil {
 		return web.Fail(err)
 	}
-	if _, err := models.EnsureHumanIdentity(r, &user); err != nil {
+	if _, err := models.EnsureHumanIdentityWithPreferredHandle(r, &user, form.Handle); err != nil {
 		return web.Fail(err)
 	}
 	if err := auth.Login(r, &user, true); err != nil {

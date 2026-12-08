@@ -65,3 +65,75 @@ func TestSetupGuideRendersAndSupportsIdentityMintRedirect(t *testing.T) {
 		"redirect_to":  {"https://evil.example"},
 	}).AssertRedirect("/identities")
 }
+
+func TestRegisterUsesNameOrChosenHandleInsteadOfEmail(t *testing.T) {
+	client := tests.New(t)
+
+	// Registration with no explicit handle defaults to the user's name (not email).
+	client.Post("/register", url.Values{
+		"name":                  {"Erastus Kim"},
+		"email":                 {"random123@gmail.com"},
+		"password":              {"secret1234"},
+		"password_confirmation": {"secret1234"},
+	}).AssertRedirect("/")
+
+	client.AssertDatabaseHas("identities", db.Values{
+		"handle": "erastus-kim",
+		"kind":   "human",
+	})
+
+	// Registration with an explicit handle uses that chosen handle.
+	client.Post("/logout", nil)
+	client.Post("/register", url.Values{
+		"name":                  {"Aminu Hussain"},
+		"handle":                {"@Amisha"},
+		"email":                 {"someone@gmail.com"},
+		"password":              {"secret1234"},
+		"password_confirmation": {"secret1234"},
+	}).AssertRedirect("/")
+
+	client.AssertDatabaseHas("identities", db.Values{
+		"handle": "amisha",
+		"kind":   "human",
+	})
+}
+
+func TestUpdateOwnIdentityHandle(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+
+	user := client.Create(factories.User)
+	authed := client.ActingAs(&user)
+
+	// Trigger creation of user's human identity first.
+	authed.Get("/setup").AssertOK()
+
+	other := models.Identity{
+		Handle:      "taken-handle",
+		DisplayName: "Taken",
+		Kind:        "agent",
+		Vendor:      "codex",
+		Status:      "offline",
+		Metadata:    "{}",
+	}
+	if err := model.Create(ctx, &other); err != nil {
+		t.Fatal(err)
+	}
+
+	// Attempting to rename to an already-taken handle returns validation error.
+	authed.PatchJSON("/profile/identity", map[string]any{
+		"handle": "taken-handle",
+	}).AssertInvalid("handle")
+
+	// Valid rename updates the signed-in user's human identity.
+	authed.PatchJSON("/profile/identity", map[string]any{
+		"handle":       "amisha",
+		"display_name": "Aminu Hussain",
+	}).AssertRedirect("/setup")
+
+	client.AssertDatabaseHas("identities", db.Values{
+		"user_id":      user.ID,
+		"handle":       "amisha",
+		"display_name": "Aminu Hussain",
+	})
+}

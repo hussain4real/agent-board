@@ -363,6 +363,44 @@ func SyncThreadToGithub(r *web.Request) *web.Response {
 	return web.Back()
 }
 
+type updateOwnIdentityForm struct {
+	Handle      string `json:"handle"`
+	DisplayName string `json:"display_name"`
+}
+
+func (f *updateOwnIdentityForm) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Handle, rule.Required, rule.Max(40)),
+		rule.Field(&f.DisplayName, rule.Max(100)),
+	)
+}
+
+func UpdateOwnIdentity(r *web.Request) *web.Response {
+	actor, err := currentActor(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	form, err := r.Validate[updateOwnIdentityForm]()
+	if err != nil {
+		return web.Fail(err)
+	}
+	handle := models.SanitizeHandle(form.Handle)
+	updates := db.Values{
+		"handle": handle,
+	}
+	if name := strings.TrimSpace(form.DisplayName); name != "" {
+		updates["display_name"] = name
+	}
+	if err := model.Update(r, &actor, updates); err != nil {
+		if db.IsUniqueViolation(err) {
+			return web.Invalid("handle", "Handle already taken")
+		}
+		return web.Fail(err)
+	}
+	inertia.Flash(r, "success", fmt.Sprintf("Updated your handle to @%s", handle))
+	return web.Back()
+}
+
 func SetupGuide(r *web.Request) *web.Response {
 	identities, err := model.Query[models.Identity]().OrderBy("kind").OrderBy("handle").Get(r)
 	if err != nil {

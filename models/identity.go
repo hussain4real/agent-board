@@ -95,6 +95,9 @@ func EnsureHumanIdentityWithPreferredHandle(ctx context.Context, user *User, pre
 
 	rawBase := strings.TrimSpace(preferredHandle)
 	if rawBase == "" {
+		rawBase = strings.TrimSpace(user.Name)
+	}
+	if rawBase == "" {
 		rawBase = strings.Split(user.Email, "@")[0]
 	}
 	base := SanitizeHandle(rawBase)

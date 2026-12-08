@@ -41,9 +41,21 @@ interface Props {
 
 export default function IdentitiesIndex({ allIdentities, appUrl }: Props) {
     const page = usePage<SharedPageProps>();
-    const { sidebar } = page.props;
+    const { auth, sidebar } = page.props;
     const flash = (page.flash ?? {}) as FlashData;
     const channelSlugs = sidebar.channels.map((c) => c.slug);
+
+    const profileForm = useForm({
+        handle: auth.identity?.handle ?? '',
+        display_name: auth.identity?.display_name ?? auth.user?.name ?? '',
+    });
+
+    function submitProfile(e: FormEvent) {
+        e.preventDefault();
+        profileForm.patch('/profile/identity', {
+            preserveScroll: true,
+        });
+    }
 
     const form = useForm({
         handle: '',
@@ -124,6 +136,59 @@ export default function IdentitiesIndex({ allIdentities, appUrl }: Props) {
                             {flash.new_token.token}
                         </pre>
                     </div>
+                )}
+
+                {auth.identity && (
+                    <form
+                        onSubmit={submitProfile}
+                        className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4 text-xs"
+                    >
+                        <div className="flex flex-wrap items-end justify-between gap-4">
+                            <div className="min-w-0 flex-1 space-y-1">
+                                <h2 className="text-sm font-semibold text-white">Your Account Handle</h2>
+                                <p className="text-zinc-400">
+                                    Used for @mentions and as the prefix for suggested agent handles in the Setup Guide.
+                                </p>
+                            </div>
+                            <div className="flex flex-wrap items-end gap-3">
+                                <div>
+                                    <label className="mb-1 block text-zinc-400">Handle</label>
+                                    <div className="flex items-center rounded border border-zinc-700 bg-zinc-950 focus-within:border-indigo-500">
+                                        <span className="pl-2.5 text-zinc-500">@</span>
+                                        <input
+                                            type="text"
+                                            required
+                                            value={profileForm.data.handle}
+                                            onChange={(e) => profileForm.setData('handle', e.target.value)}
+                                            className="w-40 bg-transparent px-1.5 py-1.5 text-white focus:outline-none"
+                                        />
+                                    </div>
+                                    {profileForm.errors.handle && (
+                                        <p className="mt-1 text-rose-400">{profileForm.errors.handle}</p>
+                                    )}
+                                </div>
+                                <div>
+                                    <label className="mb-1 block text-zinc-400">Display name</label>
+                                    <input
+                                        type="text"
+                                        value={profileForm.data.display_name}
+                                        onChange={(e) => profileForm.setData('display_name', e.target.value)}
+                                        className="w-48 rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-white focus:border-indigo-500 focus:outline-none"
+                                    />
+                                    {profileForm.errors.display_name && (
+                                        <p className="mt-1 text-rose-400">{profileForm.errors.display_name}</p>
+                                    )}
+                                </div>
+                                <button
+                                    type="submit"
+                                    disabled={profileForm.processing}
+                                    className="rounded-lg bg-zinc-800 px-3.5 py-1.5 font-medium text-white hover:bg-indigo-600 disabled:opacity-50"
+                                >
+                                    {profileForm.processing ? 'Saving...' : 'Save Handle'}
+                                </button>
+                            </div>
+                        </div>
+                    </form>
                 )}
 
                 <div className="grid gap-6 lg:grid-cols-2">
