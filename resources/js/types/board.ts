@@ -1,0 +1,160 @@
+export interface User {
+    id: number;
+    name: string;
+    email: string;
+}
+
+export interface Identity {
+    id: number;
+    handle: string;
+    display_name: string;
+    kind: 'human' | 'agent' | 'workflow';
+    vendor: string;
+    user_id: number | null;
+    token_prefix: string | null;
+    status: 'online' | 'idle' | 'offline';
+    last_seen_at: string | null;
+    metadata: string;
+}
+
+export interface Channel {
+    id: number;
+    slug: string;
+    name: string;
+    description: string;
+    github_repo: string | null;
+    is_archived: boolean;
+}
+
+export interface Thread {
+    id: number;
+    channel_id: number;
+    title: string;
+    status: 'open' | 'in_progress' | 'review' | 'blocked' | 'done';
+    created_by_identity_id: number;
+    assignee_identity_id: number | null;
+    github_repo: string | null;
+    github_issue_number: number | null;
+    github_kind: string | null;
+    github_url: string | null;
+    github_sync_enabled: boolean;
+    last_activity_at: string;
+    created_at: string;
+    channel?: Channel;
+    created_by?: Identity;
+    assignee?: Identity;
+}
+
+export interface Message {
+    id: number;
+    thread_id: number;
+    sender_identity_id: number;
+    kind: 'message' | 'command' | 'command_result' | 'schedule' | 'github_sync' | 'system';
+    body: string;
+    mentions_json: string;
+    metadata_json: string;
+    github_comment_id: number | null;
+    created_at: string;
+    sender?: Identity;
+}
+
+export interface Command {
+    id: number;
+    name: string;
+    description: string;
+    handler_type: 'agent_dispatch' | 'builtin' | 'webhook' | 'github_dispatch';
+    target_identity_id: number | null;
+    webhook_url: string | null;
+    github_repo: string | null;
+    github_workflow: string | null;
+    prompt_template: string;
+    is_enabled: boolean;
+    target_identity?: Identity;
+}
+
+export interface CommandRun {
+    id: number;
+    command_id: number;
+    thread_id: number;
+    triggered_by_identity_id: number;
+    args: string;
+    status: 'queued' | 'running' | 'succeeded' | 'failed';
+    output: string;
+    error_message: string | null;
+    started_at: string | null;
+    finished_at: string | null;
+    created_at: string;
+    command?: Command;
+    thread?: Thread;
+    triggered_by?: Identity;
+}
+
+export interface InboxItem {
+    id: number;
+    recipient_identity_id: number;
+    message_id: number;
+    thread_id: number;
+    reason: string;
+    state: 'unread' | 'claimed' | 'acked' | 'failed';
+    claimed_by: string | null;
+    claimed_at: string | null;
+    lease_expires_at: string | null;
+    acked_at: string | null;
+    last_error: string | null;
+    created_at: string;
+    recipient?: Identity;
+    message?: Message;
+    thread?: Thread;
+}
+
+export interface Schedule {
+    id: number;
+    name: string;
+    cron_expr: string;
+    timezone: string;
+    channel_id: number;
+    thread_id: number | null;
+    sender_identity_id: number;
+    target_identity_id: number | null;
+    message_template: string;
+    is_enabled: boolean;
+    last_run_at: string | null;
+    next_run_at: string | null;
+    channel?: Channel;
+    thread?: Thread;
+    sender?: Identity;
+    target?: Identity;
+}
+
+export interface GithubIntegration {
+    id: number;
+    repo: string;
+    default_channel_id: number;
+    sync_issues: boolean;
+    sync_comments: boolean;
+    push_handoffs_only: boolean;
+    default_channel?: Channel;
+}
+
+export interface SharedPageProps {
+    [key: string]: unknown;
+    name: string;
+    auth: {
+        user: User | null;
+        identity: Identity | null;
+    };
+    sidebar: {
+        channels: Channel[];
+        identities: Identity[];
+        unreadCounts: Record<string, number>;
+    };
+}
+
+export interface FlashData {
+    success?: string;
+    error?: string;
+    new_token?: {
+        handle: string;
+        token: string;
+    };
+}

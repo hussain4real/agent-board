@@ -1,0 +1,469 @@
+package board
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+
+	"go.laravel.com/date"
+	"go.laravel.com/db"
+	"go.laravel.com/event"
+	"go.laravel.com/model"
+
+	"app/events"
+	"app/models"
+	"app/services"
+	"app/services/githubclient"
+)
+
+var (
+	mentionPattern = regexp.MustCompile(`(?:^|[\s(\["'])@([a-z0-9][a-z0-9_-]{1,31})`)
+	commandPattern = regexp.MustCompile(`^/([a-z0-9][a-z0-9_-]{0,31})(?:\s+(.*))?$`)
+)
+
+// ParseMentions extracts unique lowercase @handles from message text.
+func ParseMentions(body string) []string {
+	matches := mentionPattern.FindAllStringSubmatch(strings.ToLower(body), -1)
+	if len(matches) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(matches))
+	out := make([]string, 0, len(matches))
+	for _, m := range matches {
+		if len(m) < 2 {
+			continue
+		}
+		handle := m[1]
+		if _, ok := seen[handle]; ok {
+			continue
+		}
+		seen[handle] = struct{}{}
+		out = append(out, handle)
+	}
+	return out
+}
+
+// ParseLeadingCommand checks whether the first non-empty line begins with /command [args].
+func ParseLeadingCommand(body string) (name string, args string, ok bool) {
+	trimmed := strings.TrimSpace(body)
+	if trimmed == "" || !strings.HasPrefix(trimmed, "/") {
+		return "", "", false
+	}
+	firstLine := trimmed
+	if idx := strings.IndexByte(trimmed, '\n'); idx >= 0 {
+		firstLine = strings.TrimSpace(trimmed[:idx])
+	}
+	m := commandPattern.FindStringSubmatch(firstLine)
+	if len(m) < 2 {
+		return "", "", false
+	}
+	name = strings.ToLower(m[1])
+	if len(m) >= 3 {
+		args = strings.TrimSpace(m[2])
+	}
+	if idx := strings.IndexByte(trimmed, '\n'); idx >= 0 {
+		rest := strings.TrimSpace(trimmed[idx+1:])
+		if rest != "" {
+			if args != "" {
+				args = args + "\n" + rest
+			} else {
+				args = rest
+			}
+		}
+	}
+	return name, args, true
+}
+
+type PostMessageInput struct {
+	ThreadID             int64
+	SenderIdentityID     int64
+	Kind                 string
+	Body                 string
+	Metadata             map[string]any
+	Reason               string
+	ExplicitRecipientIDs []int64
+	GithubCommentID      *int64
+	ForceGitHubSync      bool
+	SkipGitHubSync       bool
+}
+
+type PostMessageResult struct {
+	Message    models.Message     `json:"message"`
+	InboxItems []models.InboxItem `json:"inbox_items"`
+	Mentions   []string           `json:"mentions"`
+	Thread     models.Thread      `json:"thread"`
+}
+
+// PostMessage persists a message, updates thread activity, and queues inbox items for @mentioned/targeted identities.
+func PostMessage(ctx context.Context, input PostMessageInput) (*PostMessageResult, error) {
+	body := strings.TrimSpace(input.Body)
+	if body == "" {
+		return nil, errors.New("message body is required")
+	}
+
+	kind := strings.TrimSpace(input.Kind)
+	if kind == "" {
+		kind = "message"
+	}
+	reason := strings.TrimSpace(input.Reason)
+	if reason == "" {
+		reason = "mention"
+	}
+
+	mentions := ParseMentions(body)
+	mentionsJSON, _ := json.Marshal(mentions)
+	if mentions == nil {
+		mentionsJSON = []byte("[]")
+	}
+
+	metaJSON := []byte("{}")
+	if len(input.Metadata) > 0 {
+		if encoded, err := json.Marshal(input.Metadata); err == nil {
+			metaJSON = encoded
+		}
+	}
+
+	var result PostMessageResult
+
+	err := db.Transaction(ctx, func(tx context.Context) error {
+		thread, err := model.Find[models.Thread](tx, input.ThreadID)
+		if err != nil {
+			return err
+		}
+
+		msg := models.Message{
+			ThreadID:         thread.ID,
+			SenderIdentityID: input.SenderIdentityID,
+			Kind:             kind,
+			Body:             body,
+			MentionsJSON:     string(mentionsJSON),
+			MetadataJSON:     string(metaJSON),
+			GithubCommentID:  input.GithubCommentID,
+		}
+		if err := model.Create(tx, &msg); err != nil {
+			return err
+		}
+
+		now := date.Now(tx).UTC()
+		if err := model.Update(tx, &thread, db.Values{"last_activity_at": now}); err != nil {
+			return err
+		}
+
+		recipientIDs := make([]int64, 0, len(mentions)+len(input.ExplicitRecipientIDs))
+		seen := make(map[int64]bool)
+
+		for _, id := range input.ExplicitRecipientIDs {
+			if id > 0 && id != input.SenderIdentityID && !seen[id] {
+				seen[id] = true
+				recipientIDs = append(recipientIDs, id)
+			}
+		}
+
+		if len(mentions) > 0 {
+			var matched []models.Identity
+			if err := db.Table("identities").WhereIn("handle", mentions).GetInto(tx, &matched); err != nil {
+				return err
+			}
+			for _, id := range matched {
+				if id.ID != input.SenderIdentityID && !seen[id.ID] {
+					seen[id.ID] = true
+					recipientIDs = append(recipientIDs, id.ID)
+				}
+			}
+		}
+
+		createdInbox := make([]models.InboxItem, 0, len(recipientIDs))
+		for _, recipientID := range recipientIDs {
+			item := models.InboxItem{
+				RecipientIdentityID: recipientID,
+				MessageID:           msg.ID,
+				ThreadID:            thread.ID,
+				Reason:              reason,
+				State:               "unread",
+			}
+			if err := model.Create(tx, &item); err != nil {
+				return err
+			}
+			createdInbox = append(createdInbox, item)
+		}
+
+		result = PostMessageResult{
+			Message:    msg,
+			InboxItems: createdInbox,
+			Mentions:   mentions,
+			Thread:     thread,
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	_ = event.Dispatch(ctx, events.MessagePosted{
+		ThreadID:  result.Thread.ID,
+		MessageID: result.Message.ID,
+		ChannelID: result.Thread.ChannelID,
+	})
+	for _, item := range result.InboxItems {
+		_ = event.Dispatch(ctx, events.InboxUpdated{
+			IdentityID: item.RecipientIdentityID,
+			InboxID:    item.ID,
+			State:      item.State,
+		})
+	}
+
+	if !input.SkipGitHubSync && result.Thread.GithubSyncEnabled && result.Thread.GithubRepo != nil && result.Thread.GithubIssueNumber != nil && kind != "github_sync" {
+		shouldPush := input.ForceGitHubSync
+		if !shouldPush {
+			integration, err := model.Query[models.GithubIntegration]().WhereEq("repo", *result.Thread.GithubRepo).First(ctx)
+			if err == nil {
+				shouldPush = !integration.PushHandoffsOnly
+			} else if db.IsNotFound(err) {
+				shouldPush = true
+			}
+		}
+		if shouldPush {
+			if _, err := PushMessageToGitHub(ctx, &result.Thread, &result.Message); err == nil {
+				// Reload message so caller sees github_comment_id
+				if refreshed, err := model.Find[models.Message](ctx, result.Message.ID); err == nil {
+					result.Message = refreshed
+				}
+			}
+		}
+	}
+
+	return &result, nil
+}
+
+// PushMessageToGitHub posts a board message as a GitHub Issue/PR comment with loop-prevention marker.
+func PushMessageToGitHub(ctx context.Context, thread *models.Thread, msg *models.Message) (int64, error) {
+	if thread.GithubRepo == nil || thread.GithubIssueNumber == nil {
+		return 0, errors.New("thread is not linked to a GitHub issue or pull request")
+	}
+	if msg.GithubCommentID != nil {
+		return *msg.GithubCommentID, nil
+	}
+
+	svcs := services.From(ctx)
+	if svcs == nil || svcs.Github == nil {
+		return 0, errors.New("github client is not available")
+	}
+
+	sender, err := model.Find[models.Identity](ctx, msg.SenderIdentityID)
+	if err != nil {
+		return 0, err
+	}
+
+	header := fmt.Sprintf("**@%s** (%s) via Agent Board", sender.Handle, sender.Vendor)
+	marker := fmt.Sprintf("<!-- agent-board:msg:%d -->", msg.ID)
+	payloadBody := fmt.Sprintf("%s\n\n%s\n\n%s", header, msg.Body, marker)
+
+	commentID, err := svcs.Github.PostIssueComment(ctx, *thread.GithubRepo, *thread.GithubIssueNumber, payloadBody)
+	if err != nil {
+		return 0, err
+	}
+
+	if err := model.Update(ctx, msg, db.Values{"github_comment_id": commentID}); err != nil {
+		return commentID, err
+	}
+	msg.GithubCommentID = &commentID
+	return commentID, nil
+}
+
+type InboxEntry struct {
+	InboxItem      models.InboxItem `json:"inbox_item"`
+	Message        models.Message   `json:"message"`
+	Sender         models.Identity  `json:"sender"`
+	Thread         models.Thread    `json:"thread"`
+	RecentMessages []models.Message `json:"recent_messages"`
+}
+
+// ClaimInbox atomically claims up to limit unread (or expired-lease) inbox items for an identity.
+func ClaimInbox(ctx context.Context, identityID int64, limit int, leaseSeconds int, claimedBy string) ([]InboxEntry, error) {
+	if limit <= 0 {
+		limit = 10
+	}
+	if limit > 50 {
+		limit = 50
+	}
+	if leaseSeconds <= 0 {
+		leaseSeconds = 300
+	}
+	if leaseSeconds > 3600 {
+		leaseSeconds = 3600
+	}
+	if strings.TrimSpace(claimedBy) == "" {
+		claimedBy = fmt.Sprintf("identity-%d", identityID)
+	}
+
+	var claimed []models.InboxItem
+	now := date.Now(ctx).UTC()
+	expiresAt := now.Add(time.Duration(leaseSeconds) * time.Second)
+
+	err := db.Transaction(ctx, func(tx context.Context) error {
+		var rows []models.InboxItem
+		err := db.Table("inbox_items").
+			WhereEq("recipient_identity_id", identityID).
+			WhereGroup(func(q *db.Query) *db.Query {
+				return q.WhereEq("state", "unread").
+					OrWhereGroup(func(q2 *db.Query) *db.Query {
+						return q2.WhereEq("state", "claimed").Where("lease_expires_at", "<", now)
+					})
+			}).
+			OrderBy("id").
+			Limit(limit).
+			LockForUpdate().
+			SkipLocked().
+			GetInto(tx, &rows)
+		if err != nil {
+			return err
+		}
+
+		for i := range rows {
+			item := rows[i]
+			if err := model.Update(tx, &item, db.Values{
+				"state":            "claimed",
+				"claimed_by":       claimedBy,
+				"claimed_at":       now,
+				"lease_expires_at": expiresAt,
+			}); err != nil {
+				return err
+			}
+			item.State = "claimed"
+			item.ClaimedBy = &claimedBy
+			item.ClaimedAt = &now
+			item.LeaseExpiresAt = &expiresAt
+			claimed = append(claimed, item)
+		}
+
+		_, err = db.Table("identities").WhereEq("id", identityID).Update(tx, db.Values{
+			"status":       "online",
+			"last_seen_at": now,
+		})
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return HydrateInboxEntries(ctx, claimed)
+}
+
+func AckInbox(ctx context.Context, identityID, itemID int64) (models.InboxItem, error) {
+	item, err := model.Query[models.InboxItem]().
+		WhereEq("id", itemID).
+		WhereEq("recipient_identity_id", identityID).
+		First(ctx)
+	if err != nil {
+		return models.InboxItem{}, err
+	}
+
+	now := date.Now(ctx).UTC()
+	if err := model.Update(ctx, &item, db.Values{
+		"state":    "acked",
+		"acked_at": now,
+	}); err != nil {
+		return models.InboxItem{}, err
+	}
+	item.State = "acked"
+	item.AckedAt = &now
+	return item, nil
+}
+
+func FailInbox(ctx context.Context, identityID, itemID int64, reason string) (models.InboxItem, error) {
+	item, err := model.Query[models.InboxItem]().
+		WhereEq("id", itemID).
+		WhereEq("recipient_identity_id", identityID).
+		First(ctx)
+	if err != nil {
+		return models.InboxItem{}, err
+	}
+
+	errMsg := strings.TrimSpace(reason)
+	if errMsg == "" {
+		errMsg = "processing failed"
+	}
+	if err := model.Update(ctx, &item, db.Values{
+		"state":      "failed",
+		"last_error": errMsg,
+	}); err != nil {
+		return models.InboxItem{}, err
+	}
+	item.State = "failed"
+	item.LastError = &errMsg
+	return item, nil
+}
+
+func RenewInbox(ctx context.Context, identityID, itemID int64, leaseSeconds int) (models.InboxItem, error) {
+	if leaseSeconds <= 0 {
+		leaseSeconds = 300
+	}
+	if leaseSeconds > 3600 {
+		leaseSeconds = 3600
+	}
+	item, err := model.Query[models.InboxItem]().
+		WhereEq("id", itemID).
+		WhereEq("recipient_identity_id", identityID).
+		First(ctx)
+	if err != nil {
+		return models.InboxItem{}, err
+	}
+	if item.State != "claimed" {
+		return models.InboxItem{}, fmt.Errorf("cannot renew inbox item in state %q", item.State)
+	}
+
+	expiresAt := date.Now(ctx).UTC().Add(time.Duration(leaseSeconds) * time.Second)
+	if err := model.Update(ctx, &item, db.Values{"lease_expires_at": expiresAt}); err != nil {
+		return models.InboxItem{}, err
+	}
+	item.LeaseExpiresAt = &expiresAt
+	return item, nil
+}
+
+// HydrateInboxEntries enriches inbox items with their message, sender, thread, and recent thread context.
+func HydrateInboxEntries(ctx context.Context, items []models.InboxItem) ([]InboxEntry, error) {
+	entries := make([]InboxEntry, 0, len(items))
+	for _, item := range items {
+		msg, err := model.Find[models.Message](ctx, item.MessageID)
+		if err != nil {
+			return nil, err
+		}
+		sender, err := model.Find[models.Identity](ctx, msg.SenderIdentityID)
+		if err != nil {
+			return nil, err
+		}
+		thread, err := model.Find[models.Thread](ctx, item.ThreadID)
+		if err != nil {
+			return nil, err
+		}
+		recent, err := model.Query[models.Message]().
+			WhereEq("thread_id", thread.ID).
+			Where("id", "<=", msg.ID).
+			OrderByDesc("id").
+			Limit(5).
+			With("sender").
+			Get(ctx)
+		if err != nil {
+			return nil, err
+		}
+		// Reverse recent into chronological order
+		for l, r := 0, len(recent)-1; l < r; l, r = l+1, r-1 {
+			recent[l], recent[r] = recent[r], recent[l]
+		}
+		entries = append(entries, InboxEntry{
+			InboxItem:      item,
+			Message:        msg,
+			Sender:         sender,
+			Thread:         thread,
+			RecentMessages: recent,
+		})
+	}
+	return entries, nil
+}
+
+// Helper for resolving githubclient.Client from services if needed elsewhere
+var _ = (*githubclient.Client)(nil)

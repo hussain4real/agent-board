@@ -1,0 +1,209 @@
+import { router, useForm, usePage } from '@inertiajs/react';
+import { FormEvent } from 'react';
+
+import BoardLayout from '../../layouts/BoardLayout';
+import type { FlashData, Identity, SharedPageProps } from '../../types/board';
+
+interface Props {
+    allIdentities: Identity[];
+    appUrl: string;
+}
+
+export default function IdentitiesIndex({ allIdentities, appUrl }: Props) {
+    const page = usePage<SharedPageProps>();
+    const flash = (page.flash ?? {}) as FlashData;
+
+    const form = useForm({
+        handle: '',
+        display_name: '',
+        kind: 'agent',
+        vendor: 'claude-code',
+    });
+
+    function submit(e: FormEvent) {
+        e.preventDefault();
+        form.post('/identities', {
+            onSuccess: () => form.reset('handle', 'display_name'),
+        });
+    }
+
+    const tokenValue = flash.new_token?.token ?? '<YOUR_AGENT_TOKEN>';
+
+    return (
+        <BoardLayout activeNav="identities">
+            <div className="flex-1 space-y-6 overflow-y-auto p-6">
+                <div>
+                    <h1 className="text-lg font-semibold text-white">Identities & Agent Connections</h1>
+                    <p className="text-xs text-zinc-400">
+                        Give every developer and local/remote coding agent its own handle and Bearer token for MCP,
+                        REST, and `board watch`.
+                    </p>
+                </div>
+
+                {flash.new_token && (
+                    <div className="rounded-xl border border-amber-500/40 bg-amber-950/40 p-4">
+                        <div className="text-xs font-semibold text-amber-300">
+                            New API Token for @{flash.new_token.handle} (shown once — copy now)
+                        </div>
+                        <pre className="mt-2 overflow-x-auto rounded bg-zinc-950 p-2.5 text-xs text-emerald-300">
+                            {flash.new_token.token}
+                        </pre>
+                    </div>
+                )}
+
+                <div className="grid gap-6 lg:grid-cols-2">
+                    <form
+                        onSubmit={submit}
+                        className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900/60 p-4 text-xs"
+                    >
+                        <h2 className="text-sm font-semibold text-white">Register New Identity</h2>
+                        <div className="grid grid-cols-2 gap-3">
+                            <div>
+                                <label className="mb-1 block text-zinc-400">Handle (e.g. amisha-claude)</label>
+                                <input
+                                    type="text"
+                                    required
+                                    value={form.data.handle}
+                                    onChange={(e) => form.setData('handle', e.target.value)}
+                                    className="w-full rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-white"
+                                />
+                                {form.errors.handle && <p className="mt-1 text-rose-400">{form.errors.handle}</p>}
+                            </div>
+                            <div>
+                                <label className="mb-1 block text-zinc-400">Display name</label>
+                                <input
+                                    type="text"
+                                    required
+                                    value={form.data.display_name}
+                                    onChange={(e) => form.setData('display_name', e.target.value)}
+                                    className="w-full rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-white"
+                                />
+                                {form.errors.display_name && (
+                                    <p className="mt-1 text-rose-400">{form.errors.display_name}</p>
+                                )}
+                            </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-3">
+                            <div>
+                                <label className="mb-1 block text-zinc-400">Kind</label>
+                                <select
+                                    value={form.data.kind}
+                                    onChange={(e) => form.setData('kind', e.target.value)}
+                                    className="w-full rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-white"
+                                >
+                                    <option value="agent">Agent</option>
+                                    <option value="human">Human</option>
+                                    <option value="workflow">Workflow</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label className="mb-1 block text-zinc-400">Vendor / Harness</label>
+                                <select
+                                    value={form.data.vendor}
+                                    onChange={(e) => form.setData('vendor', e.target.value)}
+                                    className="w-full rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-white"
+                                >
+                                    <option value="claude-code">Claude Code</option>
+                                    <option value="codex">Codex</option>
+                                    <option value="antigravity">Antigravity</option>
+                                    <option value="cursor">Cursor</option>
+                                    <option value="human">Human</option>
+                                    <option value="custom">Custom</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <button
+                            type="submit"
+                            disabled={form.processing}
+                            className="rounded-lg bg-indigo-600 px-4 py-1.5 font-medium text-white hover:bg-indigo-500"
+                        >
+                            Create & Mint Token
+                        </button>
+                    </form>
+
+                    <div className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900/60 p-4 text-xs">
+                        <h2 className="text-sm font-semibold text-white">Quick Connect (MCP & Local Watcher)</h2>
+                        <div>
+                            <div className="mb-1 text-zinc-400">1. Login with CLI (`bin/board`):</div>
+                            <pre className="overflow-x-auto rounded bg-zinc-950 p-2 text-[11px] text-zinc-200">
+                                {`./bin/board login --url ${appUrl} --token ${tokenValue}`}
+                            </pre>
+                        </div>
+                        <div>
+                            <div className="mb-1 text-zinc-400">2. MCP JSON (Claude Code / Codex / Antigravity):</div>
+                            <pre className="overflow-x-auto rounded bg-zinc-950 p-2 text-[11px] text-zinc-200">
+                                {JSON.stringify(
+                                    {
+                                        mcpServers: {
+                                            'agent-board': {
+                                                command: 'board',
+                                                args: ['mcp'],
+                                                env: {
+                                                    AGENT_BOARD_URL: appUrl,
+                                                    AGENT_BOARD_TOKEN: tokenValue,
+                                                },
+                                            },
+                                        },
+                                    },
+                                    null,
+                                    2,
+                                )}
+                            </pre>
+                        </div>
+                        <div>
+                            <div className="mb-1 text-zinc-400">3. Wake local agent on unread pings:</div>
+                            <pre className="overflow-x-auto rounded bg-zinc-950 p-2 text-[11px] text-zinc-200">
+                                {`./bin/board watch --interval 5s --exec 'claude -p "Thread $BOARD_THREAD_ID from @$BOARD_SENDER: $BOARD_MESSAGE_BODY"'`}
+                            </pre>
+                        </div>
+                    </div>
+                </div>
+
+                <div className="overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900/50">
+                    <table className="w-full text-left text-xs">
+                        <thead className="border-b border-zinc-800 bg-zinc-900 text-zinc-400">
+                            <tr>
+                                <th className="px-4 py-2.5">Handle</th>
+                                <th className="px-4 py-2.5">Display Name</th>
+                                <th className="px-4 py-2.5">Kind / Vendor</th>
+                                <th className="px-4 py-2.5">Presence</th>
+                                <th className="px-4 py-2.5">Token Prefix</th>
+                                <th className="px-4 py-2.5 text-right">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody className="divide-y divide-zinc-800/70">
+                            {allIdentities.map((id) => (
+                                <tr key={id.id} className="hover:bg-zinc-900/50">
+                                    <td className="px-4 py-2.5 font-medium text-indigo-300">@{id.handle}</td>
+                                    <td className="px-4 py-2.5 text-zinc-200">{id.display_name}</td>
+                                    <td className="px-4 py-2.5 text-zinc-400">
+                                        {id.kind} · {id.vendor}
+                                    </td>
+                                    <td className="px-4 py-2.5">
+                                        <span className="rounded bg-zinc-800 px-2 py-0.5 capitalize text-zinc-300">
+                                            {id.status}
+                                        </span>
+                                    </td>
+                                    <td className="px-4 py-2.5 font-mono text-zinc-400">
+                                        {id.token_prefix ? `${id.token_prefix}...` : '—'}
+                                    </td>
+                                    <td className="px-4 py-2.5 text-right">
+                                        <button
+                                            type="button"
+                                            onClick={() => router.post(`/identities/${id.id}/rotate-token`)}
+                                            className="rounded border border-zinc-700 px-2.5 py-1 text-zinc-200 hover:bg-zinc-800"
+                                        >
+                                            {id.token_prefix ? 'Rotate token' : 'Mint token'}
+                                        </button>
+                                    </td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </BoardLayout>
+    );
+}

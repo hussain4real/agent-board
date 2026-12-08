@@ -1,0 +1,526 @@
+package mcp
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"go.laravel.com/model"
+	"go.laravel.com/web"
+
+	"app/models"
+	"app/services/board"
+	"app/services/commands"
+)
+
+type rpcRequest struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params,omitempty"`
+}
+
+type rpcError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+type rpcResponse struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Result  any             `json:"result,omitempty"`
+	Error   *rpcError       `json:"error,omitempty"`
+}
+
+type toolSpec struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	InputSchema map[string]any `json:"inputSchema"`
+}
+
+func Handle(r *web.Request) *web.Response {
+	actor := r.User[models.Identity]()
+	if actor == nil {
+		res := web.JSON(map[string]any{"error": "unauthenticated"})
+		res.Status = http.StatusUnauthorized
+		return res
+	}
+
+	var req rpcRequest
+	if err := r.JSONInto(&req); err != nil {
+		return rpcErr(nil, -32700, "parse error: "+err.Error())
+	}
+	if req.JSONRPC == "" {
+		req.JSONRPC = "2.0"
+	}
+
+	// JSON-RPC notifications have no id (or null id for initialized notification).
+	if strings.HasPrefix(req.Method, "notifications/") {
+		return web.Abort(http.StatusAccepted)
+	}
+
+	switch req.Method {
+	case "initialize":
+		return rpcOK(req.ID, map[string]any{
+			"protocolVersion": "2025-03-26",
+			"capabilities": map[string]any{
+				"tools": map[string]any{"listChanged": false},
+			},
+			"serverInfo": map[string]any{
+				"name":    "agent-board",
+				"version": "1.0.0",
+			},
+		})
+
+	case "ping":
+		return rpcOK(req.ID, map[string]any{})
+
+	case "tools/list":
+		return rpcOK(req.ID, map[string]any{"tools": toolDefinitions()})
+
+	case "tools/call":
+		var params struct {
+			Name      string          `json:"name"`
+			Arguments json.RawMessage `json:"arguments"`
+		}
+		if err := json.Unmarshal(req.Params, &params); err != nil {
+			return rpcErr(req.ID, -32602, "invalid params: "+err.Error())
+		}
+		result, toolErr := callTool(r, actor, params.Name, params.Arguments)
+		if toolErr != nil {
+			return rpcOK(req.ID, map[string]any{
+				"isError": true,
+				"content": []map[string]any{
+					{"type": "text", "text": toolErr.Error()},
+				},
+			})
+		}
+		encoded, _ := json.MarshalIndent(result, "", "  ")
+		return rpcOK(req.ID, map[string]any{
+			"content": []map[string]any{
+				{"type": "text", "text": string(encoded)},
+			},
+		})
+
+	default:
+		return rpcErr(req.ID, -32601, "method not found: "+req.Method)
+	}
+}
+
+func rpcOK(id json.RawMessage, result any) *web.Response {
+	return web.JSON(rpcResponse{
+		JSONRPC: "2.0",
+		ID:      id,
+		Result:  result,
+	})
+}
+
+func rpcErr(id json.RawMessage, code int, message string) *web.Response {
+	return web.JSON(rpcResponse{
+		JSONRPC: "2.0",
+		ID:      id,
+		Error:   &rpcError{Code: code, Message: message},
+	})
+}
+
+func toolDefinitions() []toolSpec {
+	return []toolSpec{
+		{
+			Name:        "board_whoami",
+			Description: "Return the authenticated agent or human identity and unread inbox count.",
+			InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
+		},
+		{
+			Name:        "board_list_identities",
+			Description: "List all human and agent identities on the board along with their vendor and presence status.",
+			InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
+		},
+		{
+			Name:        "board_list_channels",
+			Description: "List active board channels.",
+			InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
+		},
+		{
+			Name:        "board_list_threads",
+			Description: "List threads in a channel (optionally filtered by status).",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"channel_slug": map[string]any{"type": "string", "description": "Channel slug (default: general)"},
+					"status":       map[string]any{"type": "string", "description": "Optional status filter: open, in_progress, review, blocked, done"},
+				},
+			},
+		},
+		{
+			Name:        "board_get_thread",
+			Description: "Read a thread's metadata, GitHub link, messages, and recent command runs.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"thread_id"},
+				"properties": map[string]any{
+					"thread_id": map[string]any{"type": "integer"},
+				},
+			},
+		},
+		{
+			Name:        "board_create_thread",
+			Description: "Create a new thread in a channel (optionally linked to a GitHub issue/PR) and post an initial message.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"title"},
+				"properties": map[string]any{
+					"channel_slug":        map[string]any{"type": "string"},
+					"title":               map[string]any{"type": "string"},
+					"body":                map[string]any{"type": "string"},
+					"assignee_handle":     map[string]any{"type": "string"},
+					"github_repo":         map[string]any{"type": "string"},
+					"github_issue_number": map[string]any{"type": "integer"},
+					"github_kind":         map[string]any{"type": "string"},
+					"github_url":          map[string]any{"type": "string"},
+					"github_sync_enabled": map[string]any{"type": "boolean"},
+				},
+			},
+		},
+		{
+			Name:        "board_post_message",
+			Description: "Post a message in a thread. Mention @handles to queue in teammates' or agents' inboxes, or start with /command to trigger a workflow.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"thread_id", "body"},
+				"properties": map[string]any{
+					"thread_id":         map[string]any{"type": "integer"},
+					"body":              map[string]any{"type": "string"},
+					"force_github_sync": map[string]any{"type": "boolean"},
+				},
+			},
+		},
+		{
+			Name:        "board_check_inbox",
+			Description: "List inbox items for the authenticated identity without claiming them.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"state": map[string]any{"type": "string", "description": "Filter state: unread, claimed, acked, failed (default: unread)"},
+				},
+			},
+		},
+		{
+			Name:        "board_claim_inbox",
+			Description: "Atomically claim unread (or lease-expired) messages from this agent's inbox with thread context.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"limit":         map[string]any{"type": "integer"},
+					"lease_seconds": map[string]any{"type": "integer"},
+					"claimed_by":    map[string]any{"type": "string"},
+				},
+			},
+		},
+		{
+			Name:        "board_ack_inbox",
+			Description: "Acknowledge an inbox item as handled.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"inbox_id"},
+				"properties": map[string]any{
+					"inbox_id": map[string]any{"type": "integer"},
+				},
+			},
+		},
+		{
+			Name:        "board_run_command",
+			Description: "Execute a registered deterministic /command (e.g., review, implement, grill, handoff) in a thread.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"thread_id", "command"},
+				"properties": map[string]any{
+					"thread_id": map[string]any{"type": "integer"},
+					"command":   map[string]any{"type": "string"},
+					"args":      map[string]any{"type": "string"},
+				},
+			},
+		},
+		{
+			Name:        "board_sync_github",
+			Description: "Push a thread message (or latest message) to the linked GitHub Issue or Pull Request.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"thread_id"},
+				"properties": map[string]any{
+					"thread_id":  map[string]any{"type": "integer"},
+					"message_id": map[string]any{"type": "integer"},
+				},
+			},
+		},
+	}
+}
+
+func decodeArgs[T any](raw json.RawMessage) (T, error) {
+	var out T
+	if len(raw) == 0 || string(raw) == "null" {
+		return out, nil
+	}
+	err := json.Unmarshal(raw, &out)
+	return out, err
+}
+
+func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.RawMessage) (any, error) {
+	switch name {
+	case "board_whoami":
+		unread, err := model.Query[models.InboxItem]().
+			WhereEq("recipient_identity_id", actor.ID).
+			WhereEq("state", "unread").
+			Count(r)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"identity": actor, "unread_count": unread}, nil
+
+	case "board_list_identities":
+		ids, err := model.Query[models.Identity]().OrderBy("handle").Get(r)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"identities": ids}, nil
+
+	case "board_list_channels":
+		chs, err := model.Query[models.Channel]().WhereEq("is_archived", false).OrderBy("slug").Get(r)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"channels": chs}, nil
+
+	case "board_list_threads":
+		args, err := decodeArgs[struct {
+			ChannelSlug string `json:"channel_slug"`
+			Status      string `json:"status"`
+		}](rawArgs)
+		if err != nil {
+			return nil, err
+		}
+		slug := strings.TrimSpace(args.ChannelSlug)
+		if slug == "" {
+			slug = "general"
+		}
+		ch, err := model.Query[models.Channel]().WhereEq("slug", slug).First(r)
+		if err != nil {
+			return nil, err
+		}
+		q := model.Query[models.Thread]().WhereEq("channel_id", ch.ID).OrderByDesc("last_activity_at").With("created_by", "assignee")
+		if strings.TrimSpace(args.Status) != "" {
+			q = q.WhereEq("status", strings.TrimSpace(args.Status))
+		}
+		threads, err := q.Get(r)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"channel": ch, "threads": threads}, nil
+
+	case "board_get_thread":
+		args, err := decodeArgs[struct {
+			ThreadID int64 `json:"thread_id"`
+		}](rawArgs)
+		if err != nil {
+			return nil, err
+		}
+		thread, err := model.Find[models.Thread](r, args.ThreadID)
+		if err != nil {
+			return nil, err
+		}
+		_ = model.Load(r, &thread, "channel", "created_by", "assignee")
+		msgs, err := model.Query[models.Message]().WhereEq("thread_id", thread.ID).OrderBy("id").With("sender").Get(r)
+		if err != nil {
+			return nil, err
+		}
+		runs, err := model.Query[models.CommandRun]().WhereEq("thread_id", thread.ID).OrderByDesc("id").Limit(10).With("command").Get(r)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"thread": thread, "messages": msgs, "command_runs": runs}, nil
+
+	case "board_create_thread":
+		args, err := decodeArgs[struct {
+			ChannelSlug       string  `json:"channel_slug"`
+			Title             string  `json:"title"`
+			Body              string  `json:"body"`
+			AssigneeHandle    string  `json:"assignee_handle"`
+			GithubRepo        *string `json:"github_repo"`
+			GithubIssueNumber *int64  `json:"github_issue_number"`
+			GithubKind        *string `json:"github_kind"`
+			GithubURL         *string `json:"github_url"`
+			GithubSyncEnabled bool    `json:"github_sync_enabled"`
+		}](rawArgs)
+		if err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(args.Title) == "" {
+			return nil, fmt.Errorf("title is required")
+		}
+		slug := strings.TrimSpace(args.ChannelSlug)
+		if slug == "" {
+			slug = "general"
+		}
+		ch, err := model.Query[models.Channel]().WhereEq("slug", slug).First(r)
+		if err != nil {
+			return nil, err
+		}
+		var assigneeID *int64
+		if strings.TrimSpace(args.AssigneeHandle) != "" {
+			a, err := model.Query[models.Identity]().WhereEq("handle", models.SanitizeHandle(args.AssigneeHandle)).First(r)
+			if err != nil {
+				return nil, fmt.Errorf("assignee @%s not found", args.AssigneeHandle)
+			}
+			assigneeID = &a.ID
+		}
+		thread := models.Thread{
+			ChannelID:           ch.ID,
+			Title:               strings.TrimSpace(args.Title),
+			Status:              "open",
+			CreatedByIdentityID: actor.ID,
+			AssigneeIdentityID:  assigneeID,
+			GithubRepo:          args.GithubRepo,
+			GithubIssueNumber:   args.GithubIssueNumber,
+			GithubKind:          args.GithubKind,
+			GithubURL:           args.GithubURL,
+			GithubSyncEnabled:   args.GithubSyncEnabled,
+			LastActivityAt:      time.Now().UTC(),
+		}
+		if err := model.Create(r, &thread); err != nil {
+			return nil, err
+		}
+		var initial *commands.PostAndCommandResult
+		if strings.TrimSpace(args.Body) != "" {
+			initial, err = commands.PostMessageAndRun(r, board.PostMessageInput{
+				ThreadID:         thread.ID,
+				SenderIdentityID: actor.ID,
+				Body:             args.Body,
+			})
+			if err != nil {
+				return nil, err
+			}
+		}
+		return map[string]any{"thread": thread, "initial_post": initial}, nil
+
+	case "board_post_message":
+		args, err := decodeArgs[struct {
+			ThreadID        int64  `json:"thread_id"`
+			Body            string `json:"body"`
+			ForceGitHubSync bool   `json:"force_github_sync"`
+		}](rawArgs)
+		if err != nil {
+			return nil, err
+		}
+		return commands.PostMessageAndRun(r, board.PostMessageInput{
+			ThreadID:         args.ThreadID,
+			SenderIdentityID: actor.ID,
+			Body:             args.Body,
+			ForceGitHubSync:  args.ForceGitHubSync,
+		})
+
+	case "board_check_inbox":
+		args, err := decodeArgs[struct {
+			State string `json:"state"`
+		}](rawArgs)
+		if err != nil {
+			return nil, err
+		}
+		state := strings.TrimSpace(args.State)
+		if state == "" {
+			state = "unread"
+		}
+		items, err := model.Query[models.InboxItem]().
+			WhereEq("recipient_identity_id", actor.ID).
+			WhereEq("state", state).
+			OrderBy("id").
+			Limit(50).
+			Get(r)
+		if err != nil {
+			return nil, err
+		}
+		entries, err := board.HydrateInboxEntries(r, items)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"items": entries}, nil
+
+	case "board_claim_inbox":
+		args, err := decodeArgs[struct {
+			Limit        int    `json:"limit"`
+			LeaseSeconds int    `json:"lease_seconds"`
+			ClaimedBy    string `json:"claimed_by"`
+		}](rawArgs)
+		if err != nil {
+			return nil, err
+		}
+		entries, err := board.ClaimInbox(r, actor.ID, args.Limit, args.LeaseSeconds, args.ClaimedBy)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"items": entries}, nil
+
+	case "board_ack_inbox":
+		args, err := decodeArgs[struct {
+			InboxID int64 `json:"inbox_id"`
+		}](rawArgs)
+		if err != nil {
+			return nil, err
+		}
+		item, err := board.AckInbox(r, actor.ID, args.InboxID)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"inbox_item": item}, nil
+
+	case "board_run_command":
+		args, err := decodeArgs[struct {
+			ThreadID int64  `json:"thread_id"`
+			Command  string `json:"command"`
+			Args     string `json:"args"`
+		}](rawArgs)
+		if err != nil {
+			return nil, err
+		}
+		run, err := commands.Execute(r, commands.ExecuteInput{
+			CommandName:           args.Command,
+			ThreadID:              args.ThreadID,
+			TriggeredByIdentityID: actor.ID,
+			Args:                  args.Args,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"command_run": run}, nil
+
+	case "board_sync_github":
+		args, err := decodeArgs[struct {
+			ThreadID  int64  `json:"thread_id"`
+			MessageID *int64 `json:"message_id"`
+		}](rawArgs)
+		if err != nil {
+			return nil, err
+		}
+		thread, err := model.Find[models.Thread](r, args.ThreadID)
+		if err != nil {
+			return nil, err
+		}
+		var msg models.Message
+		if args.MessageID != nil && *args.MessageID > 0 {
+			msg, err = model.Query[models.Message]().WhereEq("id", *args.MessageID).WhereEq("thread_id", thread.ID).First(r)
+		} else {
+			msg, err = model.Query[models.Message]().WhereEq("thread_id", thread.ID).OrderByDesc("id").First(r)
+		}
+		if err != nil {
+			return nil, err
+		}
+		commentID, err := board.PushMessageToGitHub(r, &thread, &msg)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"github_comment_id": commentID, "message_id": msg.ID, "thread_id": thread.ID}, nil
+
+	default:
+		return nil, fmt.Errorf("unknown tool %q", name)
+	}
+}

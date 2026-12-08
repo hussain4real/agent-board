@@ -1,0 +1,116 @@
+package bootstrap
+
+import (
+	laravel "go.laravel.com"
+	"go.laravel.com/auth"
+	"go.laravel.com/config"
+	"go.laravel.com/db"
+	"go.laravel.com/db/postgres"
+	"go.laravel.com/inertia"
+	"go.laravel.com/model"
+	"go.laravel.com/web"
+
+	"app/commands"
+	"app/database/migrations"
+	"app/database/schema"
+	"app/database/seeders"
+	"app/jobs"
+	"app/listeners"
+	"app/models"
+	"app/resources"
+	"app/routes"
+	"app/services"
+)
+
+func Options() laravel.Options {
+	return laravel.Options{
+		Routes: laravel.Routes{
+			Web:      routes.Web,
+			API:      routes.API,
+			Bare:     routes.Bare,
+			Channels: routes.Channels,
+			Health:   "/up",
+		},
+		Middleware: func(m *laravel.Middleware, cfg *config.Config) {
+			m.Web.Append(auth.Session[models.User]{})
+
+			m.Web.Append(inertia.Middleware{
+				Share:     share,
+				ErrorPage: "Error",
+			})
+		},
+		Views: resources.Views,
+
+		Drivers:    []db.Driver{postgres.Driver},
+		Migrations: migrations.All,
+		Schema:     schema.Dumps,
+		Seeders:    seeders.All,
+
+		Commands:  commands.All,
+		Schedule:  commands.Schedule,
+		Listeners: listeners.All,
+		Jobs:      jobs.All,
+
+		Services: laravel.BuildServices(services.New),
+	}
+}
+
+func share(r *web.Request) (inertia.Props, error) {
+	props := inertia.Props{
+		"name":   config.From(r).App.Name,
+		"status": r.Session().Get("status"),
+	}
+
+	user := models.CurrentUser(r)
+	if user == nil {
+		props["auth"] = map[string]any{"user": nil, "identity": nil}
+		props["sidebar"] = map[string]any{
+			"channels":     []models.Channel{},
+			"identities":   []models.Identity{},
+			"unreadCounts": map[int64]int{},
+		}
+		return props, nil
+	}
+
+	identity, err := models.EnsureHumanIdentity(r, user)
+	if err != nil {
+		return nil, err
+	}
+
+	channels, err := model.Query[models.Channel]().
+		WhereEq("is_archived", false).
+		OrderBy("slug").
+		Get(r)
+	if err != nil {
+		return nil, err
+	}
+
+	identities, err := model.Query[models.Identity]().
+		OrderBy("kind").
+		OrderBy("handle").
+		Get(r)
+	if err != nil {
+		return nil, err
+	}
+
+	var unreadRows []struct {
+		RecipientIdentityID int64 `db:"recipient_identity_id"`
+		Cnt                 int   `db:"cnt"`
+	}
+	_ = db.SelectInto(r, &unreadRows, `SELECT recipient_identity_id, COUNT(*)::int AS cnt FROM inbox_items WHERE state = 'unread' GROUP BY recipient_identity_id`)
+	unreadCounts := make(map[int64]int, len(unreadRows))
+	for _, row := range unreadRows {
+		unreadCounts[row.RecipientIdentityID] = row.Cnt
+	}
+
+	props["auth"] = map[string]any{
+		"user":     user,
+		"identity": identity,
+	}
+	props["sidebar"] = map[string]any{
+		"channels":     channels,
+		"identities":   identities,
+		"unreadCounts": unreadCounts,
+	}
+	return props, nil
+}

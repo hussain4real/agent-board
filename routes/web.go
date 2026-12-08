@@ -1,0 +1,58 @@
+package routes
+
+import (
+	"net/http"
+
+	"go.laravel.com/auth"
+	"go.laravel.com/config"
+	"go.laravel.com/routing"
+	"go.laravel.com/web"
+
+	webhandlers "app/handlers/web"
+)
+
+func Web(route *routing.Router, cfg *config.Config) {
+	route.Middleware(auth.RedirectIfAuthenticated{}).Group(func(guest *routing.Router) {
+		guest.Get("/login", webhandlers.ShowLogin).Name("login")
+		guest.Post("/login", webhandlers.Login)
+		guest.Get("/register", webhandlers.ShowRegister).Name("register")
+		guest.Post("/register", webhandlers.Register)
+	})
+
+	route.Middleware(auth.Authenticate{}).Group(func(app *routing.Router) {
+		app.Post("/logout", webhandlers.Logout).Name("logout")
+
+		app.Get("/", webhandlers.Index).Name("home")
+		app.Get("/channels/{slug}", webhandlers.Index).Name("channels.show")
+		app.Post("/channels", webhandlers.CreateChannel)
+
+		app.Post("/threads", webhandlers.CreateThread)
+		app.Get("/threads/{thread}", webhandlers.ShowThread).Name("threads.show")
+		app.Patch("/threads/{thread}", webhandlers.UpdateThread)
+		app.Post("/threads/{thread}/messages", webhandlers.PostMessage)
+		app.Post("/threads/{thread}/sync-github", webhandlers.SyncThreadToGithub)
+
+		app.Get("/identities", webhandlers.IdentitiesIndex).Name("identities.index")
+		app.Post("/identities", webhandlers.CreateIdentity)
+		app.Post("/identities/{identity}/rotate-token", webhandlers.RotateToken)
+
+		app.Get("/inbox", webhandlers.InboxIndex).Name("inbox.index")
+
+		app.Get("/commands", webhandlers.CommandsIndex).Name("commands.index")
+		app.Post("/commands", webhandlers.CreateCommand)
+		app.Patch("/commands/{command}/toggle", webhandlers.ToggleCommand)
+
+		app.Get("/schedules", webhandlers.SchedulesIndex).Name("schedules.index")
+		app.Post("/schedules", webhandlers.CreateSchedule)
+		app.Patch("/schedules/{schedule}/toggle", webhandlers.ToggleSchedule)
+		app.Post("/schedules/{schedule}/trigger", webhandlers.TriggerScheduleNow)
+
+		app.Get("/integrations/github", webhandlers.GithubIndex).Name("integrations.github")
+		app.Post("/integrations/github", webhandlers.CreateGithubIntegration)
+		app.Patch("/integrations/github/{integration}", webhandlers.UpdateGithubIntegration)
+	})
+
+	route.Fallback(func(*web.Request) *web.Response {
+		return web.Abort(http.StatusNotFound)
+	})
+}

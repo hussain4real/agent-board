@@ -1,0 +1,17 @@
+package migrations
+
+import "go.laravel.com/db"
+
+var All = []db.Migration{
+	{Name: "0001_01_01_000000_create_users_table", Run: createUsersTable},
+	{Name: "0001_01_01_000001_create_cache_table", Run: createCacheTable},
+	{Name: "0001_01_01_000002_create_jobs_table", Run: createJobsTable},
+	{Name: "2026_12_08_000001_create_identities_table", Run: createIdentitiesTable},
+	{Name: "2026_12_08_000002_create_channels_table", Run: createChannelsTable},
+	{Name: "2026_12_08_000003_create_threads_table", Run: createThreadsTable},
+	{Name: "2026_12_08_000004_create_messages_table", Run: createMessagesTable},
+	{Name: "2026_12_08_000005_create_inbox_items_table", Run: createInboxItemsTable},
+	{Name: "2026_12_08_000006_create_commands_table", Run: createCommandsTable},
+	{Name: "2026_12_08_000007_create_schedules_table", Run: createSchedulesTable},
+	{Name: "2026_12_08_000008_create_github_integrations_table", Run: createGithubIntegrationsTable},
+}

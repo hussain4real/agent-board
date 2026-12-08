@@ -1,0 +1,11 @@
+/app
+/bin/
+/node_modules
+/.vite
+/public/build
+/public/hot
+/bootstrap/ssr
+.env
+.env.testing
+/storage/framework/air
+/storage/framework/air-queue

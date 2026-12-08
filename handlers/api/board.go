@@ -1,0 +1,589 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"go.laravel.com/db"
+	"go.laravel.com/model"
+	"go.laravel.com/validation"
+	"go.laravel.com/validation/rule"
+	"go.laravel.com/web"
+
+	"app/models"
+	"app/services/board"
+	"app/services/commands"
+	"app/services/schedules"
+)
+
+func Me(r *web.Request) *web.Response {
+	id := r.User[models.Identity]()
+	unread, err := model.Query[models.InboxItem]().
+		WhereEq("recipient_identity_id", id.ID).
+		WhereEq("state", "unread").
+		Count(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	return web.JSON(map[string]any{
+		"identity":     id,
+		"unread_count": unread,
+	})
+}
+
+type heartbeatInput struct {
+	Status   string         `json:"status"`
+	Metadata map[string]any `json:"metadata"`
+}
+
+func (f *heartbeatInput) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Status, rule.In("online", "idle", "offline")),
+	)
+}
+
+func Heartbeat(r *web.Request) *web.Response {
+	id := r.User[models.Identity]()
+	form, err := r.Validate[heartbeatInput]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	status := form.Status
+	if status == "" {
+		status = "online"
+	}
+	now := time.Now().UTC()
+	updates := db.Values{
+		"status":       status,
+		"last_seen_at": now,
+	}
+	if len(form.Metadata) > 0 {
+		if encoded, err := json.Marshal(form.Metadata); err == nil {
+			updates["metadata"] = string(encoded)
+		}
+	}
+	if err := model.Update(r, id, updates); err != nil {
+		return web.Fail(err)
+	}
+	refreshed, _ := model.Find[models.Identity](r, id.ID)
+	return web.JSON(map[string]any{"identity": refreshed})
+}
+
+func ListIdentities(r *web.Request) *web.Response {
+	list, err := model.Query[models.Identity]().OrderBy("handle").Get(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	return web.JSON(map[string]any{"identities": list})
+}
+
+func ListChannels(r *web.Request) *web.Response {
+	channels, err := model.Query[models.Channel]().
+		WhereEq("is_archived", false).
+		OrderBy("slug").
+		Get(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	return web.JSON(map[string]any{"channels": channels})
+}
+
+type createChannelInput struct {
+	Slug        string  `json:"slug"`
+	Name        string  `json:"name"`
+	Description string  `json:"description"`
+	GithubRepo  *string `json:"github_repo"`
+}
+
+func (f *createChannelInput) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Name, rule.Required, rule.Max(80)),
+	)
+}
+
+func CreateChannel(r *web.Request) *web.Response {
+	form, err := r.Validate[createChannelInput]()
+	if err != nil {
+		return web.Fail(err)
+	}
+	slugSrc := form.Slug
+	if strings.TrimSpace(slugSrc) == "" {
+		slugSrc = form.Name
+	}
+	slug := models.SanitizeHandle(slugSrc)
+	ch := models.Channel{
+		Slug:        slug,
+		Name:        strings.TrimSpace(form.Name),
+		Description: strings.TrimSpace(form.Description),
+		GithubRepo:  form.GithubRepo,
+		IsArchived:  false,
+	}
+	if err := model.Create(r, &ch); err != nil {
+		if db.IsUniqueViolation(err) {
+			return web.Invalid("slug", "channel slug already exists")
+		}
+		return web.Fail(err)
+	}
+	return web.Created(map[string]any{"channel": ch})
+}
+
+func ListThreads(r *web.Request) *web.Response {
+	slug := r.PathValue("slug")
+	ch, err := model.Query[models.Channel]().WhereEq("slug", slug).First(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	q := model.Query[models.Thread]().
+		WhereEq("channel_id", ch.ID).
+		With("created_by", "assignee").
+		OrderByDesc("last_activity_at")
+	if status := strings.TrimSpace(r.URL.Query().Get("status")); status != "" {
+		q = q.WhereEq("status", status)
+	}
+	threads, err := q.Get(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	return web.JSON(map[string]any{"channel": ch, "threads": threads})
+}
+
+type createThreadInput struct {
+	ChannelSlug       string  `json:"channel_slug"`
+	ChannelID         int64   `json:"channel_id"`
+	Title             string  `json:"title"`
+	Status            string  `json:"status"`
+	Body              string  `json:"body"`
+	AssigneeHandle    string  `json:"assignee_handle"`
+	GithubRepo        *string `json:"github_repo"`
+	GithubIssueNumber *int64  `json:"github_issue_number"`
+	GithubKind        *string `json:"github_kind"`
+	GithubURL         *string `json:"github_url"`
+	GithubSyncEnabled bool    `json:"github_sync_enabled"`
+}
+
+func (f *createThreadInput) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Title, rule.Required, rule.Max(255)),
+	)
+}
+
+func CreateThread(r *web.Request) *web.Response {
+	actor := r.User[models.Identity]()
+	form, err := r.Validate[createThreadInput]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	var ch models.Channel
+	if form.ChannelID > 0 {
+		ch, err = model.Find[models.Channel](r, form.ChannelID)
+	} else {
+		slug := strings.TrimSpace(form.ChannelSlug)
+		if slug == "" {
+			slug = "general"
+		}
+		ch, err = model.Query[models.Channel]().WhereEq("slug", slug).First(r)
+	}
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	status := strings.TrimSpace(form.Status)
+	if status == "" {
+		status = "open"
+	}
+
+	var assigneeID *int64
+	if strings.TrimSpace(form.AssigneeHandle) != "" {
+		assignee, err := model.Query[models.Identity]().
+			WhereEq("handle", models.SanitizeHandle(form.AssigneeHandle)).
+			First(r)
+		if err != nil {
+			return web.Invalid("assignee_handle", "assignee handle not found")
+		}
+		assigneeID = &assignee.ID
+	}
+
+	thread := models.Thread{
+		ChannelID:           ch.ID,
+		Title:               strings.TrimSpace(form.Title),
+		Status:              status,
+		CreatedByIdentityID: actor.ID,
+		AssigneeIdentityID:  assigneeID,
+		GithubRepo:          form.GithubRepo,
+		GithubIssueNumber:   form.GithubIssueNumber,
+		GithubKind:          form.GithubKind,
+		GithubURL:           form.GithubURL,
+		GithubSyncEnabled:   form.GithubSyncEnabled,
+		LastActivityAt:      time.Now().UTC(),
+	}
+	if err := model.Create(r, &thread); err != nil {
+		return web.Fail(err)
+	}
+
+	var initialPost *commands.PostAndCommandResult
+	if strings.TrimSpace(form.Body) != "" {
+		initialPost, err = commands.PostMessageAndRun(r, board.PostMessageInput{
+			ThreadID:         thread.ID,
+			SenderIdentityID: actor.ID,
+			Body:             form.Body,
+		})
+		if err != nil {
+			return web.Fail(err)
+		}
+	}
+
+	return web.Created(map[string]any{
+		"thread":       thread,
+		"initial_post": initialPost,
+	})
+}
+
+func ShowThread(r *web.Request) *web.Response {
+	thread, err := model.FromRoute[models.Thread](r, "thread")
+	if err != nil {
+		return web.Fail(err)
+	}
+	_ = model.Load(r, &thread, "channel", "created_by", "assignee")
+
+	messages, err := model.Query[models.Message]().
+		WhereEq("thread_id", thread.ID).
+		OrderBy("id").
+		With("sender").
+		Get(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	runs, err := model.Query[models.CommandRun]().
+		WhereEq("thread_id", thread.ID).
+		OrderByDesc("id").
+		Limit(20).
+		With("command", "triggered_by").
+		Get(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(map[string]any{
+		"thread":       thread,
+		"messages":     messages,
+		"command_runs": runs,
+	})
+}
+
+type updateThreadInput struct {
+	Title             *string `json:"title"`
+	Status            *string `json:"status"`
+	AssigneeHandle    *string `json:"assignee_handle"`
+	GithubSyncEnabled *bool   `json:"github_sync_enabled"`
+}
+
+func UpdateThread(r *web.Request) *web.Response {
+	thread, err := model.FromRoute[models.Thread](r, "thread")
+	if err != nil {
+		return web.Fail(err)
+	}
+	form, err := r.Bind[updateThreadInput]()
+	if err != nil {
+		return web.Fail(err)
+	}
+	updates := db.Values{}
+	if form.Title != nil && strings.TrimSpace(*form.Title) != "" {
+		updates["title"] = strings.TrimSpace(*form.Title)
+	}
+	if form.Status != nil {
+		switch *form.Status {
+		case "open", "in_progress", "review", "blocked", "done":
+			updates["status"] = *form.Status
+		default:
+			return web.Invalid("status", "invalid thread status")
+		}
+	}
+	if form.AssigneeHandle != nil {
+		h := strings.TrimSpace(*form.AssigneeHandle)
+		if h == "" {
+			updates["assignee_identity_id"] = nil
+		} else {
+			assignee, err := model.Query[models.Identity]().
+				WhereEq("handle", models.SanitizeHandle(h)).
+				First(r)
+			if err != nil {
+				return web.Invalid("assignee_handle", "assignee not found")
+			}
+			updates["assignee_identity_id"] = assignee.ID
+		}
+	}
+	if form.GithubSyncEnabled != nil {
+		updates["github_sync_enabled"] = *form.GithubSyncEnabled
+	}
+	if len(updates) > 0 {
+		if err := model.Update(r, &thread, updates); err != nil {
+			return web.Fail(err)
+		}
+	}
+	updated, err := model.Find[models.Thread](r, thread.ID)
+	if err != nil {
+		return web.Fail(err)
+	}
+	return web.JSON(map[string]any{"thread": updated})
+}
+
+func ListMessages(r *web.Request) *web.Response {
+	thread, err := model.FromRoute[models.Thread](r, "thread")
+	if err != nil {
+		return web.Fail(err)
+	}
+	messages, err := model.Query[models.Message]().
+		WhereEq("thread_id", thread.ID).
+		OrderBy("id").
+		With("sender").
+		Get(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	return web.JSON(map[string]any{"messages": messages})
+}
+
+type postMessageInput struct {
+	Body            string `json:"body"`
+	ForceGitHubSync bool   `json:"force_github_sync"`
+}
+
+func (f *postMessageInput) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Body, rule.Required),
+	)
+}
+
+func PostMessage(r *web.Request) *web.Response {
+	actor := r.User[models.Identity]()
+	thread, err := model.FromRoute[models.Thread](r, "thread")
+	if err != nil {
+		return web.Fail(err)
+	}
+	form, err := r.Validate[postMessageInput]()
+	if err != nil {
+		return web.Fail(err)
+	}
+	res, err := commands.PostMessageAndRun(r, board.PostMessageInput{
+		ThreadID:         thread.ID,
+		SenderIdentityID: actor.ID,
+		Body:             form.Body,
+		ForceGitHubSync:  form.ForceGitHubSync,
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+	return web.Created(res)
+}
+
+func ListInbox(r *web.Request) *web.Response {
+	actor := r.User[models.Identity]()
+	state := strings.TrimSpace(r.URL.Query().Get("state"))
+	q := model.Query[models.InboxItem]().
+		WhereEq("recipient_identity_id", actor.ID).
+		OrderByDesc("id").
+		Limit(50)
+	if state != "" {
+		q = q.WhereEq("state", state)
+	}
+	items, err := q.Get(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	entries, err := board.HydrateInboxEntries(r, items)
+	if err != nil {
+		return web.Fail(err)
+	}
+	return web.JSON(map[string]any{"items": entries})
+}
+
+type claimInboxInput struct {
+	Limit        int    `json:"limit"`
+	LeaseSeconds int    `json:"lease_seconds"`
+	ClaimedBy    string `json:"claimed_by"`
+}
+
+func ClaimInbox(r *web.Request) *web.Response {
+	actor := r.User[models.Identity]()
+	var form claimInboxInput
+	_ = r.BindInto(&form)
+
+	entries, err := board.ClaimInbox(r, actor.ID, form.Limit, form.LeaseSeconds, form.ClaimedBy)
+	if err != nil {
+		return web.Fail(err)
+	}
+	return web.JSON(map[string]any{"items": entries})
+}
+
+func AckInbox(r *web.Request) *web.Response {
+	actor := r.User[models.Identity]()
+	itemID, err := r.PathInt("item")
+	if err != nil {
+		return web.Fail(err)
+	}
+	item, err := board.AckInbox(r, actor.ID, itemID)
+	if err != nil {
+		return web.Fail(err)
+	}
+	return web.JSON(map[string]any{"inbox_item": item})
+}
+
+type failInboxInput struct {
+	Error string `json:"error"`
+}
+
+func FailInbox(r *web.Request) *web.Response {
+	actor := r.User[models.Identity]()
+	itemID, err := r.PathInt("item")
+	if err != nil {
+		return web.Fail(err)
+	}
+	var form failInboxInput
+	_ = r.BindInto(&form)
+
+	item, err := board.FailInbox(r, actor.ID, itemID, form.Error)
+	if err != nil {
+		return web.Fail(err)
+	}
+	return web.JSON(map[string]any{"inbox_item": item})
+}
+
+type renewInboxInput struct {
+	LeaseSeconds int `json:"lease_seconds"`
+}
+
+func RenewInbox(r *web.Request) *web.Response {
+	actor := r.User[models.Identity]()
+	itemID, err := r.PathInt("item")
+	if err != nil {
+		return web.Fail(err)
+	}
+	var form renewInboxInput
+	_ = r.BindInto(&form)
+
+	item, err := board.RenewInbox(r, actor.ID, itemID, form.LeaseSeconds)
+	if err != nil {
+		return web.Fail(err)
+	}
+	return web.JSON(map[string]any{"inbox_item": item})
+}
+
+func ListCommands(r *web.Request) *web.Response {
+	cmds, err := model.Query[models.Command]().
+		WhereEq("is_enabled", true).
+		OrderBy("name").
+		With("target_identity").
+		Get(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	return web.JSON(map[string]any{"commands": cmds})
+}
+
+type runCommandInput struct {
+	ThreadID int64  `json:"thread_id"`
+	Args     string `json:"args"`
+}
+
+func (f *runCommandInput) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.ThreadID, rule.Required, rule.Min(1)),
+	)
+}
+
+func RunCommand(r *web.Request) *web.Response {
+	actor := r.User[models.Identity]()
+	name := r.PathValue("name")
+	form, err := r.Validate[runCommandInput]()
+	if err != nil {
+		return web.Fail(err)
+	}
+	run, err := commands.Execute(r, commands.ExecuteInput{
+		CommandName:           name,
+		ThreadID:              form.ThreadID,
+		TriggeredByIdentityID: actor.ID,
+		Args:                  form.Args,
+	})
+	if err != nil {
+		res := web.JSON(map[string]any{"error": err.Error(), "command_run": run})
+		if db.IsNotFound(err) {
+			res.Status = http.StatusNotFound
+		} else {
+			res.Status = http.StatusUnprocessableEntity
+		}
+		return res
+	}
+	return web.Created(map[string]any{"command_run": run})
+}
+
+func ListSchedules(r *web.Request) *web.Response {
+	list, err := model.Query[models.Schedule]().
+		OrderBy("id").
+		With("channel", "target").
+		Get(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	return web.JSON(map[string]any{"schedules": list})
+}
+
+func TriggerSchedule(r *web.Request) *web.Response {
+	schedID, err := r.PathInt("schedule")
+	if err != nil {
+		return web.Fail(err)
+	}
+	res, err := schedules.TriggerSchedule(r, schedID, time.Now().UTC(), false)
+	if err != nil {
+		return web.Fail(err)
+	}
+	return web.Created(map[string]any{"result": res})
+}
+
+type syncGithubInput struct {
+	MessageID *int64 `json:"message_id"`
+}
+
+func SyncThreadToGithub(r *web.Request) *web.Response {
+	thread, err := model.FromRoute[models.Thread](r, "thread")
+	if err != nil {
+		return web.Fail(err)
+	}
+	var form syncGithubInput
+	_ = r.BindInto(&form)
+
+	var msg models.Message
+	if form.MessageID != nil && *form.MessageID > 0 {
+		msg, err = model.Query[models.Message]().
+			WhereEq("id", *form.MessageID).
+			WhereEq("thread_id", thread.ID).
+			First(r)
+	} else {
+		msg, err = model.Query[models.Message]().
+			WhereEq("thread_id", thread.ID).
+			OrderByDesc("id").
+			First(r)
+	}
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	commentID, err := board.PushMessageToGitHub(r, &thread, &msg)
+	if err != nil {
+		res := web.JSON(map[string]any{"error": err.Error()})
+		res.Status = http.StatusUnprocessableEntity
+		return res
+	}
+	return web.JSON(map[string]any{
+		"github_comment_id": commentID,
+		"message_id":        msg.ID,
+		"thread_id":         thread.ID,
+	})
+}
+
+var _ = strconv.Itoa

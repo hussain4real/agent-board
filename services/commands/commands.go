@@ -1,0 +1,426 @@
+package commands
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"go.laravel.com/db"
+	"go.laravel.com/model"
+
+	"app/models"
+	"app/services"
+	"app/services/board"
+)
+
+type ExecuteInput struct {
+	CommandName           string
+	ThreadID              int64
+	TriggeredByIdentityID int64
+	TriggerMessageID      *int64
+	Args                  string
+}
+
+type PostAndCommandResult struct {
+	Post       *board.PostMessageResult `json:"post"`
+	CommandRun *models.CommandRun       `json:"command_run,omitempty"`
+}
+
+// PostMessageAndRun posts a message and, if the first line starts with a registered enabled /command, executes it.
+func PostMessageAndRun(ctx context.Context, input board.PostMessageInput) (*PostAndCommandResult, error) {
+	postRes, err := board.PostMessage(ctx, input)
+	if err != nil {
+		return nil, err
+	}
+
+	out := &PostAndCommandResult{Post: postRes}
+	cmdName, cmdArgs, ok := board.ParseLeadingCommand(postRes.Message.Body)
+	if !ok {
+		return out, nil
+	}
+
+	cmd, err := model.Query[models.Command]().WhereEq("name", cmdName).First(ctx)
+	if err != nil {
+		if db.IsNotFound(err) {
+			return out, nil
+		}
+		return out, err
+	}
+	if !cmd.IsEnabled {
+		return out, nil
+	}
+
+	msgID := postRes.Message.ID
+	run, err := Execute(ctx, ExecuteInput{
+		CommandName:           cmdName,
+		ThreadID:              postRes.Thread.ID,
+		TriggeredByIdentityID: input.SenderIdentityID,
+		TriggerMessageID:      &msgID,
+		Args:                  cmdArgs,
+	})
+	if err != nil {
+		return out, err
+	}
+	out.CommandRun = run
+	return out, nil
+}
+
+// Execute runs a named deterministic /command inside a thread and posts the result back to the thread.
+func Execute(ctx context.Context, input ExecuteInput) (*models.CommandRun, error) {
+	name := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(input.CommandName), "/"))
+	if name == "" {
+		return nil, errors.New("command name is required")
+	}
+
+	cmd, err := model.Query[models.Command]().WhereEq("name", name).First(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !cmd.IsEnabled {
+		return nil, fmt.Errorf("command /%s is disabled", cmd.Name)
+	}
+
+	thread, err := model.Find[models.Thread](ctx, input.ThreadID)
+	if err != nil {
+		return nil, err
+	}
+	triggeredBy, err := model.Find[models.Identity](ctx, input.TriggeredByIdentityID)
+	if err != nil {
+		return nil, err
+	}
+	bot, err := ensureBoardBot(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	now := time.Now().UTC()
+	run := models.CommandRun{
+		CommandID:             cmd.ID,
+		ThreadID:              thread.ID,
+		TriggerMessageID:      input.TriggerMessageID,
+		TriggeredByIdentityID: triggeredBy.ID,
+		Args:                  strings.TrimSpace(input.Args),
+		Status:                "running",
+		StartedAt:             &now,
+	}
+	if err := model.Create(ctx, &run); err != nil {
+		return nil, err
+	}
+
+	var (
+		output          string
+		explicitTargets []int64
+		forceGitHubSync bool
+		execErr         error
+	)
+
+	switch cmd.HandlerType {
+	case "agent_dispatch":
+		output, explicitTargets, execErr = runAgentDispatch(ctx, &cmd, &thread, &triggeredBy, run.Args)
+	case "builtin":
+		output, explicitTargets, forceGitHubSync, execErr = runBuiltin(ctx, &cmd, &thread, &triggeredBy, run.Args)
+	case "webhook":
+		output, execErr = runWebhook(ctx, &cmd, &thread, &triggeredBy, run.Args)
+	case "github_dispatch":
+		output, execErr = runGithubDispatch(ctx, &cmd, &thread, &triggeredBy, run.Args)
+	default:
+		execErr = fmt.Errorf("unsupported handler_type %q", cmd.HandlerType)
+	}
+
+	finished := time.Now().UTC()
+	if execErr != nil {
+		errText := execErr.Error()
+		_ = model.Update(ctx, &run, db.Values{
+			"status":        "failed",
+			"error_message": errText,
+			"finished_at":   finished,
+		})
+		run.Status = "failed"
+		run.ErrorMessage = &errText
+		run.FinishedAt = &finished
+
+		failPost, _ := board.PostMessage(ctx, board.PostMessageInput{
+			ThreadID:         thread.ID,
+			SenderIdentityID: bot.ID,
+			Kind:             "command_result",
+			Body:             fmt.Sprintf("Command `/%s` failed: %s", cmd.Name, errText),
+			Metadata: map[string]any{
+				"command":        cmd.Name,
+				"command_run_id": run.ID,
+				"status":         "failed",
+			},
+			SkipGitHubSync: true,
+		})
+		if failPost != nil {
+			resID := failPost.Message.ID
+			_ = model.Update(ctx, &run, db.Values{"result_message_id": resID})
+			run.ResultMessageID = &resID
+		}
+		return &run, execErr
+	}
+
+	postRes, err := board.PostMessage(ctx, board.PostMessageInput{
+		ThreadID:             thread.ID,
+		SenderIdentityID:     bot.ID,
+		Kind:                 "command_result",
+		Body:                 output,
+		Reason:               "command",
+		ExplicitRecipientIDs: explicitTargets,
+		ForceGitHubSync:      forceGitHubSync,
+		Metadata: map[string]any{
+			"command":        cmd.Name,
+			"command_run_id": run.ID,
+			"status":         "succeeded",
+		},
+	})
+	if err != nil {
+		errText := err.Error()
+		_ = model.Update(ctx, &run, db.Values{
+			"status":        "failed",
+			"error_message": errText,
+			"finished_at":   finished,
+		})
+		run.Status = "failed"
+		run.ErrorMessage = &errText
+		run.FinishedAt = &finished
+		return &run, err
+	}
+
+	resID := postRes.Message.ID
+	if err := model.Update(ctx, &run, db.Values{
+		"status":            "succeeded",
+		"result_message_id": resID,
+		"output":            output,
+		"finished_at":       finished,
+	}); err != nil {
+		return &run, err
+	}
+	run.Status = "succeeded"
+	run.ResultMessageID = &resID
+	run.Output = output
+	run.FinishedAt = &finished
+	return &run, nil
+}
+
+func renderTemplate(tpl string, thread *models.Thread, triggeredBy *models.Identity, args string) string {
+	ghURL := ""
+	if thread.GithubURL != nil {
+		ghURL = *thread.GithubURL
+	}
+	r := strings.NewReplacer(
+		"{{args}}", args,
+		"{{thread_title}}", thread.Title,
+		"{{github_url}}", ghURL,
+		"{{triggered_by}}", "@"+triggeredBy.Handle,
+	)
+	out := strings.TrimSpace(r.Replace(tpl))
+	if out == "" {
+		out = args
+	}
+	return out
+}
+
+func runAgentDispatch(ctx context.Context, cmd *models.Command, thread *models.Thread, triggeredBy *models.Identity, args string) (string, []int64, error) {
+	rendered := renderTemplate(cmd.PromptTemplate, thread, triggeredBy, args)
+	var targets []int64
+	if cmd.TargetIdentityID != nil {
+		target, err := model.Find[models.Identity](ctx, *cmd.TargetIdentityID)
+		if err != nil {
+			return "", nil, err
+		}
+		targets = append(targets, target.ID)
+		if !strings.Contains(strings.ToLower(rendered), "@"+target.Handle) {
+			rendered = fmt.Sprintf("@%s %s", target.Handle, rendered)
+		}
+	}
+	body := fmt.Sprintf("[/%s by @%s]\n%s", cmd.Name, triggeredBy.Handle, rendered)
+	return body, targets, nil
+}
+
+func runBuiltin(ctx context.Context, cmd *models.Command, thread *models.Thread, triggeredBy *models.Identity, args string) (string, []int64, bool, error) {
+	var targets []int64
+	if cmd.TargetIdentityID != nil {
+		targets = append(targets, *cmd.TargetIdentityID)
+	}
+
+	switch cmd.Name {
+	case "handoff":
+		recent, err := model.Query[models.Message]().
+			WhereEq("thread_id", thread.ID).
+			OrderByDesc("id").
+			Limit(6).
+			With("sender").
+			Get(ctx)
+		if err != nil {
+			return "", nil, false, err
+		}
+		var b strings.Builder
+		b.WriteString(fmt.Sprintf("### Handoff Summary (`%s`)\n", thread.Title))
+		b.WriteString(fmt.Sprintf("- **Status:** `%s`\n", thread.Status))
+		b.WriteString(fmt.Sprintf("- **Prepared by:** @%s\n", triggeredBy.Handle))
+		if thread.GithubURL != nil {
+			b.WriteString(fmt.Sprintf("- **GitHub:** %s\n", *thread.GithubURL))
+		}
+		if args != "" {
+			b.WriteString(fmt.Sprintf("- **Scope / Notes:** %s\n", args))
+		}
+		if len(recent) > 0 {
+			b.WriteString("\n**Recent context:**\n")
+			for i := len(recent) - 1; i >= 0; i-- {
+				m := recent[i]
+				senderHandle := "unknown"
+				if m.Sender != nil {
+					senderHandle = m.Sender.Handle
+				}
+				snippet := strings.ReplaceAll(strings.TrimSpace(m.Body), "\n", " ")
+				if len(snippet) > 160 {
+					snippet = snippet[:157] + "..."
+				}
+				b.WriteString(fmt.Sprintf("- @%s: %s\n", senderHandle, snippet))
+			}
+		}
+		return strings.TrimSpace(b.String()), targets, true, nil
+
+	case "grill":
+		topic := args
+		if topic == "" {
+			topic = thread.Title
+		}
+		prefix := ""
+		if cmd.TargetIdentityID != nil {
+			if target, err := model.Find[models.Identity](ctx, *cmd.TargetIdentityID); err == nil {
+				prefix = "@" + target.Handle + " "
+			}
+		}
+		body := fmt.Sprintf("%s**Collaborative Grilling (`/grill`)** requested by @%s\n- Topic: %s\n- Checklist: verify assumptions, failure modes, ownership boundaries, and test plan.", prefix, triggeredBy.Handle, topic)
+		return body, targets, false, nil
+
+	default:
+		rendered := renderTemplate(cmd.PromptTemplate, thread, triggeredBy, args)
+		prefix := ""
+		if cmd.TargetIdentityID != nil {
+			if target, err := model.Find[models.Identity](ctx, *cmd.TargetIdentityID); err == nil && !strings.Contains(strings.ToLower(rendered), "@"+target.Handle) {
+				prefix = "@" + target.Handle + " "
+			}
+		}
+		body := fmt.Sprintf("[/%s by @%s]\n%s%s", cmd.Name, triggeredBy.Handle, prefix, rendered)
+		return body, targets, false, nil
+	}
+}
+
+func runWebhook(ctx context.Context, cmd *models.Command, thread *models.Thread, triggeredBy *models.Identity, args string) (string, error) {
+	if cmd.WebhookURL == nil || strings.TrimSpace(*cmd.WebhookURL) == "" {
+		return "", errors.New("webhook_url is not configured")
+	}
+
+	payloadMap := map[string]any{
+		"command":             cmd.Name,
+		"args":                args,
+		"thread_id":           thread.ID,
+		"thread_title":        thread.Title,
+		"triggered_by":        triggeredBy.Handle,
+		"github_repo":         thread.GithubRepo,
+		"github_issue_number": thread.GithubIssueNumber,
+	}
+	payloadBytes, err := json.Marshal(payloadMap)
+	if err != nil {
+		return "", err
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSpace(*cmd.WebhookURL), bytes.NewReader(payloadBytes))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if cmd.WebhookSecret != nil && strings.TrimSpace(*cmd.WebhookSecret) != "" {
+		mac := hmac.New(sha256.New, []byte(*cmd.WebhookSecret))
+		mac.Write(payloadBytes)
+		req.Header.Set("X-Agent-Board-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+	}
+
+	httpClient := &http.Client{Timeout: 15 * time.Second}
+	if svcs := services.From(ctx); svcs != nil && svcs.Webhook != nil {
+		httpClient = svcs.Webhook
+	}
+
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+
+	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return "", err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("webhook returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBytes)))
+	}
+
+	var parsed struct {
+		Output  string `json:"output"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(respBytes, &parsed); err == nil {
+		if strings.TrimSpace(parsed.Output) != "" {
+			return fmt.Sprintf("[/%s webhook]\n%s", cmd.Name, strings.TrimSpace(parsed.Output)), nil
+		}
+		if strings.TrimSpace(parsed.Message) != "" {
+			return fmt.Sprintf("[/%s webhook]\n%s", cmd.Name, strings.TrimSpace(parsed.Message)), nil
+		}
+	}
+	text := strings.TrimSpace(string(respBytes))
+	if text == "" {
+		text = "Webhook completed with empty response."
+	}
+	return fmt.Sprintf("[/%s webhook]\n%s", cmd.Name, text), nil
+}
+
+func runGithubDispatch(ctx context.Context, cmd *models.Command, thread *models.Thread, triggeredBy *models.Identity, args string) (string, error) {
+	repo := ""
+	if cmd.GithubRepo != nil && strings.TrimSpace(*cmd.GithubRepo) != "" {
+		repo = strings.TrimSpace(*cmd.GithubRepo)
+	} else if thread.GithubRepo != nil {
+		repo = strings.TrimSpace(*thread.GithubRepo)
+	}
+	if repo == "" {
+		return "", errors.New("github_repo is required for github_dispatch command")
+	}
+	if cmd.GithubWorkflow == nil || strings.TrimSpace(*cmd.GithubWorkflow) == "" {
+		return "", errors.New("github_workflow is required for github_dispatch command")
+	}
+	svcs := services.From(ctx)
+	if svcs == nil || svcs.Github == nil {
+		return "", errors.New("github client is not configured")
+	}
+
+	inputs := map[string]any{
+		"thread_id":    fmt.Sprintf("%d", thread.ID),
+		"triggered_by": triggeredBy.Handle,
+		"args":         args,
+	}
+	if err := svcs.Github.DispatchWorkflow(ctx, repo, strings.TrimSpace(*cmd.GithubWorkflow), "dev", inputs); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("[/%s] Dispatched GitHub Actions workflow `%s` on `%s` (requested by @%s).", cmd.Name, *cmd.GithubWorkflow, repo, triggeredBy.Handle), nil
+}
+
+func ensureBoardBot(ctx context.Context) (models.Identity, error) {
+	bot, _, err := model.FirstOrCreate[models.Identity](ctx, db.Values{"handle": "board-bot"}, db.Values{
+		"display_name": "Board Bot",
+		"kind":         "workflow",
+		"vendor":       "custom",
+		"status":       "online",
+		"metadata":     "{}",
+	})
+	return bot, err
+}
