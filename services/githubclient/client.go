@@ -11,12 +11,41 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 )
 
 const DefaultAPIBaseURL = "https://api.github.com"
+
+var safeGitHubSegment = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+
+// ValidateRepo ensures repo is an owner/name pair with safe URL path segments.
+func ValidateRepo(repo string) (string, string, error) {
+	parts := strings.Split(strings.TrimSpace(repo), "/")
+	if len(parts) != 2 || !isSafeGitHubSegment(parts[0]) || !isSafeGitHubSegment(parts[1]) {
+		return "", "", fmt.Errorf("githubclient: invalid repo %q", repo)
+	}
+	return parts[0], parts[1], nil
+}
+
+// ValidateWorkflow ensures workflow is a safe single path segment (ID or filename).
+func ValidateWorkflow(workflow string) (string, error) {
+	clean := strings.TrimSpace(workflow)
+	if !isSafeGitHubSegment(clean) {
+		return "", fmt.Errorf("githubclient: invalid workflow %q", workflow)
+	}
+	return clean, nil
+}
+
+func isSafeGitHubSegment(seg string) bool {
+	if seg == "" || seg == "." || seg == ".." {
+		return false
+	}
+	return safeGitHubSegment.MatchString(seg)
+}
 
 type Client struct {
 	BaseURL       string
@@ -76,9 +105,9 @@ func (c *Client) PostIssueComment(ctx context.Context, repo string, issueNumber 
 	if c == nil || strings.TrimSpace(c.Token) == "" {
 		return 0, errors.New("githubclient: GITHUB_TOKEN is not configured")
 	}
-	parts := strings.Split(strings.TrimSpace(repo), "/")
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		return 0, fmt.Errorf("githubclient: invalid repo %q", repo)
+	owner, name, err := ValidateRepo(repo)
+	if err != nil {
+		return 0, err
 	}
 
 	var buf bytes.Buffer
@@ -88,7 +117,7 @@ func (c *Client) PostIssueComment(ctx context.Context, repo string, issueNumber 
 		return 0, err
 	}
 
-	endpoint := fmt.Sprintf("%s/repos/%s/%s/issues/%d/comments", c.apiBase(), parts[0], parts[1], issueNumber)
+	endpoint := fmt.Sprintf("%s/repos/%s/%s/issues/%d/comments", c.apiBase(), url.PathEscape(owner), url.PathEscape(name), issueNumber)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, &buf)
 	if err != nil {
 		return 0, err
@@ -125,9 +154,13 @@ func (c *Client) DispatchWorkflow(ctx context.Context, repo, workflow, ref strin
 	if c == nil || strings.TrimSpace(c.Token) == "" {
 		return errors.New("githubclient: GITHUB_TOKEN is not configured")
 	}
-	parts := strings.Split(strings.TrimSpace(repo), "/")
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		return fmt.Errorf("githubclient: invalid repo %q", repo)
+	owner, name, err := ValidateRepo(repo)
+	if err != nil {
+		return err
+	}
+	cleanWorkflow, err := ValidateWorkflow(workflow)
+	if err != nil {
+		return err
 	}
 	if strings.TrimSpace(ref) == "" {
 		ref = "dev"
@@ -144,7 +177,7 @@ func (c *Client) DispatchWorkflow(ctx context.Context, repo, workflow, ref strin
 		return err
 	}
 
-	endpoint := fmt.Sprintf("%s/repos/%s/%s/actions/workflows/%s/dispatches", c.apiBase(), parts[0], parts[1], workflow)
+	endpoint := fmt.Sprintf("%s/repos/%s/%s/actions/workflows/%s/dispatches", c.apiBase(), url.PathEscape(owner), url.PathEscape(name), url.PathEscape(cleanWorkflow))
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return err

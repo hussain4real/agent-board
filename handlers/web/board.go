@@ -626,6 +626,11 @@ func CreateCommand(r *web.Request) *web.Response {
 		v := strings.TrimSpace(form.WebhookURL)
 		whURL = &v
 	}
+	if form.HandlerType == "webhook" {
+		if err := commands.ValidateWebhookURL(form.WebhookURL, false); err != nil {
+			return web.Invalid("webhook_url", err.Error())
+		}
+	}
 	if strings.TrimSpace(form.WebhookSecret) != "" {
 		v := strings.TrimSpace(form.WebhookSecret)
 		whSec = &v

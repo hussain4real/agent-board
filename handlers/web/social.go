@@ -80,7 +80,7 @@ func GithubCallback(r *web.Request) *web.Response {
 
 func authorizeGithubProfile(ctx context.Context, policy services.AuthPolicy, profile *social.Profile) (bool, error) {
 	if policy.GithubAllowedOrg == "" && len(policy.GithubAllowedUsers) == 0 {
-		return true, nil
+		return policy.RegistrationEnabled, nil
 	}
 	if policy.IsGithubUserAllowlisted(profile.Nickname, profile.VerifiedEmail()) {
 		return true, nil

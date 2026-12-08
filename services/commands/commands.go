@@ -10,7 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -317,9 +319,101 @@ func runBuiltin(ctx context.Context, cmd *models.Command, thread *models.Thread,
 	}
 }
 
+func isDisallowedWebhookIP(ip net.IP) bool {
+	if ip == nil {
+		return true
+	}
+	return ip.IsLoopback() ||
+		ip.IsPrivate() ||
+		ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() ||
+		ip.IsUnspecified() ||
+		ip.IsMulticast()
+}
+
+// ValidateWebhookURL rejects non-HTTP(S) URLs and, unless allowPrivate is true, loopback/private/link-local targets.
+func ValidateWebhookURL(rawURL string, allowPrivate bool) error {
+	clean := strings.TrimSpace(rawURL)
+	if clean == "" {
+		return errors.New("webhook URL is required")
+	}
+	parsed, err := url.Parse(clean)
+	if err != nil {
+		return fmt.Errorf("invalid webhook URL: %w", err)
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return errors.New("webhook URL must use http or https")
+	}
+	host := strings.TrimSpace(parsed.Hostname())
+	if host == "" {
+		return errors.New("webhook URL must include a host")
+	}
+	if allowPrivate {
+		return nil
+	}
+
+	lowerHost := strings.ToLower(host)
+	if lowerHost == "localhost" || strings.HasSuffix(lowerHost, ".localhost") {
+		return errors.New("localhost webhook URLs are not allowed")
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		if isDisallowedWebhookIP(ip) {
+			return errors.New("private or loopback webhook IP addresses are not allowed")
+		}
+		return nil
+	}
+	addrs, err := net.DefaultResolver.LookupIPAddr(context.Background(), host)
+	if err == nil {
+		for _, addr := range addrs {
+			if isDisallowedWebhookIP(addr.IP) {
+				return errors.New("webhook host resolves to a private or loopback IP address")
+			}
+		}
+	}
+	return nil
+}
+
+func hardenedWebhookClient() *http.Client {
+	dialer := &net.Dialer{Timeout: 5 * time.Second}
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			host, port, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, err
+			}
+			ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+			if err != nil {
+				return nil, err
+			}
+			for _, ipAddr := range ips {
+				if isDisallowedWebhookIP(ipAddr.IP) {
+					return nil, fmt.Errorf("blocked webhook connection to private IP %s", ipAddr.IP.String())
+				}
+			}
+			if len(ips) == 0 {
+				return nil, errors.New("webhook host resolved to no addresses")
+			}
+			return dialer.DialContext(ctx, network, net.JoinHostPort(ips[0].IP.String(), port))
+		},
+	}
+	return &http.Client{
+		Timeout:   15 * time.Second,
+		Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
 func runWebhook(ctx context.Context, cmd *models.Command, thread *models.Thread, triggeredBy *models.Identity, args string) (string, error) {
 	if cmd.WebhookURL == nil || strings.TrimSpace(*cmd.WebhookURL) == "" {
 		return "", errors.New("webhook_url is not configured")
+	}
+	svcs := services.From(ctx)
+	allowPrivate := svcs != nil && svcs.AllowPrivateWebhooks
+	if err := ValidateWebhookURL(*cmd.WebhookURL, allowPrivate); err != nil {
+		return "", err
 	}
 
 	payloadMap := map[string]any{
@@ -347,9 +441,11 @@ func runWebhook(ctx context.Context, cmd *models.Command, thread *models.Thread,
 		req.Header.Set("X-Agent-Board-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
 	}
 
-	httpClient := &http.Client{Timeout: 15 * time.Second}
-	if svcs := services.From(ctx); svcs != nil && svcs.Webhook != nil {
+	var httpClient *http.Client
+	if allowPrivate && svcs != nil && svcs.Webhook != nil {
 		httpClient = svcs.Webhook
+	} else {
+		httpClient = hardenedWebhookClient()
 	}
 
 	resp, err := httpClient.Do(req)

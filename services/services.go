@@ -13,9 +13,10 @@ import (
 )
 
 type Services struct {
-	Github  *githubclient.Client
-	Webhook *http.Client
-	Auth    AuthPolicy
+	Github               *githubclient.Client
+	Webhook              *http.Client
+	Auth                 AuthPolicy
+	AllowPrivateWebhooks bool
 }
 
 func New(env *config.Env, app *laravel.App) Services {
@@ -23,6 +24,8 @@ func New(env *config.Env, app *laravel.App) Services {
 	if baseURL == "" {
 		baseURL = githubclient.DefaultAPIBaseURL
 	}
+	allowPrivateWebhooks := strings.EqualFold(env.String("APP_ENV", ""), "testing") &&
+		!strings.EqualFold(env.String("BOARD_ALLOW_PRIVATE_WEBHOOKS", ""), "false")
 	return Services{
 		Github: &githubclient.Client{
 			BaseURL:       baseURL,
@@ -30,8 +33,9 @@ func New(env *config.Env, app *laravel.App) Services {
 			WebhookSecret: strings.TrimSpace(env.String("GITHUB_WEBHOOK_SECRET", "")),
 			HTTP:          &http.Client{Timeout: 15 * time.Second},
 		},
-		Webhook: &http.Client{Timeout: 15 * time.Second},
-		Auth:    ParseAuthPolicy(env),
+		Webhook:              &http.Client{Timeout: 15 * time.Second},
+		Auth:                 ParseAuthPolicy(env),
+		AllowPrivateWebhooks: allowPrivateWebhooks,
 	}
 }
 

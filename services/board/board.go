@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"go.laravel.com/date"
@@ -223,7 +224,7 @@ func PostMessage(ctx context.Context, input PostMessageInput) (*PostMessageResul
 			if err == nil {
 				shouldPush = !integration.PushHandoffsOnly
 			} else if db.IsNotFound(err) {
-				shouldPush = true
+				shouldPush = false
 			}
 		}
 		if shouldPush {
@@ -239,13 +240,28 @@ func PostMessage(ctx context.Context, input PostMessageInput) (*PostMessageResul
 	return &result, nil
 }
 
+var inFlightGitHubSync sync.Map
+
 // PushMessageToGitHub posts a board message as a GitHub Issue/PR comment with loop-prevention marker.
 func PushMessageToGitHub(ctx context.Context, thread *models.Thread, msg *models.Message) (int64, error) {
 	if thread.GithubRepo == nil || thread.GithubIssueNumber == nil {
 		return 0, errors.New("thread is not linked to a GitHub issue or pull request")
 	}
+	if _, _, err := githubclient.ValidateRepo(*thread.GithubRepo); err != nil {
+		return 0, err
+	}
 	if msg.GithubCommentID != nil {
 		return *msg.GithubCommentID, nil
+	}
+
+	if _, loaded := inFlightGitHubSync.LoadOrStore(msg.ID, struct{}{}); loaded {
+		return 0, errors.New("github sync already in flight for this message")
+	}
+	defer inFlightGitHubSync.Delete(msg.ID)
+
+	if latest, err := model.Find[models.Message](ctx, msg.ID); err == nil && latest.GithubCommentID != nil {
+		msg.GithubCommentID = latest.GithubCommentID
+		return *latest.GithubCommentID, nil
 	}
 
 	svcs := services.From(ctx)
@@ -354,47 +370,76 @@ func ClaimInbox(ctx context.Context, identityID int64, limit int, leaseSeconds i
 }
 
 func AckInbox(ctx context.Context, identityID, itemID int64) (models.InboxItem, error) {
-	item, err := model.Query[models.InboxItem]().
-		WhereEq("id", itemID).
-		WhereEq("recipient_identity_id", identityID).
-		First(ctx)
+	now := date.Now(ctx).UTC()
+	var item models.InboxItem
+	err := db.Transaction(ctx, func(tx context.Context) error {
+		var rows []models.InboxItem
+		if err := db.Table("inbox_items").
+			WhereEq("id", itemID).
+			WhereEq("recipient_identity_id", identityID).
+			LockForUpdate().
+			GetInto(tx, &rows); err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			return &db.NotFoundError{Table: "inbox_items"}
+		}
+		item = rows[0]
+		if item.State == "claimed" && item.LeaseExpiresAt != nil && !item.LeaseExpiresAt.After(now) {
+			return errors.New("inbox lease has expired")
+		}
+		if err := model.Update(tx, &item, db.Values{
+			"state":    "acked",
+			"acked_at": now,
+		}); err != nil {
+			return err
+		}
+		item.State = "acked"
+		item.AckedAt = &now
+		return nil
+	})
 	if err != nil {
 		return models.InboxItem{}, err
 	}
-
-	now := date.Now(ctx).UTC()
-	if err := model.Update(ctx, &item, db.Values{
-		"state":    "acked",
-		"acked_at": now,
-	}); err != nil {
-		return models.InboxItem{}, err
-	}
-	item.State = "acked"
-	item.AckedAt = &now
 	return item, nil
 }
 
 func FailInbox(ctx context.Context, identityID, itemID int64, reason string) (models.InboxItem, error) {
-	item, err := model.Query[models.InboxItem]().
-		WhereEq("id", itemID).
-		WhereEq("recipient_identity_id", identityID).
-		First(ctx)
-	if err != nil {
-		return models.InboxItem{}, err
-	}
-
+	now := date.Now(ctx).UTC()
 	errMsg := strings.TrimSpace(reason)
 	if errMsg == "" {
 		errMsg = "processing failed"
 	}
-	if err := model.Update(ctx, &item, db.Values{
-		"state":      "failed",
-		"last_error": errMsg,
-	}); err != nil {
+	var item models.InboxItem
+	err := db.Transaction(ctx, func(tx context.Context) error {
+		var rows []models.InboxItem
+		if err := db.Table("inbox_items").
+			WhereEq("id", itemID).
+			WhereEq("recipient_identity_id", identityID).
+			LockForUpdate().
+			GetInto(tx, &rows); err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			return &db.NotFoundError{Table: "inbox_items"}
+		}
+		item = rows[0]
+		if item.State == "claimed" && item.LeaseExpiresAt != nil && !item.LeaseExpiresAt.After(now) {
+			return errors.New("inbox lease has expired")
+		}
+		if err := model.Update(tx, &item, db.Values{
+			"state":      "failed",
+			"last_error": errMsg,
+		}); err != nil {
+			return err
+		}
+		item.State = "failed"
+		item.LastError = &errMsg
+		return nil
+	})
+	if err != nil {
 		return models.InboxItem{}, err
 	}
-	item.State = "failed"
-	item.LastError = &errMsg
 	return item, nil
 }
 
@@ -405,22 +450,38 @@ func RenewInbox(ctx context.Context, identityID, itemID int64, leaseSeconds int)
 	if leaseSeconds > 3600 {
 		leaseSeconds = 3600
 	}
-	item, err := model.Query[models.InboxItem]().
-		WhereEq("id", itemID).
-		WhereEq("recipient_identity_id", identityID).
-		First(ctx)
+	now := date.Now(ctx).UTC()
+	expiresAt := now.Add(time.Duration(leaseSeconds) * time.Second)
+
+	var item models.InboxItem
+	err := db.Transaction(ctx, func(tx context.Context) error {
+		var rows []models.InboxItem
+		if err := db.Table("inbox_items").
+			WhereEq("id", itemID).
+			WhereEq("recipient_identity_id", identityID).
+			LockForUpdate().
+			GetInto(tx, &rows); err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			return &db.NotFoundError{Table: "inbox_items"}
+		}
+		item = rows[0]
+		if item.State != "claimed" {
+			return fmt.Errorf("cannot renew inbox item in state %q", item.State)
+		}
+		if item.LeaseExpiresAt != nil && !item.LeaseExpiresAt.After(now) {
+			return errors.New("inbox lease has expired")
+		}
+		if err := model.Update(tx, &item, db.Values{"lease_expires_at": expiresAt}); err != nil {
+			return err
+		}
+		item.LeaseExpiresAt = &expiresAt
+		return nil
+	})
 	if err != nil {
 		return models.InboxItem{}, err
 	}
-	if item.State != "claimed" {
-		return models.InboxItem{}, fmt.Errorf("cannot renew inbox item in state %q", item.State)
-	}
-
-	expiresAt := date.Now(ctx).UTC().Add(time.Duration(leaseSeconds) * time.Second)
-	if err := model.Update(ctx, &item, db.Values{"lease_expires_at": expiresAt}); err != nil {
-		return models.InboxItem{}, err
-	}
-	item.LeaseExpiresAt = &expiresAt
 	return item, nil
 }
 

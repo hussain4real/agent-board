@@ -264,7 +264,7 @@ export function buildManualSnippet({
                 title: 'REST / MCP Bearer authentication or CLI login',
                 language: 'bash',
                 hint: `MCP endpoint: POST ${cleanUrl}/mcp | REST inbox endpoint: GET ${cleanUrl}/api/v1/inbox`,
-                code: `curl -s ${cleanUrl}/api/v1/whoami \\\n  -H "Authorization: Bearer ${token}"\n\n# Or with the optional CLI binary:\nboard login --url ${cleanUrl} --token ${token}`,
+                code: `curl -s ${cleanUrl}/api/v1/me \\\n  -H "Authorization: Bearer ${token}"\n\n# Or with the optional CLI binary:\nboard login --url ${cleanUrl} --token ${token}`,
             };
     }
 }

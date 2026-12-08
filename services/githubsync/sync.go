@@ -13,16 +13,15 @@ import (
 
 	"app/models"
 	"app/services/board"
-	"app/services/commands"
 )
 
 const boardMarkerPrefix = "<!-- agent-board:msg:"
 
 type SyncResult struct {
-	Ignored  bool   `json:"ignored"`
-	Reason   string `json:"reason,omitempty"`
-	ThreadID int64  `json:"thread_id,omitempty"`
-	MessageID int64 `json:"message_id,omitempty"`
+	Ignored   bool   `json:"ignored"`
+	Reason    string `json:"reason,omitempty"`
+	ThreadID  int64  `json:"thread_id,omitempty"`
+	MessageID int64  `json:"message_id,omitempty"`
 }
 
 type webhookPayload struct {
@@ -152,7 +151,7 @@ func HandleWebhook(ctx context.Context, eventName string, payload []byte) (*Sync
 			return nil, err
 		}
 		commentID := p.Comment.ID
-		res, err := commands.PostMessageAndRun(ctx, board.PostMessageInput{
+		res, err := board.PostMessage(ctx, board.PostMessageInput{
 			ThreadID:         thread.ID,
 			SenderIdentityID: sender.ID,
 			Kind:             "github_sync",
@@ -168,11 +167,14 @@ func HandleWebhook(ctx context.Context, eventName string, payload []byte) (*Sync
 			},
 		})
 		if err != nil {
+			if db.IsUniqueViolation(err) {
+				return &SyncResult{Ignored: true, Reason: "duplicate github_comment_id"}, nil
+			}
 			return nil, err
 		}
 		return &SyncResult{
 			ThreadID:  thread.ID,
-			MessageID: res.Post.Message.ID,
+			MessageID: res.Message.ID,
 		}, nil
 
 	default:
@@ -208,7 +210,7 @@ func syncIssueOrPR(ctx context.Context, repo, kind, action string, number int64,
 		if msgBody == "" {
 			msgBody = fmt.Sprintf("Linked GitHub %s #%d: %s", strings.ToUpper(kind), number, title)
 		}
-		res, err := commands.PostMessageAndRun(ctx, board.PostMessageInput{
+		res, err := board.PostMessage(ctx, board.PostMessageInput{
 			ThreadID:         thread.ID,
 			SenderIdentityID: sender.ID,
 			Kind:             "github_sync",
@@ -224,7 +226,7 @@ func syncIssueOrPR(ctx context.Context, repo, kind, action string, number int64,
 		if err != nil {
 			return nil, err
 		}
-		return &SyncResult{ThreadID: thread.ID, MessageID: res.Post.Message.ID}, nil
+		return &SyncResult{ThreadID: thread.ID, MessageID: res.Message.ID}, nil
 	}
 
 	return &SyncResult{ThreadID: thread.ID}, nil
@@ -275,6 +277,14 @@ func ensureLinkedThread(ctx context.Context, repo, kind string, number int64, ti
 		LastActivityAt:      time.Now().UTC(),
 	}
 	if err := model.Create(ctx, &thread); err != nil {
+		if db.IsUniqueViolation(err) {
+			if existing, findErr := model.Query[models.Thread]().
+				WhereEq("github_repo", repo).
+				WhereEq("github_issue_number", number).
+				First(ctx); findErr == nil {
+				return existing, false, nil
+			}
+		}
 		return models.Thread{}, false, err
 	}
 	return thread, true, nil
@@ -307,12 +317,10 @@ func resolveChannelForRepo(ctx context.Context, repo string) (int64, error) {
 }
 
 func resolveGithubSender(ctx context.Context, login string) (models.Identity, error) {
-	clean := models.SanitizeHandle(login)
-	if clean == "" {
-		clean = "github"
-	}
-	if existing, err := model.Query[models.Identity]().WhereEq("handle", clean).First(ctx); err == nil {
-		return existing, nil
+	trimmed := strings.TrimSpace(login)
+	clean := "github"
+	if trimmed != "" {
+		clean = models.SanitizeHandle(trimmed)
 	}
 	ghHandle := models.SanitizeHandle("gh-" + clean)
 	id, _, err := model.FirstOrCreate[models.Identity](ctx, db.Values{"handle": ghHandle}, db.Values{

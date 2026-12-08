@@ -2,7 +2,9 @@ package schedules
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -29,23 +31,29 @@ func Tick(ctx context.Context, now time.Time) (int, error) {
 	}
 
 	fired := 0
+	var errs []error
 	for _, sched := range due {
-		if _, err := TriggerSchedule(ctx, sched.ID, nowUTC, true); err != nil {
-			return fired, err
+		res, err := TriggerSchedule(ctx, sched.ID, nowUTC, true)
+		if err != nil {
+			slog.ErrorContext(ctx, "schedule trigger failed", "schedule_id", sched.ID, "error", err)
+			errs = append(errs, err)
+			continue
 		}
-		fired++
+		if res != nil {
+			fired++
+		}
 	}
-	return fired, nil
+	return fired, errors.Join(errs...)
 }
 
 // TriggerSchedule posts the scheduled message (creating a thread if needed) and updates last_run_at/next_run_at.
 func TriggerSchedule(ctx context.Context, scheduleID int64, now time.Time, advanceNext bool) (*board.PostMessageResult, error) {
 	nowUTC := now.UTC()
 	var (
-		sched      models.Schedule
-		threadID   int64
-		targetIDs  []int64
-		body       string
+		sched     models.Schedule
+		threadID  int64
+		targetIDs []int64
+		body      string
 	)
 
 	err := db.Transaction(ctx, func(tx context.Context) error {
@@ -58,6 +66,9 @@ func TriggerSchedule(ctx context.Context, scheduleID int64, now time.Time, advan
 		}
 		sched = rows[0]
 
+		if advanceNext && !sched.IsEnabled {
+			return nil
+		}
 		if advanceNext && sched.NextRunAt != nil && sched.NextRunAt.After(nowUTC) {
 			return nil
 		}
@@ -69,9 +80,13 @@ func TriggerSchedule(ctx context.Context, scheduleID int64, now time.Time, advan
 			}
 		}
 
-		nextRun, err := NextRun(sched.CronExpr, nowUTC, loc)
-		if err != nil {
-			return err
+		var nextRun time.Time
+		if advanceNext {
+			var err error
+			nextRun, err = NextRun(sched.CronExpr, nowUTC, loc)
+			if err != nil {
+				return err
+			}
 		}
 
 		if sched.ThreadID != nil {
@@ -105,10 +120,13 @@ func TriggerSchedule(ctx context.Context, scheduleID int64, now time.Time, advan
 			}
 		}
 
-		if err := model.Update(tx, &sched, db.Values{
+		updates := db.Values{
 			"last_run_at": nowUTC,
-			"next_run_at": nextRun,
-		}); err != nil {
+		}
+		if advanceNext {
+			updates["next_run_at"] = nextRun
+		}
+		if err := model.Update(tx, &sched, updates); err != nil {
 			return err
 		}
 		return nil
