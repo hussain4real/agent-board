@@ -390,3 +390,61 @@ func TestPullRequestWebhookLifecycleTransitions(t *testing.T) {
 		t.Fatalf("expected closed status done, got %s", th.Status)
 	}
 }
+
+func TestUpdateScheduleTimezoneRecomputesNextRun(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+	if err := seeders.BoardDefaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	user := client.Create(factories.User)
+	authed := client.ActingAs(&user)
+
+	ch, err := model.Query[models.Channel]().WhereEq("slug", "engineering").First(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bot, err := model.Query[models.Identity]().WhereEq("handle", "board-bot").First(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	origNext := time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC)
+	sched := models.Schedule{
+		Name:             "Rozine Triage",
+		CronExpr:         "0 9 * * 1-5",
+		Timezone:         "UTC",
+		ChannelID:        ch.ID,
+		SenderIdentityID: bot.ID,
+		MessageTemplate:  "Triage check",
+		IsEnabled:        true,
+		NextRunAt:        &origNext,
+	}
+	if err := model.Create(ctx, &sched); err != nil {
+		t.Fatal(err)
+	}
+
+	// Updating timezone to Asia/Qatar shifts 09:00 local run to 06:00 UTC.
+	authed.PatchJSON(fmt.Sprintf("/schedules/%d", sched.ID), map[string]any{
+		"cron_expr": "0 9 * * 1-5",
+		"timezone":  "Asia/Qatar",
+	}).AssertRedirect("/schedules")
+
+	updated, err := model.Find[models.Schedule](ctx, sched.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Timezone != "Asia/Qatar" {
+		t.Fatalf("expected timezone Asia/Qatar, got %q", updated.Timezone)
+	}
+	if updated.NextRunAt == nil || updated.NextRunAt.UTC().Hour() != 6 || updated.NextRunAt.UTC().Minute() != 0 {
+		t.Fatalf("expected 09:00 Asia/Qatar -> 06:00 UTC next_run_at, got %v", updated.NextRunAt)
+	}
+
+	// Invalid timezone returns validation error.
+	authed.PatchJSON(fmt.Sprintf("/schedules/%d", sched.ID), map[string]any{
+		"cron_expr": "0 9 * * 1-5",
+		"timezone":  "Mars/Olympus",
+	}).AssertInvalid("timezone")
+}

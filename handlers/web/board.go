@@ -753,6 +753,61 @@ func CreateSchedule(r *web.Request) *web.Response {
 	return web.Redirect("/schedules")
 }
 
+type updateScheduleForm struct {
+	CronExpr        string `json:"cron_expr"`
+	Timezone        string `json:"timezone"`
+	MessageTemplate string `json:"message_template"`
+}
+
+func (f *updateScheduleForm) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.CronExpr, rule.Required),
+	)
+}
+
+func UpdateSchedule(r *web.Request) *web.Response {
+	sched, err := model.FromRoute[models.Schedule](r, "schedule")
+	if err != nil {
+		return web.Fail(err)
+	}
+	form, err := r.Validate[updateScheduleForm]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	tz := strings.TrimSpace(form.Timezone)
+	if tz == "" {
+		tz = strings.TrimSpace(sched.Timezone)
+		if tz == "" {
+			tz = "UTC"
+		}
+	}
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
+		return web.Invalid("timezone", "Invalid timezone")
+	}
+
+	cronExpr := strings.TrimSpace(form.CronExpr)
+	nextRun, err := schedules.NextRun(cronExpr, time.Now().UTC(), loc)
+	if err != nil {
+		return web.Invalid("cron_expr", err.Error())
+	}
+
+	updates := db.Values{
+		"cron_expr":   cronExpr,
+		"timezone":    tz,
+		"next_run_at": nextRun,
+	}
+	if tpl := strings.TrimSpace(form.MessageTemplate); tpl != "" {
+		updates["message_template"] = tpl
+	}
+	if err := model.Update(r, &sched, updates); err != nil {
+		return web.Fail(err)
+	}
+	inertia.Flash(r, "success", fmt.Sprintf("Updated schedule %q (%s · %s)", sched.Name, cronExpr, tz))
+	return web.Redirect("/schedules")
+}
+
 func ToggleSchedule(r *web.Request) *web.Response {
 	sched, err := model.FromRoute[models.Schedule](r, "schedule")
 	if err != nil {

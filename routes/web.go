@@ -51,6 +51,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 
 		app.Get("/schedules", webhandlers.SchedulesIndex).Name("schedules.index")
 		app.Post("/schedules", webhandlers.CreateSchedule)
+		app.Patch("/schedules/{schedule}", webhandlers.UpdateSchedule)
 		app.Patch("/schedules/{schedule}/toggle", webhandlers.ToggleSchedule)
 		app.Post("/schedules/{schedule}/trigger", webhandlers.TriggerScheduleNow)
 
