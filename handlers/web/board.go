@@ -29,6 +29,18 @@ func currentActor(r *web.Request) (models.Identity, error) {
 	return models.EnsureHumanIdentity(r, user)
 }
 
+func Home(r *web.Request) *web.Response {
+	if models.CurrentUser(r) != nil {
+		return renderBoard(r, "", 0)
+	}
+	policy := authPolicy(r)
+	return inertia.Render("Welcome", inertia.Props{
+		"registrationEnabled": policy.RegistrationEnabled,
+		"inviteCodeRequired":  policy.InviteCodeRequired,
+		"githubOAuthEnabled":  policy.GithubOAuthEnabled,
+	})
+}
+
 func Index(r *web.Request) *web.Response {
 	return renderBoard(r, r.PathValue("slug"), 0)
 }

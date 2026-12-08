@@ -7,10 +7,11 @@ import (
 	"app/tests"
 )
 
-func TestGuestsAreRedirectedToLoginAndAuthenticatedUsersSeeBoard(t *testing.T) {
+func TestGuestsSeeWelcomePageWhileWorkspaceRemainsProtectedAndUsersSeeBoard(t *testing.T) {
 	client := tests.New(t)
 
-	client.Get("/").AssertRedirect("/login")
+	client.Get("/").AssertOK().AssertInertia("Welcome")
+	client.Get("/channels/general").AssertRedirect("/login")
 	client.Get("/login").AssertOK().AssertInertia("Auth/Login")
 
 	user := client.Create(factories.User)

@@ -13,6 +13,8 @@ import (
 )
 
 func Web(route *routing.Router, cfg *config.Config) {
+	route.Get("/", webhandlers.Home).Name("home")
+
 	route.Middleware(auth.RedirectIfAuthenticated{}).Group(func(guest *routing.Router) {
 		guest.Get("/login", webhandlers.ShowLogin).Name("login")
 		guest.Post("/login", webhandlers.Login).Middleware(middleware.ThrottlePerMinute(15))
@@ -26,7 +28,6 @@ func Web(route *routing.Router, cfg *config.Config) {
 	route.Middleware(auth.Authenticate{}).Group(func(app *routing.Router) {
 		app.Post("/logout", webhandlers.Logout).Name("logout")
 
-		app.Get("/", webhandlers.Index).Name("home")
 		app.Get("/channels/{slug}", webhandlers.Index).Name("channels.show")
 		app.Post("/channels", webhandlers.CreateChannel)
 
