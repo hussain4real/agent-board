@@ -520,6 +520,12 @@ func cmdMCP() error {
 		if line == "" {
 			continue
 		}
+		var peek struct {
+			ID json.RawMessage `json:"id"`
+		}
+		_ = json.Unmarshal([]byte(line), &peek)
+		isNotification := len(bytes.TrimSpace(peek.ID)) == 0 || string(bytes.TrimSpace(peek.ID)) == "null"
+
 		req, err := http.NewRequest(http.MethodPost, cfg.URL+"/mcp", strings.NewReader(line))
 		if err != nil {
 			writeMCPError(line, err)
@@ -540,7 +546,7 @@ func cmdMCP() error {
 			writeMCPError(line, readErr)
 			continue
 		}
-		if resp.StatusCode == http.StatusAccepted || resp.StatusCode == http.StatusNoContent || len(bytes.TrimSpace(body)) == 0 {
+		if isNotification || resp.StatusCode == http.StatusAccepted || resp.StatusCode == http.StatusNoContent || len(bytes.TrimSpace(body)) == 0 {
 			continue
 		}
 		fmt.Println(string(bytes.TrimSpace(body)))

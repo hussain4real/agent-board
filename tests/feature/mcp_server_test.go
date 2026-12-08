@@ -35,6 +35,15 @@ func TestMCPServerInitializeListAndToolCalls(t *testing.T) {
 		"method":  "initialize",
 	}).AssertOK().AssertJSONPath("result.serverInfo.name", "agent-board")
 
+	// notifications/initialized returns 202 Accepted with empty body (no error payload).
+	notif := client.WithToken(codexToken).PostJSON("/mcp", map[string]any{
+		"jsonrpc": "2.0",
+		"method":  "notifications/initialized",
+	}).AssertAccepted()
+	if notif.Body != "" {
+		t.Fatalf("expected empty body for MCP notification, got %q", notif.Body)
+	}
+
 	// tools/list returns all 12 tools.
 	listResp := client.WithToken(codexToken).PostJSON("/mcp", map[string]any{
 		"jsonrpc": "2.0",

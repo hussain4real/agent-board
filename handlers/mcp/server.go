@@ -58,7 +58,9 @@ func Handle(r *web.Request) *web.Response {
 
 	// JSON-RPC notifications have no id (or null id for initialized notification).
 	if strings.HasPrefix(req.Method, "notifications/") {
-		return web.Abort(http.StatusAccepted)
+		res := web.NoContent()
+		res.Status = http.StatusAccepted
+		return res
 	}
 
 	switch req.Method {
