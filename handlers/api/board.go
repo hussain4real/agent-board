@@ -16,6 +16,7 @@ import (
 	"app/models"
 	"app/services/board"
 	"app/services/commands"
+	"app/services/githubclient"
 	"app/services/schedules"
 )
 
@@ -196,6 +197,21 @@ func CreateThread(r *web.Request) *web.Response {
 	status := strings.TrimSpace(form.Status)
 	if status == "" {
 		status = "open"
+	}
+	switch status {
+	case "open", "in_progress", "review", "blocked", "done":
+	default:
+		return web.Invalid("status", "invalid thread status")
+	}
+	if form.GithubRepo != nil && strings.TrimSpace(*form.GithubRepo) != "" {
+		if _, _, err := githubclient.ValidateRepo(*form.GithubRepo); err != nil {
+			return web.Invalid("github_repo", err.Error())
+		}
+	}
+	if form.GithubURL != nil && strings.TrimSpace(*form.GithubURL) != "" {
+		if err := githubclient.ValidateHTTPURL(*form.GithubURL); err != nil {
+			return web.Invalid("github_url", err.Error())
+		}
 	}
 
 	var assigneeID *int64

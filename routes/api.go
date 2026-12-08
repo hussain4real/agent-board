@@ -4,6 +4,7 @@ import (
 	laravel "go.laravel.com"
 	"go.laravel.com/auth"
 	"go.laravel.com/config"
+	"go.laravel.com/middleware"
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
 
@@ -14,7 +15,7 @@ import (
 func API(route *routing.Router, cfg *config.Config) {
 	route.Get("/version", version)
 
-	v1 := route.Prefix("/v1").Middleware(auth.Via(apitokens.Identity))
+	v1 := route.Prefix("/v1").Middleware(auth.Via(apitokens.Identity), middleware.ThrottlePerMinute(120))
 	v1.Get("/me", api.Me)
 	v1.Post("/heartbeat", api.Heartbeat)
 	v1.Get("/identities", api.ListIdentities)

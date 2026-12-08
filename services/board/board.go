@@ -23,7 +23,7 @@ import (
 
 var (
 	mentionPattern = regexp.MustCompile(`(?:^|[\s(\["'])@([a-z0-9][a-z0-9_-]{1,31})`)
-	commandPattern = regexp.MustCompile(`^/([a-z0-9][a-z0-9_-]{0,31})(?:\s+(.*))?$`)
+	commandPattern = regexp.MustCompile(`(?i)^/([a-z0-9][a-z0-9_-]{0,31})(?:\s+(.*))?$`)
 )
 
 // ParseMentions extracts unique lowercase @handles from message text.

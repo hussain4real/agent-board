@@ -47,6 +47,20 @@ func isSafeGitHubSegment(seg string) bool {
 	return safeGitHubSegment.MatchString(seg)
 }
 
+// ValidateHTTPURL ensures raw is an http or https URL with a non-empty host.
+func ValidateHTTPURL(raw string) error {
+	clean := strings.TrimSpace(raw)
+	parsed, err := url.Parse(clean)
+	if err != nil {
+		return fmt.Errorf("invalid URL: %w", err)
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if (scheme != "http" && scheme != "https") || strings.TrimSpace(parsed.Hostname()) == "" {
+		return errors.New("URL must use http or https with a valid host")
+	}
+	return nil
+}
+
 type Client struct {
 	BaseURL       string
 	Token         string

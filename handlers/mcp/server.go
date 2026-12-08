@@ -13,6 +13,7 @@ import (
 	"app/models"
 	"app/services/board"
 	"app/services/commands"
+	"app/services/githubclient"
 )
 
 type rpcRequest struct {
@@ -359,6 +360,16 @@ func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.
 		}
 		if strings.TrimSpace(args.Title) == "" {
 			return nil, fmt.Errorf("title is required")
+		}
+		if args.GithubRepo != nil && strings.TrimSpace(*args.GithubRepo) != "" {
+			if _, _, err := githubclient.ValidateRepo(*args.GithubRepo); err != nil {
+				return nil, err
+			}
+		}
+		if args.GithubURL != nil && strings.TrimSpace(*args.GithubURL) != "" {
+			if err := githubclient.ValidateHTTPURL(*args.GithubURL); err != nil {
+				return nil, err
+			}
 		}
 		slug := strings.TrimSpace(args.ChannelSlug)
 		if slug == "" {

@@ -234,3 +234,159 @@ func TestTriggerScheduleChecksEnabledAndPreservesNextRunOnManualTrigger(t *testi
 		t.Fatalf("expected manual trigger to preserve next_run_at %v, got %v", origNext, reloaded.NextRunAt)
 	}
 }
+
+func TestCrossIdentityInboxIsolationAndRenew(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+	if err := seeders.BoardDefaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	ch, err := model.Query[models.Channel]().WhereEq("slug", "engineering").First(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentA, tokenA := createAgentWithToken(t, client, "agent-a", "codex")
+	agentB, tokenB := createAgentWithToken(t, client, "agent-b", "antigravity")
+
+	th := client.Create(factories.Thread, func(th *models.Thread) {
+		th.ChannelID = ch.ID
+		th.Title = "Isolation Check"
+		th.CreatedByIdentityID = agentB.ID
+	})
+	if _, err := board.PostMessage(ctx, board.PostMessageInput{
+		ThreadID:         th.ID,
+		SenderIdentityID: agentB.ID,
+		Body:             "@agent-a verify isolation",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	claimed, err := board.ClaimInbox(ctx, agentA.ID, 1, 30, "agent-a-worker")
+	if err != nil || len(claimed) != 1 {
+		t.Fatalf("expected 1 claimed item, got %d err=%v", len(claimed), err)
+	}
+	itemID := claimed[0].InboxItem.ID
+
+	// Agent A can renew its active claimed lease.
+	client.WithToken(tokenA).
+		PostJSON(fmt.Sprintf("/api/v1/inbox/%d/renew", itemID), map[string]any{"lease_seconds": 120}).
+		AssertOK().
+		AssertJSONPath("inbox_item.state", "claimed")
+
+	// Agent B cannot ack, fail, or renew Agent A's inbox item.
+	client.WithToken(tokenB).PostJSON(fmt.Sprintf("/api/v1/inbox/%d/ack", itemID), map[string]any{}).AssertNotFound()
+	client.WithToken(tokenB).PostJSON(fmt.Sprintf("/api/v1/inbox/%d/fail", itemID), map[string]any{"error": "x"}).AssertNotFound()
+	client.WithToken(tokenB).PostJSON(fmt.Sprintf("/api/v1/inbox/%d/renew", itemID), map[string]any{"lease_seconds": 60}).AssertNotFound()
+}
+
+func TestApiCreateThreadValidatesStatusAndGithubFields(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+	if err := seeders.BoardDefaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, token := createAgentWithToken(t, client, "api-validator", "codex")
+
+	client.WithToken(token).PostJSON("/api/v1/threads", map[string]any{
+		"channel_slug": "engineering",
+		"title":        "Invalid status",
+		"status":       "bogus_status",
+	}).AssertInvalid("status")
+
+	client.WithToken(token).PostJSON("/api/v1/threads", map[string]any{
+		"channel_slug": "engineering",
+		"title":        "Invalid URL",
+		"github_url":   "data:text/html,<script>alert(1)</script>",
+	}).AssertInvalid("github_url")
+
+	client.WithToken(token).PostJSON("/api/v1/threads", map[string]any{
+		"channel_slug": "engineering",
+		"title":        "Invalid repo",
+		"github_repo":  "../../etc/passwd",
+	}).AssertInvalid("github_repo")
+}
+
+func TestPullRequestWebhookLifecycleTransitions(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+	if err := seeders.BoardDefaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	const secret = "whsec_pr_lifecycle"
+	services.From(ctx).Github.WebhookSecret = secret
+
+	openDraft := []byte(`{
+		"action": "opened",
+		"repository": {"full_name": "rozine-rw/rozine"},
+		"pull_request": {
+			"number": 1201,
+			"title": "Draft PR lifecycle",
+			"body": "Work in progress",
+			"state": "open",
+			"draft": true,
+			"html_url": "https://github.com/rozine-rw/rozine/pull/1201",
+			"user": {"login": "erastus"}
+		}
+	}`)
+	client.WithHeader("X-GitHub-Event", "pull_request").
+		WithHeader("X-Hub-Signature-256", signGithubPayload(secret, openDraft)).
+		PostBody("/webhooks/github", "application/json", openDraft).
+		AssertOK()
+
+	th, err := model.Query[models.Thread]().
+		WhereEq("github_repo", "rozine-rw/rozine").
+		WhereEq("github_issue_number", 1201).
+		First(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if th.Status != "open" {
+		t.Fatalf("expected draft PR initial status open, got %s", th.Status)
+	}
+
+	readyPayload := []byte(`{
+		"action": "ready_for_review",
+		"repository": {"full_name": "rozine-rw/rozine"},
+		"pull_request": {
+			"number": 1201,
+			"title": "Draft PR lifecycle",
+			"state": "open",
+			"draft": false,
+			"html_url": "https://github.com/rozine-rw/rozine/pull/1201",
+			"user": {"login": "erastus"}
+		}
+	}`)
+	client.WithHeader("X-GitHub-Event", "pull_request").
+		WithHeader("X-Hub-Signature-256", signGithubPayload(secret, readyPayload)).
+		PostBody("/webhooks/github", "application/json", readyPayload).
+		AssertOK()
+
+	th, _ = model.Find[models.Thread](ctx, th.ID)
+	if th.Status != "review" {
+		t.Fatalf("expected ready_for_review status review, got %s", th.Status)
+	}
+
+	closedPayload := []byte(`{
+		"action": "closed",
+		"repository": {"full_name": "rozine-rw/rozine"},
+		"pull_request": {
+			"number": 1201,
+			"title": "Draft PR lifecycle",
+			"state": "closed",
+			"draft": false,
+			"html_url": "https://github.com/rozine-rw/rozine/pull/1201",
+			"user": {"login": "erastus"}
+		}
+	}`)
+	client.WithHeader("X-GitHub-Event", "pull_request").
+		WithHeader("X-Hub-Signature-256", signGithubPayload(secret, closedPayload)).
+		PostBody("/webhooks/github", "application/json", closedPayload).
+		AssertOK()
+
+	th, _ = model.Find[models.Thread](ctx, th.ID)
+	if th.Status != "done" {
+		t.Fatalf("expected closed status done, got %s", th.Status)
+	}
+}

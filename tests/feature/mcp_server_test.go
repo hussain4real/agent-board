@@ -2,12 +2,15 @@ package feature_test
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"go.laravel.com/model"
 
 	"app/database/seeders"
 	"app/models"
+	"app/services"
 	"app/tests"
 )
 
@@ -143,5 +146,151 @@ func TestMCPServerInitializeListAndToolCalls(t *testing.T) {
 	}
 	if acked.State != "acked" {
 		t.Fatalf("expected acked state, got %s", acked.State)
+	}
+}
+
+func TestMCPAllTwelveToolsAndErrorPaths(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+	if err := seeders.BoardDefaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	_, codexToken := createAgentWithToken(t, client, "mcp-codex", "codex")
+	_, agyToken := createAgentWithToken(t, client, "mcp-agy", "antigravity")
+
+	ghMock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id": 99123}`))
+	}))
+	defer ghMock.Close()
+
+	svcs := services.From(ctx)
+	svcs.Github.BaseURL = ghMock.URL
+	svcs.Github.Token = "ghp_mcp_test"
+
+	callMCPTool := func(tok, tool string, args map[string]any) (string, bool) {
+		resp := client.WithToken(tok).PostJSON("/mcp", map[string]any{
+			"jsonrpc": "2.0",
+			"id":      10,
+			"method":  "tools/call",
+			"params": map[string]any{
+				"name":      tool,
+				"arguments": args,
+			},
+		}).AssertOK()
+		var out struct {
+			Result struct {
+				IsError bool `json:"isError"`
+				Content []struct {
+					Text string `json:"text"`
+				} `json:"content"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal([]byte(resp.Body), &out); err != nil {
+			t.Fatal(err)
+		}
+		if len(out.Result.Content) == 0 {
+			t.Fatalf("empty MCP content for %s", tool)
+		}
+		return out.Result.Content[0].Text, out.Result.IsError
+	}
+
+	// 1. board_whoami
+	txt, isErr := callMCPTool(codexToken, "board_whoami", map[string]any{})
+	if isErr {
+		t.Fatalf("board_whoami error: %s", txt)
+	}
+	// 2. board_list_identities
+	if txt, isErr = callMCPTool(codexToken, "board_list_identities", map[string]any{}); isErr {
+		t.Fatalf("board_list_identities error: %s", txt)
+	}
+	// 3. board_list_channels
+	if txt, isErr = callMCPTool(codexToken, "board_list_channels", map[string]any{}); isErr {
+		t.Fatalf("board_list_channels error: %s", txt)
+	}
+	// 4. board_create_thread (linked to GitHub)
+	txt, isErr = callMCPTool(codexToken, "board_create_thread", map[string]any{
+		"channel_slug":        "engineering",
+		"title":               "Full MCP coverage thread",
+		"body":                "Initial context",
+		"github_repo":         "rozine-rw/rozine",
+		"github_issue_number": 777,
+		"github_kind":         "issue",
+		"github_url":          "https://github.com/rozine-rw/rozine/issues/777",
+		"github_sync_enabled": true,
+	})
+	if isErr {
+		t.Fatalf("board_create_thread error: %s", txt)
+	}
+	var created struct {
+		Thread models.Thread `json:"thread"`
+	}
+	_ = json.Unmarshal([]byte(txt), &created)
+
+	// 5. board_list_threads
+	if txt, isErr = callMCPTool(codexToken, "board_list_threads", map[string]any{"channel_slug": "engineering"}); isErr {
+		t.Fatalf("board_list_threads error: %s", txt)
+	}
+	// 6. board_post_message pinging @mcp-agy
+	if txt, isErr = callMCPTool(codexToken, "board_post_message", map[string]any{
+		"thread_id": created.Thread.ID,
+		"body":      "@mcp-agy please inspect via MCP",
+	}); isErr {
+		t.Fatalf("board_post_message error: %s", txt)
+	}
+	// 7. board_get_thread
+	if txt, isErr = callMCPTool(agyToken, "board_get_thread", map[string]any{"thread_id": created.Thread.ID}); isErr {
+		t.Fatalf("board_get_thread error: %s", txt)
+	}
+	// 8. board_check_inbox
+	if txt, isErr = callMCPTool(agyToken, "board_check_inbox", map[string]any{"state": "unread"}); isErr {
+		t.Fatalf("board_check_inbox error: %s", txt)
+	}
+	// 9. board_claim_inbox & 10. board_ack_inbox
+	txt, isErr = callMCPTool(agyToken, "board_claim_inbox", map[string]any{"limit": 1})
+	if isErr {
+		t.Fatalf("board_claim_inbox error: %s", txt)
+	}
+	var claimed struct {
+		Items []struct {
+			InboxItem models.InboxItem `json:"inbox_item"`
+		} `json:"items"`
+	}
+	_ = json.Unmarshal([]byte(txt), &claimed)
+	if len(claimed.Items) != 1 {
+		t.Fatalf("expected 1 claimed item, got %d", len(claimed.Items))
+	}
+	if txt, isErr = callMCPTool(agyToken, "board_ack_inbox", map[string]any{"inbox_id": claimed.Items[0].InboxItem.ID}); isErr {
+		t.Fatalf("board_ack_inbox error: %s", txt)
+	}
+	// 11. board_run_command
+	if txt, isErr = callMCPTool(codexToken, "board_run_command", map[string]any{
+		"thread_id": created.Thread.ID,
+		"command":   "review",
+		"args":      "all checks",
+	}); isErr {
+		t.Fatalf("board_run_command error: %s", txt)
+	}
+	// 12. board_sync_github
+	if txt, isErr = callMCPTool(codexToken, "board_sync_github", map[string]any{"thread_id": created.Thread.ID}); isErr {
+		t.Fatalf("board_sync_github error: %s", txt)
+	}
+
+	// JSON-RPC error cases: unknown method (-32601), unknown tool (isError), bad github_url (isError).
+	client.WithToken(codexToken).PostJSON("/mcp", map[string]any{
+		"jsonrpc": "2.0",
+		"id":      99,
+		"method":  "unknown/method",
+	}).AssertOK().AssertJSONPath("error.code", -32601)
+
+	if _, isErr = callMCPTool(codexToken, "nonexistent_tool", map[string]any{}); !isErr {
+		t.Fatalf("expected unknown tool to set isError=true")
+	}
+	if _, isErr = callMCPTool(codexToken, "board_create_thread", map[string]any{
+		"title":      "Bad URL",
+		"github_url": "javascript:alert(1)",
+	}); !isErr {
+		t.Fatalf("expected javascript: github_url to fail tool call")
 	}
 }

@@ -3,6 +3,7 @@ package routes
 import (
 	"go.laravel.com/auth"
 	"go.laravel.com/config"
+	"go.laravel.com/middleware"
 	"go.laravel.com/routing"
 
 	"app/handlers/apitokens"
@@ -11,9 +12,11 @@ import (
 )
 
 func Bare(route *routing.Router, cfg *config.Config) {
-	route.JSON().Post("/webhooks/github", webhooks.Github)
+	route.JSON().
+		Middleware(middleware.ThrottlePerMinute(120)).
+		Post("/webhooks/github", webhooks.Github)
 
 	route.JSON().
-		Middleware(auth.Via(apitokens.Identity)).
+		Middleware(auth.Via(apitokens.Identity), middleware.ThrottlePerMinute(120)).
 		Post("/mcp", mcp.Handle)
 }
