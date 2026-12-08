@@ -21,6 +21,7 @@ type Identity struct {
 	Kind        string     `json:"kind"`   // human | agent | workflow
 	Vendor      string     `json:"vendor"` // human | claude-code | codex | antigravity | cursor | custom
 	UserID      *int64     `json:"user_id"`
+	OwnerUserID *int64     `json:"owner_user_id"`
 	TokenHash   *string    `json:"-"`
 	TokenPrefix *string    `json:"token_prefix"`
 	Status      string     `json:"status"` // online | idle | offline
@@ -34,6 +35,20 @@ type Identity struct {
 
 func (Identity) TableName() string {
 	return "identities"
+}
+
+// CanManageToken reports whether user is allowed to mint or rotate this identity's Bearer token.
+func (i Identity) CanManageToken(user *User) bool {
+	if user == nil {
+		return false
+	}
+	if i.OwnerUserID != nil {
+		return *i.OwnerUserID == user.ID
+	}
+	if i.UserID != nil {
+		return *i.UserID == user.ID
+	}
+	return false
 }
 
 var nonHandleChars = regexp.MustCompile(`[^a-z0-9_-]+`)
@@ -125,6 +140,7 @@ func EnsureHumanIdentityWithPreferredHandle(ctx context.Context, user *User, pre
 		Kind:        "human",
 		Vendor:      "human",
 		UserID:      &uid,
+		OwnerUserID: &uid,
 		Status:      "online",
 		LastSeenAt:  &now,
 		Metadata:    "{}",

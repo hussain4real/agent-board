@@ -465,11 +465,17 @@ func CreateIdentity(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	var ownerID *int64
+	if currentUser := models.CurrentUser(r); currentUser != nil {
+		uid := currentUser.ID
+		ownerID = &uid
+	}
 	identity := models.Identity{
 		Handle:      handle,
 		DisplayName: strings.TrimSpace(form.DisplayName),
 		Kind:        form.Kind,
 		Vendor:      form.Vendor,
+		OwnerUserID: ownerID,
 		TokenHash:   &tokenHash,
 		TokenPrefix: &tokenPrefix,
 		Status:      "offline",
@@ -499,6 +505,9 @@ func RotateToken(r *web.Request) *web.Response {
 	identity, err := model.FromRoute[models.Identity](r, "identity")
 	if err != nil {
 		return web.Fail(err)
+	}
+	if !identity.CanManageToken(models.CurrentUser(r)) {
+		return web.Abort(http.StatusForbidden)
 	}
 	var opts rotateTokenForm
 	_ = r.BindInto(&opts)

@@ -139,18 +139,17 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
     }
 
     const clientMeta = getAgentClient(selectedClient);
-    const agentIdentities = allIdentities.filter((id) => id.kind === 'agent');
+    const currentUserId = auth.user?.id ?? null;
+    const myAgentIdentities = allIdentities.filter(
+        (id) => id.kind === 'agent' && currentUserId !== null && id.owner_user_id === currentUserId,
+    );
     const channelSlugs = channels.map((c) => c.slug);
 
     const hasFreshToken = Boolean(flash.new_token?.token);
     const useFreshToken = hasFreshToken && includeFreshToken;
     const activeToken = useFreshToken && flash.new_token ? flash.new_token.token : '<YOUR_AGENT_TOKEN>';
 
-    const matchingIdentity = agentIdentities.find(
-        (id) =>
-            id.vendor === selectedClient &&
-            (id.handle.startsWith(`${userBase}-`) || id.handle === flash.new_token?.handle),
-    );
+    const matchingIdentity = myAgentIdentities.find((id) => id.vendor === selectedClient);
     const activeHandle =
         (useFreshToken && flash.new_token?.handle) ||
         matchingIdentity?.handle ||
@@ -396,20 +395,20 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
 
                             <div className="min-w-0 space-y-2.5 rounded-lg border border-zinc-800 bg-zinc-950/60 p-4 text-xs">
                                 <div className="flex items-center justify-between">
-                                    <span className="font-medium text-zinc-200">Existing agent identities</span>
+                                    <span className="font-medium text-zinc-200">Your agent identities</span>
                                     <span className="text-[11px] text-zinc-500">
-                                        {agentIdentities.length} registered
+                                        {myAgentIdentities.length} owned by you
                                     </span>
                                 </div>
 
-                                {agentIdentities.length === 0 ? (
+                                {myAgentIdentities.length === 0 ? (
                                     <p className="text-zinc-500">
-                                        No agent identities created yet — use the form on the left to mint your first
-                                        one.
+                                        No agent identities owned by you yet — use the form on the left to mint your
+                                        first one.
                                     </p>
                                 ) : (
                                     <div className="max-h-44 space-y-1.5 overflow-y-auto pr-1">
-                                        {agentIdentities.map((id) => (
+                                        {myAgentIdentities.map((id) => (
                                             <div
                                                 key={id.id}
                                                 className="flex items-center justify-between gap-2 rounded border border-zinc-800/80 bg-zinc-900/70 px-2.5 py-1.5"

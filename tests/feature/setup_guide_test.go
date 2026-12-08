@@ -137,3 +137,65 @@ func TestUpdateOwnIdentityHandle(t *testing.T) {
 		"display_name": "Aminu Hussain",
 	})
 }
+
+func TestRotateTokenRestrictedToOwner(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+	if err := seeders.BoardDefaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	owner := client.Create(factories.User)
+	teammate := client.Create(factories.User)
+
+	// Owner creates an agent identity -> owner_user_id is set to owner.ID.
+	client.ActingAs(&owner).Post("/identities", url.Values{
+		"handle":       {"owner-codex"},
+		"display_name": {"Owner Codex"},
+		"kind":         {"agent"},
+		"vendor":       {"codex"},
+	}).AssertRedirect("/identities")
+
+	agent, err := model.Query[models.Identity]().WhereEq("handle", "owner-codex").First(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if agent.OwnerUserID == nil || *agent.OwnerUserID != owner.ID {
+		t.Fatalf("expected owner_user_id=%d, got %v", owner.ID, agent.OwnerUserID)
+	}
+	origHash := *agent.TokenHash
+
+	// Another teammate cannot rotate owner's agent token (403 Forbidden), and hash stays unchanged.
+	client.ActingAs(&teammate).PostJSON(fmt.Sprintf("/identities/%d/rotate-token", agent.ID), map[string]any{
+		"redirect_to": "/setup",
+	}).AssertForbidden()
+
+	reloaded, err := model.Find[models.Identity](ctx, agent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.TokenHash == nil || *reloaded.TokenHash != origHash {
+		t.Fatalf("expected token hash unchanged after forbidden rotate attempt")
+	}
+
+	// Teammate also cannot rotate a system/workflow identity (@board-bot).
+	bot, err := model.Query[models.Identity]().WhereEq("handle", "board-bot").First(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.ActingAs(&teammate).PostJSON(fmt.Sprintf("/identities/%d/rotate-token", bot.ID), map[string]any{}).
+		AssertForbidden()
+
+	// Owner CAN rotate their own agent token, and the hash changes.
+	client.ActingAs(&owner).PostJSON(fmt.Sprintf("/identities/%d/rotate-token", agent.ID), map[string]any{
+		"redirect_to": "/setup",
+	}).AssertRedirect("/setup")
+
+	rotated, err := model.Find[models.Identity](ctx, agent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rotated.TokenHash == nil || *rotated.TokenHash == origHash {
+		t.Fatalf("expected token hash to change after owner rotation")
+	}
+}

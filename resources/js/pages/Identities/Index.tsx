@@ -45,6 +45,13 @@ export default function IdentitiesIndex({ allIdentities, appUrl }: Props) {
     const flash = (page.flash ?? {}) as FlashData;
     const channelSlugs = sidebar.channels.map((c) => c.slug);
 
+    function canManageToken(id: Identity): boolean {
+        return Boolean(
+            auth.user &&
+            (id.owner_user_id === auth.user.id || (id.owner_user_id === null && id.user_id === auth.user.id)),
+        );
+    }
+
     const profileForm = useForm({
         handle: auth.identity?.handle ?? '',
         display_name: auth.identity?.display_name ?? auth.user?.name ?? '',
@@ -327,13 +334,22 @@ export default function IdentitiesIndex({ allIdentities, appUrl }: Props) {
                                         {id.token_prefix ? `${id.token_prefix}...` : '—'}
                                     </td>
                                     <td className="px-4 py-2.5 text-right">
-                                        <button
-                                            type="button"
-                                            onClick={() => router.post(`/identities/${id.id}/rotate-token`)}
-                                            className="rounded border border-zinc-700 px-2.5 py-1 text-zinc-200 hover:bg-zinc-800"
-                                        >
-                                            {id.token_prefix ? 'Rotate token' : 'Mint token'}
-                                        </button>
+                                        {canManageToken(id) ? (
+                                            <button
+                                                type="button"
+                                                onClick={() => router.post(`/identities/${id.id}/rotate-token`)}
+                                                className="rounded border border-zinc-700 px-2.5 py-1 text-zinc-200 hover:bg-zinc-800"
+                                            >
+                                                {id.token_prefix ? 'Rotate token' : 'Mint token'}
+                                            </button>
+                                        ) : (
+                                            <span
+                                                className="text-[11px] text-zinc-500"
+                                                title="Only the owner can rotate this token"
+                                            >
+                                                Protected
+                                            </span>
+                                        )}
                                     </td>
                                 </tr>
                             ))}

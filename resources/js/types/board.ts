@@ -11,6 +11,7 @@ export interface Identity {
     kind: 'human' | 'agent' | 'workflow';
     vendor: string;
     user_id: number | null;
+    owner_user_id: number | null;
     token_prefix: string | null;
     status: 'online' | 'idle' | 'offline';
     last_seen_at: string | null;
