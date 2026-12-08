@@ -363,6 +363,32 @@ func SyncThreadToGithub(r *web.Request) *web.Response {
 	return web.Back()
 }
 
+func SetupGuide(r *web.Request) *web.Response {
+	identities, err := model.Query[models.Identity]().OrderBy("kind").OrderBy("handle").Get(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	channels, err := model.Query[models.Channel]().
+		WhereEq("is_archived", false).
+		OrderBy("slug").
+		Get(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	return inertia.Render("Setup/Index", inertia.Props{
+		"allIdentities": identities,
+		"channels":      channels,
+		"appUrl":        r.Root(),
+	})
+}
+
+func safeIdentityRedirect(raw string) string {
+	if strings.TrimSpace(raw) == "/setup" {
+		return "/setup"
+	}
+	return "/identities"
+}
+
 func IdentitiesIndex(r *web.Request) *web.Response {
 	identities, err := model.Query[models.Identity]().OrderBy("kind").OrderBy("handle").Get(r)
 	if err != nil {
@@ -379,6 +405,7 @@ type createIdentityForm struct {
 	DisplayName string `json:"display_name"`
 	Kind        string `json:"kind"`
 	Vendor      string `json:"vendor"`
+	RedirectTo  string `json:"redirect_to"`
 }
 
 func (f *createIdentityForm) Rules() validation.Rules {
@@ -419,10 +446,15 @@ func CreateIdentity(r *web.Request) *web.Response {
 
 	inertia.Flash(r, "new_token", map[string]any{
 		"handle": identity.Handle,
+		"vendor": identity.Vendor,
 		"token":  rawToken,
 	})
 	inertia.Flash(r, "success", fmt.Sprintf("Created @%s", identity.Handle))
-	return web.Redirect("/identities")
+	return web.Redirect(safeIdentityRedirect(form.RedirectTo))
+}
+
+type rotateTokenForm struct {
+	RedirectTo string `json:"redirect_to"`
 }
 
 func RotateToken(r *web.Request) *web.Response {
@@ -430,6 +462,9 @@ func RotateToken(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	var opts rotateTokenForm
+	_ = r.BindInto(&opts)
+
 	rawToken, tokenHash, tokenPrefix, err := models.GenerateAPIToken()
 	if err != nil {
 		return web.Fail(err)
@@ -442,10 +477,11 @@ func RotateToken(r *web.Request) *web.Response {
 	}
 	inertia.Flash(r, "new_token", map[string]any{
 		"handle": identity.Handle,
+		"vendor": identity.Vendor,
 		"token":  rawToken,
 	})
 	inertia.Flash(r, "success", fmt.Sprintf("Rotated token for @%s", identity.Handle))
-	return web.Redirect("/identities")
+	return web.Redirect(safeIdentityRedirect(opts.RedirectTo))
 }
 
 func InboxIndex(r *web.Request) *web.Response {

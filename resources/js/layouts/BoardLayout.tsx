@@ -5,7 +5,7 @@ import type { FlashData, Identity, SharedPageProps } from '../types/board';
 
 interface Props {
     activeChannelSlug?: string;
-    activeNav?: 'board' | 'inbox' | 'commands' | 'schedules' | 'github' | 'identities';
+    activeNav?: 'board' | 'setup' | 'inbox' | 'commands' | 'schedules' | 'github' | 'identities';
     children: ReactNode;
 }
 
@@ -79,6 +79,16 @@ export default function BoardLayout({ activeChannelSlug, activeNav = 'board', ch
                             Workspace
                         </div>
                         <nav className="space-y-0.5 text-sm">
+                            <Link
+                                href="/setup"
+                                className={`block rounded-md px-2 py-1.5 transition ${
+                                    activeNav === 'setup'
+                                        ? 'bg-indigo-500/20 text-indigo-300'
+                                        : 'text-zinc-300 hover:bg-zinc-800'
+                                }`}
+                            >
+                                Setup Guide
+                            </Link>
                             <Link
                                 href="/inbox"
                                 className={`flex items-center justify-between rounded-md px-2 py-1.5 transition ${

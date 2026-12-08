@@ -37,6 +37,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 		app.Post("/threads/{thread}/sync-github", webhandlers.SyncThreadToGithub)
 
 		app.Get("/identities", webhandlers.IdentitiesIndex).Name("identities.index")
+		app.Get("/setup", webhandlers.SetupGuide).Name("setup.index")
 		app.Post("/identities", webhandlers.CreateIdentity)
 		app.Post("/identities/{identity}/rotate-token", webhandlers.RotateToken)
 

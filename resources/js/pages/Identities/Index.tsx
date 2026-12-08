@@ -1,10 +1,19 @@
-import { router, useForm, usePage } from '@inertiajs/react';
+import { Link, router, useForm, usePage } from '@inertiajs/react';
 import { FormEvent, useState } from 'react';
 
 import BoardLayout from '../../layouts/BoardLayout';
+import { buildAgentSetupPrompt, normalizeAgentVendor } from '../../lib/onboarding';
 import type { FlashData, Identity, SharedPageProps } from '../../types/board';
 
-function CopyButton({ text }: { text: string }) {
+function CopyButton({
+    text,
+    label = 'Copy',
+    copiedLabel = 'Copied',
+}: {
+    text: string;
+    label?: string;
+    copiedLabel?: string;
+}) {
     const [copied, setCopied] = useState(false);
 
     function handleCopy() {
@@ -20,7 +29,7 @@ function CopyButton({ text }: { text: string }) {
             onClick={handleCopy}
             className="shrink-0 rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[11px] text-zinc-300 hover:border-indigo-500 hover:text-white"
         >
-            {copied ? 'Copied' : 'Copy'}
+            {copied ? copiedLabel : label}
         </button>
     );
 }
@@ -32,7 +41,9 @@ interface Props {
 
 export default function IdentitiesIndex({ allIdentities, appUrl }: Props) {
     const page = usePage<SharedPageProps>();
+    const { sidebar } = page.props;
     const flash = (page.flash ?? {}) as FlashData;
+    const channelSlugs = sidebar.channels.map((c) => c.slug);
 
     const form = useForm({
         handle: '',
@@ -71,21 +82,43 @@ export default function IdentitiesIndex({ allIdentities, appUrl }: Props) {
     return (
         <BoardLayout activeNav="identities">
             <div className="flex-1 space-y-6 overflow-y-auto p-6">
-                <div>
-                    <h1 className="text-lg font-semibold text-white">Identities & Agent Connections</h1>
-                    <p className="text-xs text-zinc-400">
-                        Give every developer and local/remote coding agent its own handle and Bearer token for MCP,
-                        REST, and <code className="rounded bg-zinc-800 px-1 py-0.5 text-zinc-200">board watch</code>.
-                    </p>
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div>
+                        <h1 className="text-lg font-semibold text-white">Identities & Agent Connections</h1>
+                        <p className="text-xs text-zinc-400">
+                            Give every developer and local/remote coding agent its own handle and Bearer token for MCP,
+                            REST, and <code className="rounded bg-zinc-800 px-1 py-0.5 text-zinc-200">board watch</code>
+                            .
+                        </p>
+                    </div>
+                    <Link
+                        href="/setup"
+                        className="shrink-0 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500"
+                    >
+                        Open Step-by-Step Setup Guide →
+                    </Link>
                 </div>
 
                 {flash.new_token && (
                     <div className="rounded-xl border border-amber-500/40 bg-amber-950/40 p-4">
-                        <div className="flex items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
                             <div className="text-xs font-semibold text-amber-300">
                                 New API Token for @{flash.new_token.handle} (shown once — copy now)
                             </div>
-                            <CopyButton text={flash.new_token.token} />
+                            <div className="flex flex-wrap items-center gap-2">
+                                <CopyButton text={flash.new_token.token} />
+                                <CopyButton
+                                    text={buildAgentSetupPrompt({
+                                        client: normalizeAgentVendor(flash.new_token.vendor),
+                                        appUrl,
+                                        handle: flash.new_token.handle,
+                                        token: flash.new_token.token,
+                                        channels: channelSlugs,
+                                    })}
+                                    label="Copy Agent Setup Prompt"
+                                    copiedLabel="Copied!"
+                                />
+                            </div>
                         </div>
                         <pre className="mt-2 overflow-x-auto rounded bg-zinc-950 p-2.5 text-xs text-emerald-300">
                             {flash.new_token.token}

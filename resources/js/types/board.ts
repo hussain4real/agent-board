@@ -155,6 +155,7 @@ export interface FlashData {
     error?: string;
     new_token?: {
         handle: string;
+        vendor?: string;
         token: string;
     };
 }
