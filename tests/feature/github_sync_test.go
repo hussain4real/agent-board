@@ -166,3 +166,19 @@ func TestGithubWebhookSyncLoopPreventionAndOutboundPush(t *testing.T) {
 		t.Fatalf("expected outbound push to include loop marker, got %q", pushedBody)
 	}
 }
+
+func TestConnectGithubCommandCreatesIntegration(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+
+	client.Command("board:connect-github --repo=rozine-rw/rozine --channel=engineering").
+		AssertSuccessful()
+
+	integration, err := model.Query[models.GithubIntegration]().WhereEq("repo", "rozine-rw/rozine").First(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !integration.SyncIssues || !integration.SyncComments || !integration.PushHandoffsOnly {
+		t.Fatalf("unexpected integration flags: %+v", integration)
+	}
+}

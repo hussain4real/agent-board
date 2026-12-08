@@ -8,4 +8,5 @@ var All = []laravel.Command{
 	&BoardSeed{},
 	&CreateUser{},
 	&MintAgent{},
+	&ConnectGithub{},
 }
