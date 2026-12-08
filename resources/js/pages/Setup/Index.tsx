@@ -78,6 +78,7 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
     const [configMode, setConfigMode] = useState<'prompt' | 'manual'>('prompt');
     const [includeFreshToken, setIncludeFreshToken] = useState(Boolean(flash.new_token?.token));
     const [editingHandle, setEditingHandle] = useState(false);
+    const [confirmRotateId, setConfirmRotateId] = useState<number | null>(null);
 
     const profileForm = useForm({
         handle: auth.identity?.handle ?? '',
@@ -145,7 +146,11 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
     const useFreshToken = hasFreshToken && includeFreshToken;
     const activeToken = useFreshToken && flash.new_token ? flash.new_token.token : '<YOUR_AGENT_TOKEN>';
 
-    const matchingIdentity = agentIdentities.find((id) => id.vendor === selectedClient);
+    const matchingIdentity = agentIdentities.find(
+        (id) =>
+            id.vendor === selectedClient &&
+            (id.handle.startsWith(`${userBase}-`) || id.handle === flash.new_token?.handle),
+    );
     const activeHandle =
         (useFreshToken && flash.new_token?.handle) ||
         matchingIdentity?.handle ||
@@ -334,7 +339,7 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                             lost the one-time token.
                         </p>
 
-                        <div className="mt-4 grid gap-5 lg:grid-cols-2">
+                        <div className="mt-4 grid items-start gap-5 lg:grid-cols-2">
                             <form
                                 onSubmit={submitCreate}
                                 className="min-w-0 space-y-3 rounded-lg border border-zinc-800 bg-zinc-950/60 p-4 text-xs"
@@ -375,13 +380,18 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                                     </div>
                                 </div>
 
-                                <button
-                                    type="submit"
-                                    disabled={form.processing}
-                                    className="rounded-lg bg-indigo-600 px-3.5 py-1.5 font-medium text-white hover:bg-indigo-500 disabled:opacity-60"
-                                >
-                                    Create @{form.data.handle || 'agent'} & Mint Token
-                                </button>
+                                <div className="space-y-2 pt-1">
+                                    <button
+                                        type="submit"
+                                        disabled={form.processing}
+                                        className="rounded-lg bg-indigo-600 px-3.5 py-1.5 font-medium text-white hover:bg-indigo-500 disabled:opacity-60"
+                                    >
+                                        Create @{form.data.handle || 'agent'} & Mint Token
+                                    </button>
+                                    <p className="text-[11px] text-zinc-500">
+                                        Tokens are shown once right after creation and auto-filled into Step 3.
+                                    </p>
+                                </div>
                             </form>
 
                             <div className="min-w-0 space-y-2.5 rounded-lg border border-zinc-800 bg-zinc-950/60 p-4 text-xs">
@@ -412,20 +422,41 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                                                         {id.display_name} · {id.vendor}
                                                     </div>
                                                 </div>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => {
-                                                        setSelectedClient(normalizeAgentVendor(id.vendor));
-                                                        router.post(
-                                                            `/identities/${id.id}/rotate-token`,
-                                                            { redirect_to: '/setup' },
-                                                            { preserveScroll: true },
-                                                        );
-                                                    }}
-                                                    className="shrink-0 rounded border border-zinc-700 px-2 py-1 text-[11px] text-zinc-200 hover:border-indigo-500 hover:text-white"
-                                                >
-                                                    Rotate & Use Token
-                                                </button>
+                                                {confirmRotateId === id.id ? (
+                                                    <div className="flex shrink-0 items-center gap-1.5">
+                                                        <span className="text-[10px] text-amber-300">Revoke old?</span>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                setConfirmRotateId(null);
+                                                                setSelectedClient(normalizeAgentVendor(id.vendor));
+                                                                router.post(
+                                                                    `/identities/${id.id}/rotate-token`,
+                                                                    { redirect_to: '/setup' },
+                                                                    { preserveScroll: true },
+                                                                );
+                                                            }}
+                                                            className="rounded border border-amber-500/60 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25"
+                                                        >
+                                                            Confirm
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setConfirmRotateId(null)}
+                                                            className="rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:text-white"
+                                                        >
+                                                            Cancel
+                                                        </button>
+                                                    </div>
+                                                ) : (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setConfirmRotateId(id.id)}
+                                                        className="shrink-0 rounded border border-zinc-700 px-2 py-1 text-[11px] text-zinc-200 hover:border-indigo-500 hover:text-white"
+                                                    >
+                                                        Rotate & Use Token
+                                                    </button>
+                                                )}
                                             </div>
                                         ))}
                                     </div>
@@ -475,23 +506,37 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                         {configMode === 'prompt' ? (
                             <div className="mt-4 space-y-3">
                                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-zinc-800 bg-zinc-950/70 px-3.5 py-2.5 text-xs">
-                                    <div className="space-y-0.5">
-                                        <label className="flex items-center gap-2 font-medium text-zinc-200">
-                                            <input
-                                                type="checkbox"
-                                                checked={useFreshToken}
-                                                disabled={!hasFreshToken}
-                                                onChange={(e) => setIncludeFreshToken(e.target.checked)}
-                                                className="h-3.5 w-3.5 rounded border-zinc-700 bg-zinc-950 text-indigo-500 disabled:opacity-50"
-                                            />
-                                            Include newly minted token in prompt
-                                        </label>
-                                        <p className="pl-5 text-[11px] text-zinc-400">
-                                            {hasFreshToken
-                                                ? `Pre-filled with your one-time token for @${flash.new_token?.handle}. Paste this entire prompt directly into ${clientMeta.label}.`
-                                                : 'No fresh token in this session yet — uses <YOUR_AGENT_TOKEN> placeholder. Mint or rotate an identity in Step 2 to pre-fill it automatically.'}
-                                        </p>
-                                    </div>
+                                    {hasFreshToken ? (
+                                        <div className="space-y-1">
+                                            <div className="flex flex-wrap items-center gap-2">
+                                                <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
+                                                    Live token ready
+                                                </span>
+                                                <label className="flex items-center gap-2 font-medium text-zinc-200">
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={useFreshToken}
+                                                        onChange={(e) => setIncludeFreshToken(e.target.checked)}
+                                                        className="h-3.5 w-3.5 rounded border-zinc-700 bg-zinc-950 text-indigo-500"
+                                                    />
+                                                    Include newly minted token for @{flash.new_token?.handle} in prompt
+                                                </label>
+                                            </div>
+                                            <p className="text-[11px] text-zinc-400">
+                                                Pre-filled below — copy and paste this entire prompt directly into{' '}
+                                                {clientMeta.label}.
+                                            </p>
+                                        </div>
+                                    ) : (
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-medium text-amber-300">
+                                                Using &lt;YOUR_AGENT_TOKEN&gt;
+                                            </span>
+                                            <span className="text-[11px] text-zinc-400">
+                                                Mint or rotate an identity in Step 2 to auto-fill your live token.
+                                            </span>
+                                        </div>
+                                    )}
                                     <CopyButton text={setupPrompt} label="Copy Setup Prompt" variant="primary" />
                                 </div>
 
@@ -564,10 +609,11 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                                     <span className="font-semibold text-zinc-200">2. Inbox round-trip</span>
                                     <CopyButton text={inboxTestPrompt} label="Copy check" />
                                 </div>
-                                <p className="mt-2 text-[11px] leading-relaxed text-zinc-400">
+                                <p className="mt-2 text-[11px] text-zinc-500">
                                     Ping <span className="text-indigo-300">@{activeHandle}</span> in #{primaryChannel},
-                                    then ask your agent to claim, reply, and ack.
+                                    then paste:
                                 </p>
+                                <p className="mt-1 text-[11px] leading-relaxed text-zinc-400">{inboxTestPrompt}</p>
                             </div>
 
                             <div className="min-w-0 flex flex-col justify-between rounded-lg border border-zinc-800 bg-zinc-950/60 p-3.5 text-xs">
