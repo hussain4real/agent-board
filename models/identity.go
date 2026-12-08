@@ -75,6 +75,12 @@ func HashAPIToken(raw string) string {
 
 // EnsureHumanIdentity returns the human identity linked to user, creating one if absent.
 func EnsureHumanIdentity(ctx context.Context, user *User) (Identity, error) {
+	return EnsureHumanIdentityWithPreferredHandle(ctx, user, "")
+}
+
+// EnsureHumanIdentityWithPreferredHandle returns the human identity linked to user,
+// creating one with preferredHandle (e.g. a GitHub login) if absent.
+func EnsureHumanIdentityWithPreferredHandle(ctx context.Context, user *User, preferredHandle string) (Identity, error) {
 	if user == nil {
 		return Identity{}, errors.New("user is nil")
 	}
@@ -87,7 +93,11 @@ func EnsureHumanIdentity(ctx context.Context, user *User) (Identity, error) {
 		return Identity{}, err
 	}
 
-	base := SanitizeHandle(strings.Split(user.Email, "@")[0])
+	rawBase := strings.TrimSpace(preferredHandle)
+	if rawBase == "" {
+		rawBase = strings.Split(user.Email, "@")[0]
+	}
+	base := SanitizeHandle(rawBase)
 	handle := base
 	for suffix := 2; suffix < 100; suffix++ {
 		exists, err := model.Query[Identity]().WhereEq("handle", handle).Exists(ctx)

@@ -6,4 +6,6 @@ var All = []laravel.Command{
 	&Inspire{},
 	&SchedulesTick{},
 	&BoardSeed{},
+	&CreateUser{},
+	&MintAgent{},
 }

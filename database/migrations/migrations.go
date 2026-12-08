@@ -14,4 +14,5 @@ var All = []db.Migration{
 	{Name: "2026_12_08_000006_create_commands_table", Run: createCommandsTable},
 	{Name: "2026_12_08_000007_create_schedules_table", Run: createSchedulesTable},
 	{Name: "2026_12_08_000008_create_github_integrations_table", Run: createGithubIntegrationsTable},
+	{Name: "2026_12_08_000009_add_social_login_to_users_table", Run: addSocialLoginToUsersTable},
 }

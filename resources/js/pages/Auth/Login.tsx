@@ -1,6 +1,17 @@
-import { Form, Link } from '@inertiajs/react';
+import { Form, Link, usePage } from '@inertiajs/react';
 
-export default function Login() {
+import type { FlashData, SharedPageProps } from '../../types/board';
+
+interface Props {
+    githubOAuthEnabled?: boolean;
+    registrationEnabled?: boolean;
+}
+
+export default function Login({ githubOAuthEnabled = false, registrationEnabled = true }: Props) {
+    const page = usePage<SharedPageProps>();
+    const flash = (page.flash ?? {}) as FlashData;
+    const status = typeof page.props.status === 'string' ? page.props.status : undefined;
+
     return (
         <div className="flex min-h-screen items-center justify-center bg-zinc-950 px-4 text-zinc-100">
             <div className="w-full max-w-md rounded-xl border border-zinc-800 bg-zinc-900 p-6 shadow-2xl">
@@ -16,6 +27,33 @@ export default function Login() {
                     </div>
                 </div>
 
+                {typeof flash.error === 'string' && (
+                    <div className="mb-4 rounded-lg border border-rose-800/70 bg-rose-950/50 px-3 py-2 text-xs text-rose-300">
+                        {flash.error}
+                    </div>
+                )}
+                {status && (
+                    <div className="mb-4 rounded-lg border border-emerald-800/70 bg-emerald-950/50 px-3 py-2 text-xs text-emerald-300">
+                        {status}
+                    </div>
+                )}
+
+                {githubOAuthEnabled && (
+                    <div className="mb-5">
+                        <a
+                            href="/auth/github/redirect"
+                            className="flex w-full items-center justify-center gap-2 rounded-lg border border-zinc-700 bg-zinc-950 px-4 py-2 text-sm font-medium text-white transition hover:border-zinc-500 hover:bg-zinc-800"
+                        >
+                            Continue with GitHub
+                        </a>
+                        <div className="relative my-4 flex items-center">
+                            <div className="flex-grow border-t border-zinc-800" />
+                            <span className="px-3 text-[11px] uppercase tracking-wider text-zinc-500">or</span>
+                            <div className="flex-grow border-t border-zinc-800" />
+                        </div>
+                    </div>
+                )}
+
                 <Form action="/login" method="post" className="space-y-4">
                     {({ errors, processing }) => (
                         <>
@@ -28,7 +66,7 @@ export default function Login() {
                                     name="email"
                                     type="email"
                                     required
-                                    autoFocus
+                                    autoFocus={!githubOAuthEnabled}
                                     className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white focus:border-indigo-500 focus:outline-none"
                                 />
                                 {errors.email && <p className="mt-1 text-xs text-rose-400">{errors.email}</p>}
@@ -69,12 +107,14 @@ export default function Login() {
                     )}
                 </Form>
 
-                <div className="mt-5 border-t border-zinc-800 pt-4 text-center text-xs text-zinc-400">
-                    New team member?{' '}
-                    <Link href="/register" className="font-medium text-indigo-400 hover:text-indigo-300">
-                        Create an account
-                    </Link>
-                </div>
+                {registrationEnabled && (
+                    <div className="mt-5 border-t border-zinc-800 pt-4 text-center text-xs text-zinc-400">
+                        New team member?{' '}
+                        <Link href="/register" className="font-medium text-indigo-400 hover:text-indigo-300">
+                            Create an account
+                        </Link>
+                    </div>
+                )}
             </div>
         </div>
     );

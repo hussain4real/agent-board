@@ -2,6 +2,8 @@ package seeders
 
 import (
 	"context"
+	"os"
+	"strings"
 	"time"
 
 	laravel "go.laravel.com"
@@ -18,6 +20,10 @@ var All = []laravel.Seeder{
 }
 
 func database(ctx context.Context) error {
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "production") {
+		return BoardDefaults(ctx)
+	}
+
 	existing, err := model.Query[models.User]().WhereEq("email", "admin@agentboard.local").First(ctx)
 	if err != nil && !db.IsNotFound(err) {
 		return err
@@ -28,12 +34,13 @@ func database(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		hashed := string(hash)
 		now := time.Now().UTC()
 		user = models.User{
 			Name:            "Team Lead",
 			Email:           "admin@agentboard.local",
 			EmailVerifiedAt: &now,
-			Password:        string(hash),
+			Password:        &hashed,
 		}
 		if err := model.Create(ctx, &user); err != nil {
 			return err

@@ -1,6 +1,9 @@
 package bootstrap
 
 import (
+	"os"
+	"strings"
+
 	laravel "go.laravel.com"
 	"go.laravel.com/auth"
 	"go.laravel.com/config"
@@ -32,6 +35,20 @@ func Options() laravel.Options {
 			Health:   "/up",
 		},
 		Middleware: func(m *laravel.Middleware, cfg *config.Config) {
+			if rawProxies := strings.TrimSpace(os.Getenv("TRUSTED_PROXIES")); rawProxies != "" {
+				var proxies []string
+				for _, p := range strings.Split(rawProxies, ",") {
+					if trimmed := strings.TrimSpace(p); trimmed != "" {
+						proxies = append(proxies, trimmed)
+					}
+				}
+				if len(proxies) > 0 {
+					m.Proxies = proxies
+				}
+			} else if strings.EqualFold(string(cfg.App.Env), "production") {
+				m.Proxies = []string{"*"}
+			}
+
 			m.Web.Append(auth.Session[models.User]{})
 
 			m.Web.Append(inertia.Middleware{

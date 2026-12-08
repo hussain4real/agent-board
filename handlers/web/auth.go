@@ -1,6 +1,7 @@
 package webhandlers
 
 import (
+	"net/http"
 	"time"
 
 	"go.laravel.com/auth"
@@ -14,10 +15,22 @@ import (
 
 	"app/database/seeders"
 	"app/models"
+	"app/services"
 )
 
+func authPolicy(r *web.Request) services.AuthPolicy {
+	if svcs := services.From(r); svcs != nil {
+		return svcs.Auth
+	}
+	return services.AuthPolicy{}
+}
+
 func ShowLogin(r *web.Request) *web.Response {
-	return inertia.Render("Auth/Login")
+	policy := authPolicy(r)
+	return inertia.Render("Auth/Login", inertia.Props{
+		"githubOAuthEnabled":  policy.GithubOAuthEnabled,
+		"registrationEnabled": policy.RegistrationEnabled,
+	})
 }
 
 type loginForm struct {
@@ -48,7 +61,12 @@ func Login(r *web.Request) *web.Response {
 }
 
 func ShowRegister(r *web.Request) *web.Response {
-	return inertia.Render("Auth/Register")
+	policy := authPolicy(r)
+	return inertia.Render("Auth/Register", inertia.Props{
+		"githubOAuthEnabled":  policy.GithubOAuthEnabled,
+		"registrationEnabled": policy.RegistrationEnabled,
+		"inviteCodeRequired":  policy.InviteCodeRequired,
+	})
 }
 
 type registerForm struct {
@@ -56,6 +74,7 @@ type registerForm struct {
 	Email                string `json:"email"`
 	Password             string `json:"password"`
 	PasswordConfirmation string `json:"password_confirmation"`
+	InviteCode           string `json:"invite_code"`
 }
 
 func (f *registerForm) Rules() validation.Rules {
@@ -67,9 +86,17 @@ func (f *registerForm) Rules() validation.Rules {
 }
 
 func Register(r *web.Request) *web.Response {
+	policy := authPolicy(r)
+	if !policy.RegistrationEnabled {
+		return web.Abort(http.StatusForbidden)
+	}
+
 	form, err := r.Validate[registerForm]()
 	if err != nil {
 		return web.Fail(err)
+	}
+	if policy.InviteCodeRequired && !policy.MatchesInviteCode(form.InviteCode) {
+		return web.Invalid("invite_code", "Invalid invite code.")
 	}
 
 	rounds := config.From(r).Hashing.Rounds
@@ -80,13 +107,14 @@ func Register(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	hashed := string(hash)
 
 	now := time.Now().UTC()
 	user := models.User{
 		Name:            form.Name,
 		Email:           form.Email,
 		EmailVerifiedAt: &now,
-		Password:        string(hash),
+		Password:        &hashed,
 	}
 	if err := model.Create(r, &user); err != nil {
 		return web.Fail(err)

@@ -5,6 +5,7 @@ import (
 
 	"go.laravel.com/auth"
 	"go.laravel.com/config"
+	"go.laravel.com/middleware"
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
 
@@ -14,9 +15,12 @@ import (
 func Web(route *routing.Router, cfg *config.Config) {
 	route.Middleware(auth.RedirectIfAuthenticated{}).Group(func(guest *routing.Router) {
 		guest.Get("/login", webhandlers.ShowLogin).Name("login")
-		guest.Post("/login", webhandlers.Login)
+		guest.Post("/login", webhandlers.Login).Middleware(middleware.ThrottlePerMinute(15))
 		guest.Get("/register", webhandlers.ShowRegister).Name("register")
-		guest.Post("/register", webhandlers.Register)
+		guest.Post("/register", webhandlers.Register).Middleware(middleware.ThrottlePerMinute(15))
+
+		guest.Get("/auth/github/redirect", webhandlers.GithubRedirect).Name("auth.github.redirect")
+		guest.Get("/auth/github/callback", webhandlers.GithubCallback).Name("auth.github.callback")
 	})
 
 	route.Middleware(auth.Authenticate{}).Group(func(app *routing.Router) {

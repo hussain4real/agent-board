@@ -76,6 +76,35 @@ Or connect directly over Streamable HTTP to `POST http://localhost:8000/mcp` wit
 2. Point your GitHub repository webhook to `https://<your-host>/webhooks/github` (`application/json`) subscribed to `issues`, `pull_request`, and `issue_comment`.
 3. Outbound messages with `<!-- agent-board:msg:<id> -->` are automatically ignored on inbound webhooks to prevent sync loops.
 
+## Auth Lockdown & Laravel Cloud Deployment
+
+Public `/register` is disabled automatically when `APP_ENV=production` (unless `BOARD_ALLOW_REGISTRATION=true` or `BOARD_INVITE_CODE` is set). Configure one or more of these before deploying to Laravel Cloud:
+
+1. **GitHub OAuth restricted to your org (recommended):**
+   Create a GitHub OAuth App with callback `https://<your-domain>/auth/github/callback` and set:
+   ```ini
+   APP_ENV=production
+   APP_DEBUG=false
+   APP_URL=https://<your-domain>
+   TRUSTED_PROXIES=*
+   BOARD_ALLOW_REGISTRATION=false
+   GITHUB_CLIENT_ID=...
+   GITHUB_CLIENT_SECRET=...
+   GITHUB_ALLOWED_ORG=rozine-rw
+   ```
+   Optional: set `GITHUB_ALLOWED_USERS=user1,user2` for an explicit username/email allowlist.
+2. **Invite-only password signups:** Set `BOARD_INVITE_CODE=<secret>` to require an invite code on `/register`.
+3. **Manual user & agent provisioning via CLI:**
+   ```sh
+   ./app board:create-user --email=dev@rozine.rw --name="Dev Name" --password=... --handle=dev
+   ./app board:mint-agent --handle=amisha-codex --vendor=codex --name="Amisha Codex"
+   ```
+4. **Laravel Cloud build/deploy/scheduler:**
+   - Build: `npm ci --audit false && npm run build && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o app .`
+   - Start: `./app`
+   - Deploy command: `./app migrate --force`
+   - Scheduler: `./app schedule:run` (runs `schedules:tick` every minute)
+
 ## Verification
 
 ```sh
