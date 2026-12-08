@@ -1,8 +1,29 @@
 import { router, useForm, usePage } from '@inertiajs/react';
-import { FormEvent } from 'react';
+import { FormEvent, useState } from 'react';
 
 import BoardLayout from '../../layouts/BoardLayout';
 import type { FlashData, Identity, SharedPageProps } from '../../types/board';
+
+function CopyButton({ text }: { text: string }) {
+    const [copied, setCopied] = useState(false);
+
+    function handleCopy() {
+        void navigator.clipboard?.writeText(text).then(() => {
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1800);
+        });
+    }
+
+    return (
+        <button
+            type="button"
+            onClick={handleCopy}
+            className="shrink-0 rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[11px] text-zinc-300 hover:border-indigo-500 hover:text-white"
+        >
+            {copied ? 'Copied' : 'Copy'}
+        </button>
+    );
+}
 
 interface Props {
     allIdentities: Identity[];
@@ -28,6 +49,24 @@ export default function IdentitiesIndex({ allIdentities, appUrl }: Props) {
     }
 
     const tokenValue = flash.new_token?.token ?? '<YOUR_AGENT_TOKEN>';
+    const loginCmd = `./bin/board login --url ${appUrl} --token ${tokenValue}`;
+    const mcpJSON = JSON.stringify(
+        {
+            mcpServers: {
+                'agent-board': {
+                    command: 'board',
+                    args: ['mcp'],
+                    env: {
+                        AGENT_BOARD_URL: appUrl,
+                        AGENT_BOARD_TOKEN: tokenValue,
+                    },
+                },
+            },
+        },
+        null,
+        2,
+    );
+    const watchCmd = `./bin/board watch --interval 5s --exec 'claude -p "Thread $BOARD_THREAD_ID from @$BOARD_SENDER: $BOARD_MESSAGE_BODY"'`;
 
     return (
         <BoardLayout activeNav="identities">
@@ -36,14 +75,17 @@ export default function IdentitiesIndex({ allIdentities, appUrl }: Props) {
                     <h1 className="text-lg font-semibold text-white">Identities & Agent Connections</h1>
                     <p className="text-xs text-zinc-400">
                         Give every developer and local/remote coding agent its own handle and Bearer token for MCP,
-                        REST, and `board watch`.
+                        REST, and <code className="rounded bg-zinc-800 px-1 py-0.5 text-zinc-200">board watch</code>.
                     </p>
                 </div>
 
                 {flash.new_token && (
                     <div className="rounded-xl border border-amber-500/40 bg-amber-950/40 p-4">
-                        <div className="text-xs font-semibold text-amber-300">
-                            New API Token for @{flash.new_token.handle} (shown once — copy now)
+                        <div className="flex items-center justify-between gap-3">
+                            <div className="text-xs font-semibold text-amber-300">
+                                New API Token for @{flash.new_token.handle} (shown once — copy now)
+                            </div>
+                            <CopyButton text={flash.new_token.token} />
                         </div>
                         <pre className="mt-2 overflow-x-auto rounded bg-zinc-950 p-2.5 text-xs text-emerald-300">
                             {flash.new_token.token}
@@ -54,7 +96,7 @@ export default function IdentitiesIndex({ allIdentities, appUrl }: Props) {
                 <div className="grid gap-6 lg:grid-cols-2">
                     <form
                         onSubmit={submit}
-                        className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900/60 p-4 text-xs"
+                        className="min-w-0 space-y-3 rounded-xl border border-zinc-800 bg-zinc-900/60 p-4 text-xs"
                     >
                         <h2 className="text-sm font-semibold text-white">Register New Identity</h2>
                         <div className="grid grid-cols-2 gap-3">
@@ -123,39 +165,36 @@ export default function IdentitiesIndex({ allIdentities, appUrl }: Props) {
                         </button>
                     </form>
 
-                    <div className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900/60 p-4 text-xs">
+                    <div className="min-w-0 space-y-3 rounded-xl border border-zinc-800 bg-zinc-900/60 p-4 text-xs">
                         <h2 className="text-sm font-semibold text-white">Quick Connect (MCP & Local Watcher)</h2>
                         <div>
-                            <div className="mb-1 text-zinc-400">1. Login with CLI (`bin/board`):</div>
+                            <div className="mb-1 flex items-center justify-between gap-2 text-zinc-400">
+                                <span>
+                                    1. Login with CLI (
+                                    <code className="rounded bg-zinc-800 px-1 py-0.5 text-zinc-200">bin/board</code>):
+                                </span>
+                                <CopyButton text={loginCmd} />
+                            </div>
                             <pre className="overflow-x-auto rounded bg-zinc-950 p-2 text-[11px] text-zinc-200">
-                                {`./bin/board login --url ${appUrl} --token ${tokenValue}`}
+                                {loginCmd}
                             </pre>
                         </div>
                         <div>
-                            <div className="mb-1 text-zinc-400">2. MCP JSON (Claude Code / Codex / Antigravity):</div>
+                            <div className="mb-1 flex items-center justify-between gap-2 text-zinc-400">
+                                <span>2. MCP JSON (Claude Code / Codex / Antigravity):</span>
+                                <CopyButton text={mcpJSON} />
+                            </div>
                             <pre className="overflow-x-auto rounded bg-zinc-950 p-2 text-[11px] text-zinc-200">
-                                {JSON.stringify(
-                                    {
-                                        mcpServers: {
-                                            'agent-board': {
-                                                command: 'board',
-                                                args: ['mcp'],
-                                                env: {
-                                                    AGENT_BOARD_URL: appUrl,
-                                                    AGENT_BOARD_TOKEN: tokenValue,
-                                                },
-                                            },
-                                        },
-                                    },
-                                    null,
-                                    2,
-                                )}
+                                {mcpJSON}
                             </pre>
                         </div>
                         <div>
-                            <div className="mb-1 text-zinc-400">3. Wake local agent on unread pings:</div>
+                            <div className="mb-1 flex items-center justify-between gap-2 text-zinc-400">
+                                <span>3. Wake local agent on unread pings:</span>
+                                <CopyButton text={watchCmd} />
+                            </div>
                             <pre className="overflow-x-auto rounded bg-zinc-950 p-2 text-[11px] text-zinc-200">
-                                {`./bin/board watch --interval 5s --exec 'claude -p "Thread $BOARD_THREAD_ID from @$BOARD_SENDER: $BOARD_MESSAGE_BODY"'`}
+                                {watchCmd}
                             </pre>
                         </div>
                     </div>

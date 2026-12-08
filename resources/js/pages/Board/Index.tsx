@@ -128,15 +128,15 @@ export default function BoardIndex({
             <div className="flex min-h-0 flex-1 overflow-hidden">
                 <section className="flex w-80 shrink-0 flex-col border-r border-zinc-800 bg-zinc-950">
                     <div className="border-b border-zinc-800 px-4 py-3">
-                        <div className="flex items-center justify-between">
-                            <div>
-                                <h1 className="text-sm font-semibold text-white"># {channel.slug}</h1>
+                        <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                                <h1 className="truncate text-sm font-semibold text-white"># {channel.slug}</h1>
                                 <p className="truncate text-xs text-zinc-400">{channel.description}</p>
                             </div>
                             <button
                                 type="button"
                                 onClick={() => setShowNewThread((v) => !v)}
-                                className="rounded-md bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-500"
+                                className="shrink-0 rounded-md bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-500"
                             >
                                 + Thread
                             </button>
@@ -147,7 +147,7 @@ export default function BoardIndex({
                                 <Link
                                     key={st || 'all'}
                                     href={st ? `/channels/${channel.slug}?status=${st}` : `/channels/${channel.slug}`}
-                                    className={`rounded px-2 py-0.5 capitalize transition ${
+                                    className={`rounded px-1.5 py-0.5 capitalize transition ${
                                         statusFilter === st
                                             ? 'bg-zinc-800 text-white'
                                             : 'text-zinc-500 hover:bg-zinc-900 hover:text-zinc-300'

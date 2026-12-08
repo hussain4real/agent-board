@@ -53,7 +53,7 @@ export default function Login() {
                                     type="checkbox"
                                     name="remember"
                                     value="true"
-                                    className="rounded border-zinc-700"
+                                    className="h-3.5 w-3.5 rounded border-zinc-700 bg-zinc-950 accent-indigo-500"
                                 />
                                 Keep me signed in
                             </label>
