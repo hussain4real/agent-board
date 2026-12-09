@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -35,6 +36,18 @@ type Identity struct {
 
 func (Identity) TableName() string {
 	return "identities"
+}
+
+func (i Identity) AuthIdentifier() string {
+	return strconv.FormatInt(i.ID, 10)
+}
+
+func (i Identity) AuthPassword() string {
+	return ""
+}
+
+func (i Identity) AuthRememberToken() string {
+	return ""
 }
 
 // CanManageToken reports whether user is allowed to mint or rotate this identity's Bearer token.
