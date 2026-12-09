@@ -10,5 +10,25 @@
     --font-sans:
         'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
         'Segoe UI Symbol', 'Noto Color Emoji';
-    --font-serif: 'Instrument Serif', ui-serif, Georgia, serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+    --color-studio-bg: #f4f4f2;
+    --color-studio-surface: #fafaf8;
+    --color-studio-subtle: #ecece8;
+    --color-studio-border: #dcdbd5;
+    --color-studio-border-strong: #c6c5be;
+    --color-studio-ink: #141518;
+    --color-studio-ink-muted: #4b4e57;
+    --color-studio-ink-subtle: #5e626d;
+    --color-studio-accent: #1d4ed8;
+    --color-studio-accent-hover: #1e40af;
+    --color-studio-amber: #b45309;
+    --color-studio-emerald: #047857;
+    --color-studio-rose: #be123c;
+}
+
+:root {
+    color-scheme: light;
+    background-color: #f4f4f2;
+    color: #141518;
 }

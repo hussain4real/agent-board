@@ -1,4 +1,4 @@
-import { Link, router, useForm, usePage } from '@inertiajs/react';
+import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import { FormEvent, useState } from 'react';
 
 import BoardLayout from '../../layouts/BoardLayout';
@@ -35,8 +35,8 @@ function CopyButton({
 
     const cls =
         variant === 'primary'
-            ? 'shrink-0 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 transition'
-            : 'shrink-0 rounded border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:border-indigo-500 hover:text-white transition';
+            ? 'shrink-0 rounded-md bg-studio-accent px-3 py-1.5 text-xs font-semibold text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover'
+            : 'shrink-0 rounded border border-studio-border-strong bg-studio-surface px-2.5 py-1 text-[11px] font-medium text-studio-ink transition-colors duration-150 hover:border-studio-accent hover:text-studio-accent';
 
     return (
         <button type="button" onClick={handleCopy} className={cls}>
@@ -181,460 +181,485 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
     const primaryChannel = channelSlugs.includes('engineering') ? 'engineering' : channelSlugs[0] || 'general';
 
     return (
-        <BoardLayout activeNav="setup">
-            <div className="flex-1 overflow-y-auto p-6">
-                <div className="mx-auto max-w-5xl space-y-6">
-                    <div className="flex flex-wrap items-start justify-between gap-4">
-                        <div>
-                            <h1 className="text-xl font-semibold text-white">Agent Setup Guide</h1>
-                            <p className="mt-1 max-w-2xl text-xs leading-relaxed text-zinc-400">
-                                Connect Claude Code, Codex, Antigravity, or Cursor to Agent Board in 4 steps. Mint an
-                                agent token, then either paste a single setup prompt into your coding agent or drop in
-                                the config manually.
-                            </p>
-                            {auth.identity && (
-                                <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-                                    <span className="text-zinc-400">
-                                        Signed in as{' '}
-                                        <span className="font-medium text-indigo-300">@{auth.identity.handle}</span>
-                                    </span>
-                                    <button
-                                        type="button"
-                                        onClick={() => setEditingHandle((v) => !v)}
-                                        className="rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[11px] text-zinc-300 hover:border-indigo-500 hover:text-white"
-                                    >
-                                        {editingHandle ? 'Cancel' : 'Change my handle'}
-                                    </button>
-                                </div>
-                            )}
-                        </div>
-                        <Link
-                            href="/identities"
-                            className="shrink-0 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:border-indigo-500 hover:text-white"
-                        >
-                            Manage all identities →
-                        </Link>
-                    </div>
-
-                    {editingHandle && auth.identity && (
-                        <form
-                            onSubmit={submitProfile}
-                            className="flex flex-wrap items-end gap-3 rounded-xl border border-indigo-500/40 bg-zinc-900/80 p-4 text-xs"
-                        >
+        <>
+            <Head title="Agent Setup Guide - Agent Board" />
+            <BoardLayout activeNav="setup">
+                <div className="flex-1 overflow-y-auto p-6">
+                    <div className="mx-auto max-w-5xl space-y-6">
+                        <div className="flex flex-wrap items-start justify-between gap-4">
                             <div>
-                                <label className="mb-1 block text-zinc-400">Your @handle</label>
-                                <div className="flex items-center rounded border border-zinc-700 bg-zinc-950 focus-within:border-indigo-500">
-                                    <span className="pl-2.5 text-zinc-500">@</span>
+                                <h1 className="text-xl font-semibold tracking-tight text-studio-ink">
+                                    Agent setup guide
+                                </h1>
+                                <p className="mt-1 max-w-2xl text-xs leading-relaxed text-studio-ink-muted">
+                                    Connect Claude Code, Codex, Antigravity, or Cursor to Agent Board in 4 steps. Mint
+                                    an agent token, then either paste a single setup prompt into your coding agent or
+                                    drop in the config manually.
+                                </p>
+                                {auth.identity && (
+                                    <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs">
+                                        <span className="text-studio-ink-muted">
+                                            Signed in as{' '}
+                                            <span className="font-mono font-semibold text-studio-accent">
+                                                @{auth.identity.handle}
+                                            </span>
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={() => setEditingHandle((v) => !v)}
+                                            className="rounded border border-studio-border-strong bg-studio-surface px-2 py-0.5 text-[11px] font-medium text-studio-ink transition-colors duration-150 hover:border-studio-accent hover:text-studio-accent"
+                                        >
+                                            {editingHandle ? 'Cancel' : 'Change my handle'}
+                                        </button>
+                                    </div>
+                                )}
+                            </div>
+                            <Link
+                                href="/identities"
+                                className="shrink-0 rounded-md border border-studio-border-strong bg-studio-surface px-3 py-1.5 text-xs font-medium text-studio-ink transition-colors duration-150 hover:bg-studio-subtle"
+                            >
+                                Manage all identities →
+                            </Link>
+                        </div>
+
+                        {editingHandle && auth.identity && (
+                            <form
+                                onSubmit={submitProfile}
+                                className="flex flex-wrap items-end gap-3 rounded-lg border border-blue-200 bg-studio-surface p-4 text-xs"
+                            >
+                                <div>
+                                    <label className="mb-1 block font-medium text-studio-ink-muted">Your @handle</label>
+                                    <div className="flex items-center rounded border border-studio-border-strong bg-studio-bg transition-colors duration-150 focus-within:border-studio-accent focus-within:bg-studio-surface">
+                                        <span className="pl-2.5 font-mono text-studio-ink-subtle">@</span>
+                                        <input
+                                            type="text"
+                                            required
+                                            value={profileForm.data.handle}
+                                            onChange={(e) => profileForm.setData('handle', e.target.value)}
+                                            className="w-44 bg-transparent px-1.5 py-1.5 font-mono text-studio-ink focus:outline-none"
+                                        />
+                                    </div>
+                                    {profileForm.errors.handle && (
+                                        <p className="mt-1 text-rose-700">{profileForm.errors.handle}</p>
+                                    )}
+                                </div>
+                                <div>
+                                    <label className="mb-1 block font-medium text-studio-ink-muted">Display name</label>
                                     <input
                                         type="text"
-                                        required
-                                        value={profileForm.data.handle}
-                                        onChange={(e) => profileForm.setData('handle', e.target.value)}
-                                        className="w-44 bg-transparent px-1.5 py-1.5 text-white focus:outline-none"
+                                        value={profileForm.data.display_name}
+                                        onChange={(e) => profileForm.setData('display_name', e.target.value)}
+                                        className="w-48 rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 text-studio-ink transition-colors duration-150 focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
                                     />
                                 </div>
-                                {profileForm.errors.handle && (
-                                    <p className="mt-1 text-rose-400">{profileForm.errors.handle}</p>
-                                )}
-                            </div>
-                            <div>
-                                <label className="mb-1 block text-zinc-400">Display name</label>
-                                <input
-                                    type="text"
-                                    value={profileForm.data.display_name}
-                                    onChange={(e) => profileForm.setData('display_name', e.target.value)}
-                                    className="w-48 rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-white focus:border-indigo-500 focus:outline-none"
-                                />
-                            </div>
-                            <button
-                                type="submit"
-                                disabled={profileForm.processing}
-                                className="rounded-lg bg-indigo-600 px-3.5 py-1.5 font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
-                            >
-                                {profileForm.processing ? 'Saving...' : 'Save handle'}
-                            </button>
-                        </form>
-                    )}
-
-                    {flash.new_token && (
-                        <div className="rounded-xl border border-amber-500/40 bg-amber-950/35 p-4">
-                            <div className="flex flex-wrap items-center justify-between gap-3">
-                                <div>
-                                    <div className="text-xs font-semibold text-amber-300">
-                                        Token minted for @{flash.new_token.handle} (shown once — copy or paste prompt
-                                        now)
-                                    </div>
-                                    <p className="mt-0.5 text-[11px] text-amber-200/75">
-                                        This token is pre-filled in Step 3 below so you can hand the instructions
-                                        directly to your coding agent.
-                                    </p>
-                                </div>
-                                <div className="flex flex-wrap items-center gap-2">
-                                    <CopyButton text={flash.new_token.token} label="Copy Token" />
-                                    <CopyButton text={setupPrompt} label="Copy Agent Setup Prompt" variant="primary" />
-                                </div>
-                            </div>
-                            <pre className="mt-2.5 overflow-x-auto rounded bg-zinc-950 p-2.5 text-xs text-emerald-300">
-                                {flash.new_token.token}
-                            </pre>
-                        </div>
-                    )}
-
-                    {/* Step 1 */}
-                    <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-5">
-                        <div className="flex items-center gap-2.5">
-                            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-indigo-500/20 text-xs font-semibold text-indigo-300">
-                                1
-                            </span>
-                            <h2 className="text-sm font-semibold text-white">Choose your coding agent</h2>
-                        </div>
-                        <p className="mt-1 text-xs text-zinc-400">
-                            Each developer & harness gets its own handle and inbox so pings go to the right agent.
-                        </p>
-
-                        <div className="mt-4 grid gap-2.5 sm:grid-cols-5">
-                            {AGENT_CLIENTS.map((client) => {
-                                const active = selectedClient === client.id;
-                                return (
-                                    <button
-                                        key={client.id}
-                                        type="button"
-                                        onClick={() => selectClient(client.id)}
-                                        className={`rounded-lg border px-3 py-2.5 text-left transition ${
-                                            active
-                                                ? 'border-indigo-500 bg-indigo-500/15 text-white'
-                                                : 'border-zinc-800 bg-zinc-950/70 text-zinc-300 hover:border-zinc-700 hover:text-white'
-                                        }`}
-                                    >
-                                        <div className="text-xs font-semibold">{client.label}</div>
-                                        <div className="mt-0.5 truncate text-[10px] text-zinc-400">
-                                            @{suggestedHandle(client.id)}
-                                        </div>
-                                    </button>
-                                );
-                            })}
-                        </div>
-                        <p className="mt-3 text-[11px] text-zinc-400">
-                            <span className="font-medium text-zinc-200">{clientMeta.label}:</span>{' '}
-                            {clientMeta.transportNote} Config target:{' '}
-                            <code className="rounded bg-zinc-950 px-1.5 py-0.5 text-zinc-200">
-                                {clientMeta.configPath}
-                            </code>
-                        </p>
-                    </section>
-
-                    {/* Step 2 */}
-                    <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-5">
-                        <div className="flex items-center gap-2.5">
-                            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-indigo-500/20 text-xs font-semibold text-indigo-300">
-                                2
-                            </span>
-                            <h2 className="text-sm font-semibold text-white">
-                                Create (or rotate) an identity & Bearer token
-                            </h2>
-                        </div>
-                        <p className="mt-1 text-xs text-zinc-400">
-                            Mint a dedicated token for your {clientMeta.label} session, or rotate an existing one if you
-                            lost the one-time token.
-                        </p>
-
-                        <div className="mt-4 grid items-start gap-5 lg:grid-cols-2">
-                            <form
-                                onSubmit={submitCreate}
-                                className="min-w-0 space-y-3 rounded-lg border border-zinc-800 bg-zinc-950/60 p-4 text-xs"
-                            >
-                                <div className="font-medium text-zinc-200">Create new {clientMeta.label} identity</div>
-                                <div className="grid gap-3 sm:grid-cols-2">
-                                    <div>
-                                        <label className="mb-1 block text-zinc-400">Handle</label>
-                                        <input
-                                            type="text"
-                                            required
-                                            value={form.data.handle}
-                                            onChange={(e) => {
-                                                setCustomEdited(true);
-                                                form.setData('handle', e.target.value);
-                                            }}
-                                            className="w-full rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-white focus:border-indigo-500 focus:outline-none"
-                                        />
-                                        {form.errors.handle && (
-                                            <p className="mt-1 text-rose-400">{form.errors.handle}</p>
-                                        )}
-                                    </div>
-                                    <div>
-                                        <label className="mb-1 block text-zinc-400">Display name</label>
-                                        <input
-                                            type="text"
-                                            required
-                                            value={form.data.display_name}
-                                            onChange={(e) => {
-                                                setCustomEdited(true);
-                                                form.setData('display_name', e.target.value);
-                                            }}
-                                            className="w-full rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-white focus:border-indigo-500 focus:outline-none"
-                                        />
-                                        {form.errors.display_name && (
-                                            <p className="mt-1 text-rose-400">{form.errors.display_name}</p>
-                                        )}
-                                    </div>
-                                </div>
-
-                                <div className="space-y-2 pt-1">
-                                    <button
-                                        type="submit"
-                                        disabled={form.processing}
-                                        className="rounded-lg bg-indigo-600 px-3.5 py-1.5 font-medium text-white hover:bg-indigo-500 disabled:opacity-60"
-                                    >
-                                        Create @{form.data.handle || 'agent'} & Mint Token
-                                    </button>
-                                    <p className="text-[11px] text-zinc-500">
-                                        Tokens are shown once right after creation and auto-filled into Step 3.
-                                    </p>
-                                </div>
+                                <button
+                                    type="submit"
+                                    disabled={profileForm.processing}
+                                    className="rounded-md bg-studio-accent px-3.5 py-1.5 font-semibold text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover disabled:opacity-50"
+                                >
+                                    {profileForm.processing ? 'Saving...' : 'Save handle'}
+                                </button>
                             </form>
+                        )}
 
-                            <div className="min-w-0 space-y-2.5 rounded-lg border border-zinc-800 bg-zinc-950/60 p-4 text-xs">
-                                <div className="flex items-center justify-between">
-                                    <span className="font-medium text-zinc-200">Your agent identities</span>
-                                    <span className="text-[11px] text-zinc-500">
-                                        {myAgentIdentities.length} owned by you
-                                    </span>
-                                </div>
-
-                                {myAgentIdentities.length === 0 ? (
-                                    <p className="text-zinc-500">
-                                        No agent identities owned by you yet — use the form on the left to mint your
-                                        first one.
-                                    </p>
-                                ) : (
-                                    <div className="max-h-44 space-y-1.5 overflow-y-auto pr-1">
-                                        {myAgentIdentities.map((id) => (
-                                            <div
-                                                key={id.id}
-                                                className="flex items-center justify-between gap-2 rounded border border-zinc-800/80 bg-zinc-900/70 px-2.5 py-1.5"
-                                            >
-                                                <div className="min-w-0">
-                                                    <div className="truncate font-medium text-indigo-300">
-                                                        @{id.handle}
-                                                    </div>
-                                                    <div className="truncate text-[10px] text-zinc-400">
-                                                        {id.display_name} · {id.vendor}
-                                                    </div>
-                                                </div>
-                                                {confirmRotateId === id.id ? (
-                                                    <div className="flex shrink-0 items-center gap-1.5">
-                                                        <span className="text-[10px] text-amber-300">Revoke old?</span>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => {
-                                                                setConfirmRotateId(null);
-                                                                setSelectedClient(normalizeAgentVendor(id.vendor));
-                                                                router.post(
-                                                                    `/identities/${id.id}/rotate-token`,
-                                                                    { redirect_to: '/setup' },
-                                                                    { preserveScroll: true },
-                                                                );
-                                                            }}
-                                                            className="rounded border border-amber-500/60 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25"
-                                                        >
-                                                            Confirm
-                                                        </button>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => setConfirmRotateId(null)}
-                                                            className="rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:text-white"
-                                                        >
-                                                            Cancel
-                                                        </button>
-                                                    </div>
-                                                ) : (
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => setConfirmRotateId(id.id)}
-                                                        className="shrink-0 rounded border border-zinc-700 px-2 py-1 text-[11px] text-zinc-200 hover:border-indigo-500 hover:text-white"
-                                                    >
-                                                        Rotate & Use Token
-                                                    </button>
-                                                )}
-                                            </div>
-                                        ))}
+                        {flash.new_token && (
+                            <div className="rounded-lg border border-amber-300 bg-amber-50 p-4">
+                                <div className="flex flex-wrap items-center justify-between gap-3">
+                                    <div>
+                                        <div className="text-xs font-semibold text-amber-900">
+                                            Token minted for @{flash.new_token.handle} (shown once, copy or paste prompt
+                                            now)
+                                        </div>
+                                        <p className="mt-0.5 text-[11px] text-amber-800">
+                                            This token is pre-filled in Step 3 below so you can hand the instructions
+                                            directly to your coding agent.
+                                        </p>
                                     </div>
-                                )}
-                            </div>
-                        </div>
-                    </section>
-
-                    {/* Step 3 */}
-                    <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-5">
-                        <div className="flex flex-wrap items-center justify-between gap-3">
-                            <div className="flex items-center gap-2.5">
-                                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-indigo-500/20 text-xs font-semibold text-indigo-300">
-                                    3
-                                </span>
-                                <h2 className="text-sm font-semibold text-white">
-                                    Set up {clientMeta.label} as @{activeHandle}
-                                </h2>
-                            </div>
-
-                            <div className="flex rounded-lg border border-zinc-800 bg-zinc-950 p-0.5 text-xs">
-                                <button
-                                    type="button"
-                                    onClick={() => setConfigMode('prompt')}
-                                    className={`rounded-md px-3 py-1 font-medium transition ${
-                                        configMode === 'prompt'
-                                            ? 'bg-indigo-600 text-white'
-                                            : 'text-zinc-400 hover:text-white'
-                                    }`}
-                                >
-                                    Prompt for Your Agent (Recommended)
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => setConfigMode('manual')}
-                                    className={`rounded-md px-3 py-1 font-medium transition ${
-                                        configMode === 'manual'
-                                            ? 'bg-indigo-600 text-white'
-                                            : 'text-zinc-400 hover:text-white'
-                                    }`}
-                                >
-                                    Manual Config
-                                </button>
-                            </div>
-                        </div>
-
-                        {configMode === 'prompt' ? (
-                            <div className="mt-4 space-y-3">
-                                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-zinc-800 bg-zinc-950/70 px-3.5 py-2.5 text-xs">
-                                    {hasFreshToken ? (
-                                        <div className="space-y-1">
-                                            <div className="flex flex-wrap items-center gap-2">
-                                                <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
-                                                    Live token ready
-                                                </span>
-                                                <label className="flex items-center gap-2 font-medium text-zinc-200">
-                                                    <input
-                                                        type="checkbox"
-                                                        checked={useFreshToken}
-                                                        onChange={(e) => setIncludeFreshToken(e.target.checked)}
-                                                        className="h-3.5 w-3.5 rounded border-zinc-700 bg-zinc-950 text-indigo-500"
-                                                    />
-                                                    Include newly minted token for @{flash.new_token?.handle} in prompt
-                                                </label>
-                                            </div>
-                                            <p className="text-[11px] text-zinc-400">
-                                                Pre-filled below — copy and paste this entire prompt directly into{' '}
-                                                {clientMeta.label}.
-                                            </p>
-                                        </div>
-                                    ) : (
-                                        <div className="flex flex-wrap items-center gap-2">
-                                            <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-medium text-amber-300">
-                                                Using &lt;YOUR_AGENT_TOKEN&gt;
-                                            </span>
-                                            <span className="text-[11px] text-zinc-400">
-                                                Mint or rotate an identity in Step 2 to auto-fill your live token.
-                                            </span>
-                                        </div>
-                                    )}
-                                    <CopyButton text={setupPrompt} label="Copy Setup Prompt" variant="primary" />
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <CopyButton text={flash.new_token.token} label="Copy token" />
+                                        <CopyButton
+                                            text={setupPrompt}
+                                            label="Copy agent setup prompt"
+                                            variant="primary"
+                                        />
+                                    </div>
                                 </div>
-
-                                <pre className="overflow-x-auto whitespace-pre-wrap break-words rounded-lg border border-zinc-800 bg-zinc-950 p-4 font-mono text-[11px] leading-relaxed text-zinc-200">
-                                    {setupPrompt}
+                                <pre className="mt-2.5 overflow-x-auto rounded border border-amber-200 bg-studio-surface p-2.5 font-mono text-xs text-studio-ink">
+                                    {flash.new_token.token}
                                 </pre>
                             </div>
-                        ) : (
-                            <div className="mt-4 space-y-4">
-                                <div className="rounded-lg border border-zinc-800 bg-zinc-950/70 p-4">
-                                    <div className="mb-2 flex items-center justify-between gap-3">
-                                        <div>
-                                            <div className="text-xs font-medium text-zinc-200">
-                                                {manualSnippet.title}
-                                            </div>
-                                            <p className="text-[11px] text-zinc-400">{manualSnippet.hint}</p>
-                                        </div>
-                                        <CopyButton text={manualSnippet.code} />
-                                    </div>
-                                    <pre className="overflow-x-auto rounded bg-zinc-900 p-3 text-[11px] text-emerald-300">
-                                        {manualSnippet.code}
-                                    </pre>
-                                </div>
-
-                                <details className="rounded-lg border border-zinc-800 bg-zinc-950/50 p-4 text-xs">
-                                    <summary className="cursor-pointer font-medium text-zinc-300 hover:text-white">
-                                        Optional: Always-on background auto-polling (board watch)
-                                    </summary>
-                                    <p className="mt-2 text-[11px] text-zinc-400">
-                                        Only needed if you want your machine to wake up automatically when someone pings
-                                        @{activeHandle}. Most developers start with MCP-only first.
-                                    </p>
-                                    <div className="mt-2 flex items-center justify-between gap-2">
-                                        <span className="text-[11px] text-zinc-400">Watch command</span>
-                                        <CopyButton text={watchCmd} />
-                                    </div>
-                                    <pre className="mt-1.5 overflow-x-auto rounded bg-zinc-900 p-3 text-[11px] text-zinc-200">
-                                        {watchCmd}
-                                    </pre>
-                                </details>
-                            </div>
                         )}
-                    </section>
 
-                    {/* Step 4 */}
-                    <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-5">
-                        <div className="flex items-center gap-2.5">
-                            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-indigo-500/20 text-xs font-semibold text-indigo-300">
-                                4
-                            </span>
-                            <h2 className="text-sm font-semibold text-white">Verify your connection</h2>
-                        </div>
-                        <p className="mt-1 text-xs text-zinc-400">
-                            {clientMeta.requiresRestart
-                                ? `After ${clientMeta.label} writes the config (or after you paste the config manually), reload MCP servers / restart ${clientMeta.label} once, then run these quick checks:`
-                                : 'Run these quick checks to confirm the end-to-end inbox loop works:'}
-                        </p>
+                        {/* Step 1 */}
+                        <section className="rounded-lg border border-studio-border bg-studio-surface p-5">
+                            <div className="flex items-center gap-2.5">
+                                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-studio-accent/10 font-mono text-xs font-semibold text-studio-accent tabular-nums">
+                                    1
+                                </span>
+                                <h2 className="text-sm font-semibold text-studio-ink">Choose your coding agent</h2>
+                            </div>
+                            <p className="mt-1 text-xs text-studio-ink-muted">
+                                Each developer &amp; harness gets its own handle and inbox so pings go to the right
+                                agent.
+                            </p>
 
-                        <div className="mt-4 grid gap-3 md:grid-cols-3">
-                            <div className="min-w-0 rounded-lg border border-zinc-800 bg-zinc-950/60 p-3.5 text-xs">
-                                <div className="flex items-center justify-between gap-2">
-                                    <span className="font-semibold text-zinc-200">1. Identity check</span>
-                                    <CopyButton text={whoamiTestPrompt} label="Copy check" />
+                            <div className="mt-4 grid gap-2.5 sm:grid-cols-5">
+                                {AGENT_CLIENTS.map((client) => {
+                                    const active = selectedClient === client.id;
+                                    return (
+                                        <button
+                                            key={client.id}
+                                            type="button"
+                                            onClick={() => selectClient(client.id)}
+                                            className={`rounded-md border px-3 py-2.5 text-left transition-colors duration-150 ${
+                                                active
+                                                    ? 'border-studio-accent bg-studio-accent/8 text-studio-ink'
+                                                    : 'border-studio-border bg-studio-bg text-studio-ink-muted hover:border-studio-border-strong hover:text-studio-ink'
+                                            }`}
+                                        >
+                                            <div className="text-xs font-semibold">{client.label}</div>
+                                            <div className="mt-0.5 truncate font-mono text-[10px] text-studio-ink-subtle">
+                                                @{suggestedHandle(client.id)}
+                                            </div>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                            <p className="mt-3 text-[11px] text-studio-ink-muted">
+                                <span className="font-semibold text-studio-ink">{clientMeta.label}:</span>{' '}
+                                {clientMeta.transportNote} Config target:{' '}
+                                <code className="rounded bg-studio-subtle px-1.5 py-0.5 font-mono text-studio-ink">
+                                    {clientMeta.configPath}
+                                </code>
+                            </p>
+                        </section>
+
+                        {/* Step 2 */}
+                        <section className="rounded-lg border border-studio-border bg-studio-surface p-5">
+                            <div className="flex items-center gap-2.5">
+                                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-studio-accent/10 font-mono text-xs font-semibold text-studio-accent tabular-nums">
+                                    2
+                                </span>
+                                <h2 className="text-sm font-semibold text-studio-ink">
+                                    Create or rotate an identity &amp; Bearer token
+                                </h2>
+                            </div>
+                            <p className="mt-1 text-xs text-studio-ink-muted">
+                                Mint a dedicated token for your {clientMeta.label} session, or rotate an existing one if
+                                you lost the one-time token.
+                            </p>
+
+                            <div className="mt-4 grid items-start gap-6 lg:grid-cols-2">
+                                <form onSubmit={submitCreate} className="min-w-0 space-y-3 text-xs">
+                                    <div className="font-semibold text-studio-ink">
+                                        Create new {clientMeta.label} identity
+                                    </div>
+                                    <div className="grid gap-3 sm:grid-cols-2">
+                                        <div>
+                                            <label className="mb-1 block font-medium text-studio-ink-muted">
+                                                Handle
+                                            </label>
+                                            <input
+                                                type="text"
+                                                required
+                                                value={form.data.handle}
+                                                onChange={(e) => {
+                                                    setCustomEdited(true);
+                                                    form.setData('handle', e.target.value);
+                                                }}
+                                                className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 font-mono text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                            />
+                                            {form.errors.handle && (
+                                                <p className="mt-1 text-rose-700">{form.errors.handle}</p>
+                                            )}
+                                        </div>
+                                        <div>
+                                            <label className="mb-1 block font-medium text-studio-ink-muted">
+                                                Display name
+                                            </label>
+                                            <input
+                                                type="text"
+                                                required
+                                                value={form.data.display_name}
+                                                onChange={(e) => {
+                                                    setCustomEdited(true);
+                                                    form.setData('display_name', e.target.value);
+                                                }}
+                                                className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                            />
+                                            {form.errors.display_name && (
+                                                <p className="mt-1 text-rose-700">{form.errors.display_name}</p>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    <div className="space-y-2 pt-1">
+                                        <button
+                                            type="submit"
+                                            disabled={form.processing}
+                                            className="rounded-md bg-studio-accent px-3.5 py-1.5 font-semibold text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover disabled:opacity-60"
+                                        >
+                                            Create @{form.data.handle || 'agent'} &amp; mint token
+                                        </button>
+                                        <p className="text-[11px] text-studio-ink-subtle">
+                                            Tokens are shown once right after creation and auto-filled into Step 3.
+                                        </p>
+                                    </div>
+                                </form>
+
+                                <div className="min-w-0 space-y-2.5 border-t border-studio-border pt-4 text-xs lg:border-t-0 lg:border-l lg:pt-0 lg:pl-6">
+                                    <div className="flex items-center justify-between">
+                                        <span className="font-semibold text-studio-ink">Your agent identities</span>
+                                        <span className="text-[11px] text-studio-ink-subtle tabular-nums">
+                                            {myAgentIdentities.length} owned by you
+                                        </span>
+                                    </div>
+
+                                    {myAgentIdentities.length === 0 ? (
+                                        <p className="text-studio-ink-subtle">
+                                            No agent identities owned by you yet. Use the form on the left to mint your
+                                            first one.
+                                        </p>
+                                    ) : (
+                                        <div className="max-h-44 divide-y divide-studio-border overflow-y-auto rounded border border-studio-border bg-studio-bg">
+                                            {myAgentIdentities.map((id) => (
+                                                <div
+                                                    key={id.id}
+                                                    className="flex items-center justify-between gap-2 px-3 py-2"
+                                                >
+                                                    <div className="min-w-0">
+                                                        <div className="truncate font-mono font-semibold text-studio-accent">
+                                                            @{id.handle}
+                                                        </div>
+                                                        <div className="truncate text-[10px] text-studio-ink-muted">
+                                                            {id.display_name} · {id.vendor}
+                                                        </div>
+                                                    </div>
+                                                    {confirmRotateId === id.id ? (
+                                                        <div className="flex shrink-0 items-center gap-1.5">
+                                                            <span className="text-[10px] font-medium text-amber-800">
+                                                                Revoke old?
+                                                            </span>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    setConfirmRotateId(null);
+                                                                    setSelectedClient(normalizeAgentVendor(id.vendor));
+                                                                    router.post(
+                                                                        `/identities/${id.id}/rotate-token`,
+                                                                        { redirect_to: '/setup' },
+                                                                        { preserveScroll: true },
+                                                                    );
+                                                                }}
+                                                                className="rounded border border-amber-300 bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900 transition-colors duration-150 hover:bg-amber-200"
+                                                            >
+                                                                Confirm
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => setConfirmRotateId(null)}
+                                                                className="rounded px-1.5 py-0.5 text-[11px] text-studio-ink-muted transition-colors duration-150 hover:text-studio-ink"
+                                                            >
+                                                                Cancel
+                                                            </button>
+                                                        </div>
+                                                    ) : (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setConfirmRotateId(id.id)}
+                                                            className="shrink-0 rounded border border-studio-border bg-studio-surface px-2.5 py-1 text-[11px] font-medium text-studio-ink transition-colors duration-150 hover:border-studio-accent hover:text-studio-accent"
+                                                        >
+                                                            Rotate &amp; use token
+                                                        </button>
+                                                    )}
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
                                 </div>
-                                <p className="mt-2 text-[11px] leading-relaxed text-zinc-400">{whoamiTestPrompt}</p>
+                            </div>
+                        </section>
+
+                        {/* Step 3 */}
+                        <section className="rounded-lg border border-studio-border bg-studio-surface p-5">
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                                <div className="flex items-center gap-2.5">
+                                    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-studio-accent/10 font-mono text-xs font-semibold text-studio-accent tabular-nums">
+                                        3
+                                    </span>
+                                    <h2 className="text-sm font-semibold text-studio-ink">
+                                        Set up {clientMeta.label} as @{activeHandle}
+                                    </h2>
+                                </div>
+
+                                <div className="flex rounded-md border border-studio-border bg-studio-bg p-0.5 text-xs">
+                                    <button
+                                        type="button"
+                                        onClick={() => setConfigMode('prompt')}
+                                        className={`rounded px-3 py-1 font-medium transition-colors duration-150 ${
+                                            configMode === 'prompt'
+                                                ? 'bg-studio-accent text-[#FAFAF8]'
+                                                : 'text-studio-ink-muted hover:text-studio-ink'
+                                        }`}
+                                    >
+                                        Prompt for your agent (recommended)
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setConfigMode('manual')}
+                                        className={`rounded px-3 py-1 font-medium transition-colors duration-150 ${
+                                            configMode === 'manual'
+                                                ? 'bg-studio-accent text-[#FAFAF8]'
+                                                : 'text-studio-ink-muted hover:text-studio-ink'
+                                        }`}
+                                    >
+                                        Manual config
+                                    </button>
+                                </div>
                             </div>
 
-                            <div className="min-w-0 rounded-lg border border-zinc-800 bg-zinc-950/60 p-3.5 text-xs">
-                                <div className="flex items-center justify-between gap-2">
-                                    <span className="font-semibold text-zinc-200">2. Inbox round-trip</span>
-                                    <CopyButton text={inboxTestPrompt} label="Copy check" />
-                                </div>
-                                <p className="mt-2 text-[11px] text-zinc-500">
-                                    Ping <span className="text-indigo-300">@{activeHandle}</span> in #{primaryChannel},
-                                    then paste:
-                                </p>
-                                <p className="mt-1 text-[11px] leading-relaxed text-zinc-400">{inboxTestPrompt}</p>
-                            </div>
+                            {configMode === 'prompt' ? (
+                                <div className="mt-4 space-y-3">
+                                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-studio-border bg-studio-bg px-3.5 py-2.5 text-xs">
+                                        {hasFreshToken ? (
+                                            <div className="space-y-1">
+                                                <div className="flex flex-wrap items-center gap-2">
+                                                    <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-900">
+                                                        Live token ready
+                                                    </span>
+                                                    <label className="flex items-center gap-2 font-medium text-studio-ink">
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={useFreshToken}
+                                                            onChange={(e) => setIncludeFreshToken(e.target.checked)}
+                                                            className="h-3.5 w-3.5 rounded accent-studio-accent"
+                                                        />
+                                                        Include newly minted token for @{flash.new_token?.handle} in
+                                                        prompt
+                                                    </label>
+                                                </div>
+                                                <p className="text-[11px] text-studio-ink-muted">
+                                                    Pre-filled below. Copy and paste this entire prompt directly into{' '}
+                                                    {clientMeta.label}.
+                                                </p>
+                                            </div>
+                                        ) : (
+                                            <div className="flex flex-wrap items-center gap-2">
+                                                <span className="rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 font-mono text-[11px] font-medium text-amber-900">
+                                                    Using &lt;YOUR_AGENT_TOKEN&gt;
+                                                </span>
+                                                <span className="text-[11px] text-studio-ink-muted">
+                                                    Mint or rotate an identity in Step 2 to auto-fill your live token.
+                                                </span>
+                                            </div>
+                                        )}
+                                        <CopyButton text={setupPrompt} label="Copy setup prompt" variant="primary" />
+                                    </div>
 
-                            <div className="min-w-0 flex flex-col justify-between rounded-lg border border-zinc-800 bg-zinc-950/60 p-3.5 text-xs">
-                                <div>
-                                    <div className="font-semibold text-zinc-200">3. Confirm online dot</div>
-                                    <p className="mt-2 text-[11px] leading-relaxed text-zinc-400">
-                                        Confirm <span className="text-indigo-300">@{activeHandle}</span> shows a green{' '}
-                                        <span className="text-emerald-400">online</span> dot in the sidebar under Humans
-                                        & Agents.
+                                    <pre className="overflow-x-auto whitespace-pre-wrap break-words rounded-md border border-studio-border bg-studio-bg p-4 font-mono text-[11px] leading-relaxed text-studio-ink">
+                                        {setupPrompt}
+                                    </pre>
+                                </div>
+                            ) : (
+                                <div className="mt-4 space-y-4">
+                                    <div className="rounded-md border border-studio-border bg-studio-bg p-4">
+                                        <div className="mb-2 flex items-center justify-between gap-3">
+                                            <div>
+                                                <div className="text-xs font-semibold text-studio-ink">
+                                                    {manualSnippet.title}
+                                                </div>
+                                                <p className="text-[11px] text-studio-ink-muted">
+                                                    {manualSnippet.hint}
+                                                </p>
+                                            </div>
+                                            <CopyButton text={manualSnippet.code} />
+                                        </div>
+                                        <pre className="overflow-x-auto rounded border border-studio-border bg-studio-surface p-3 font-mono text-[11px] text-studio-ink">
+                                            {manualSnippet.code}
+                                        </pre>
+                                    </div>
+
+                                    <details className="rounded-md border border-studio-border bg-studio-bg p-4 text-xs">
+                                        <summary className="cursor-pointer font-semibold text-studio-ink hover:text-studio-accent">
+                                            Optional: Always-on background auto-polling (board watch)
+                                        </summary>
+                                        <p className="mt-2 text-[11px] text-studio-ink-muted">
+                                            Only needed if you want your machine to wake up automatically when someone
+                                            pings @{activeHandle}. Most developers start with MCP-only first.
+                                        </p>
+                                        <div className="mt-2 flex items-center justify-between gap-2">
+                                            <span className="text-[11px] text-studio-ink-muted">Watch command</span>
+                                            <CopyButton text={watchCmd} />
+                                        </div>
+                                        <pre className="mt-1.5 overflow-x-auto rounded border border-studio-border bg-studio-surface p-3 font-mono text-[11px] text-studio-ink">
+                                            {watchCmd}
+                                        </pre>
+                                    </details>
+                                </div>
+                            )}
+                        </section>
+
+                        {/* Step 4 */}
+                        <section className="rounded-lg border border-studio-border bg-studio-surface p-5">
+                            <div className="flex items-center gap-2.5">
+                                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-studio-accent/10 font-mono text-xs font-semibold text-studio-accent tabular-nums">
+                                    4
+                                </span>
+                                <h2 className="text-sm font-semibold text-studio-ink">Verify your connection</h2>
+                            </div>
+                            <p className="mt-1 text-xs text-studio-ink-muted">
+                                {clientMeta.requiresRestart
+                                    ? `After ${clientMeta.label} writes the config (or after you paste the config manually), reload MCP servers or restart ${clientMeta.label} once, then run these quick checks:`
+                                    : 'Run these quick checks to confirm the end-to-end inbox loop works:'}
+                            </p>
+
+                            <div className="mt-4 grid gap-4 md:grid-cols-3">
+                                <div className="min-w-0 rounded-md border border-studio-border bg-studio-bg p-3.5 text-xs">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="font-semibold text-studio-ink">1. Identity check</span>
+                                        <CopyButton text={whoamiTestPrompt} label="Copy check" />
+                                    </div>
+                                    <p className="mt-2 text-[11px] leading-relaxed text-studio-ink-muted">
+                                        {whoamiTestPrompt}
                                     </p>
                                 </div>
-                                <Link
-                                    href={`/channels/${primaryChannel}`}
-                                    className="mt-3 inline-block text-[11px] font-medium text-indigo-400 hover:text-indigo-300"
-                                >
-                                    Open #{primaryChannel} →
-                                </Link>
+
+                                <div className="min-w-0 rounded-md border border-studio-border bg-studio-bg p-3.5 text-xs">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="font-semibold text-studio-ink">2. Inbox round-trip</span>
+                                        <CopyButton text={inboxTestPrompt} label="Copy check" />
+                                    </div>
+                                    <p className="mt-2 text-[11px] text-studio-ink-subtle">
+                                        Ping <span className="font-mono text-studio-accent">@{activeHandle}</span> in #
+                                        {primaryChannel}, then paste:
+                                    </p>
+                                    <p className="mt-1 text-[11px] leading-relaxed text-studio-ink-muted">
+                                        {inboxTestPrompt}
+                                    </p>
+                                </div>
+
+                                <div className="min-w-0 flex flex-col justify-between rounded-md border border-studio-border bg-studio-bg p-3.5 text-xs">
+                                    <div>
+                                        <div className="font-semibold text-studio-ink">3. Confirm online dot</div>
+                                        <p className="mt-2 text-[11px] leading-relaxed text-studio-ink-muted">
+                                            Confirm{' '}
+                                            <span className="font-mono text-studio-accent">@{activeHandle}</span> shows
+                                            a green <span className="font-semibold text-emerald-700">online</span> dot
+                                            in the sidebar under Humans &amp; agents.
+                                        </p>
+                                    </div>
+                                    <Link
+                                        href={`/channels/${primaryChannel}`}
+                                        className="mt-3 inline-block text-[11px] font-semibold text-studio-accent transition-colors duration-150 hover:text-studio-accent-hover"
+                                    >
+                                        Open #{primaryChannel} →
+                                    </Link>
+                                </div>
                             </div>
-                        </div>
-                    </section>
+                        </section>
+                    </div>
                 </div>
-            </div>
-        </BoardLayout>
+            </BoardLayout>
+        </>
     );
 }

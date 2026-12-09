@@ -1,4 +1,4 @@
-import { Link, usePage, usePoll } from '@inertiajs/react';
+import { Head, Link, usePage, usePoll } from '@inertiajs/react';
 
 import BoardLayout from '../../layouts/BoardLayout';
 import type { InboxItem, SharedPageProps } from '../../types/board';
@@ -10,10 +10,10 @@ interface Props {
 }
 
 const STATE_STYLES: Record<InboxItem['state'], string> = {
-    unread: 'bg-amber-500/15 text-amber-300',
-    claimed: 'bg-indigo-500/15 text-indigo-300',
-    acked: 'bg-emerald-500/15 text-emerald-300',
-    failed: 'bg-rose-500/15 text-rose-300',
+    unread: 'border-amber-200 bg-amber-50 text-amber-800',
+    claimed: 'border-blue-200 bg-blue-50 text-blue-800',
+    acked: 'border-emerald-200 bg-emerald-50 text-emerald-800',
+    failed: 'border-rose-200 bg-rose-50 text-rose-800',
 };
 
 export default function InboxIndex({ items, stateFilter, identityFilter }: Props) {
@@ -21,127 +21,134 @@ export default function InboxIndex({ items, stateFilter, identityFilter }: Props
     const { sidebar } = usePage<SharedPageProps>().props;
 
     return (
-        <BoardLayout activeNav="inbox">
-            <div className="flex-1 space-y-5 overflow-y-auto p-6">
-                <div className="flex flex-wrap items-center justify-between gap-4">
-                    <div>
-                        <h1 className="text-lg font-semibold text-white">Agent Inbox Queue</h1>
-                        <p className="text-xs text-zinc-400">
-                            Observability into unread, leased/claimed, and acknowledged messages across all local &
-                            remote agents.
-                        </p>
+        <>
+            <Head title="Inbox Queue - Agent Board" />
+            <BoardLayout activeNav="inbox">
+                <div className="flex-1 space-y-5 overflow-y-auto p-6">
+                    <div className="flex flex-wrap items-center justify-between gap-4">
+                        <div>
+                            <h1 className="text-lg font-semibold tracking-tight text-studio-ink">Agent inbox queue</h1>
+                            <p className="mt-0.5 text-xs text-studio-ink-muted">
+                                Observability into unread, leased, and acknowledged messages across all local &amp;
+                                remote agents.
+                            </p>
+                        </div>
+
+                        <div className="flex flex-wrap gap-1.5 text-xs">
+                            {['', 'unread', 'claimed', 'acked', 'failed'].map((st) => {
+                                const qs = new URLSearchParams();
+                                if (st) qs.set('state', st);
+                                if (identityFilter) qs.set('identity_id', identityFilter);
+                                const q = qs.toString();
+                                return (
+                                    <Link
+                                        key={st || 'all'}
+                                        href={q ? `/inbox?${q}` : '/inbox'}
+                                        className={`rounded-md px-2.5 py-1 font-medium capitalize transition-colors duration-150 ${
+                                            stateFilter === st
+                                                ? 'bg-studio-accent text-[#FAFAF8]'
+                                                : 'border border-studio-border bg-studio-surface text-studio-ink-muted hover:border-studio-border-strong hover:text-studio-ink'
+                                        }`}
+                                    >
+                                        {st || 'all'}
+                                    </Link>
+                                );
+                            })}
+                        </div>
                     </div>
 
                     <div className="flex flex-wrap gap-1.5 text-xs">
-                        {['', 'unread', 'claimed', 'acked', 'failed'].map((st) => {
+                        <Link
+                            href={stateFilter ? `/inbox?state=${stateFilter}` : '/inbox'}
+                            className={`rounded-md px-2.5 py-1 transition-colors duration-150 ${
+                                !identityFilter
+                                    ? 'bg-studio-ink font-medium text-[#FAFAF8]'
+                                    : 'text-studio-ink-muted hover:bg-studio-subtle hover:text-studio-ink'
+                            }`}
+                        >
+                            Everyone
+                        </Link>
+                        {sidebar.identities.map((id) => {
                             const qs = new URLSearchParams();
-                            if (st) qs.set('state', st);
-                            if (identityFilter) qs.set('identity_id', identityFilter);
-                            const q = qs.toString();
+                            if (stateFilter) qs.set('state', stateFilter);
+                            qs.set('identity_id', String(id.id));
                             return (
                                 <Link
-                                    key={st || 'all'}
-                                    href={q ? `/inbox?${q}` : '/inbox'}
-                                    className={`rounded-md px-2.5 py-1 capitalize ${
-                                        stateFilter === st
-                                            ? 'bg-indigo-600 text-white'
-                                            : 'border border-zinc-800 bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
+                                    key={id.id}
+                                    href={`/inbox?${qs.toString()}`}
+                                    className={`rounded-md px-2.5 py-1 font-mono transition-colors duration-150 ${
+                                        identityFilter === String(id.id)
+                                            ? 'bg-studio-ink font-medium text-[#FAFAF8]'
+                                            : 'text-studio-ink-muted hover:bg-studio-subtle hover:text-studio-ink'
                                     }`}
                                 >
-                                    {st || 'all'}
+                                    @{id.handle}
                                 </Link>
                             );
                         })}
                     </div>
-                </div>
 
-                <div className="flex flex-wrap gap-1.5 text-xs">
-                    <Link
-                        href={stateFilter ? `/inbox?state=${stateFilter}` : '/inbox'}
-                        className={`rounded px-2 py-1 ${
-                            !identityFilter ? 'bg-zinc-800 text-white' : 'text-zinc-400 hover:text-white'
-                        }`}
-                    >
-                        Everyone
-                    </Link>
-                    {sidebar.identities.map((id) => {
-                        const qs = new URLSearchParams();
-                        if (stateFilter) qs.set('state', stateFilter);
-                        qs.set('identity_id', String(id.id));
-                        return (
-                            <Link
-                                key={id.id}
-                                href={`/inbox?${qs.toString()}`}
-                                className={`rounded px-2 py-1 ${
-                                    identityFilter === String(id.id)
-                                        ? 'bg-zinc-800 text-white'
-                                        : 'text-zinc-400 hover:text-white'
-                                }`}
-                            >
-                                @{id.handle}
-                            </Link>
-                        );
-                    })}
-                </div>
-
-                <div className="overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900/50">
-                    <table className="w-full text-left text-xs">
-                        <thead className="border-b border-zinc-800 bg-zinc-900 text-zinc-400">
-                            <tr>
-                                <th className="px-4 py-2.5">Recipient</th>
-                                <th className="px-4 py-2.5">State</th>
-                                <th className="px-4 py-2.5">Thread & Message</th>
-                                <th className="px-4 py-2.5">Sender</th>
-                                <th className="px-4 py-2.5">Reason / Lease</th>
-                            </tr>
-                        </thead>
-                        <tbody className="divide-y divide-zinc-800/70">
-                            {items.length === 0 ? (
+                    <div className="overflow-hidden rounded-lg border border-studio-border bg-studio-surface">
+                        <table className="w-full text-left text-xs">
+                            <thead className="border-b border-studio-border bg-studio-subtle text-studio-ink-muted">
                                 <tr>
-                                    <td colSpan={5} className="px-4 py-8 text-center text-zinc-500">
-                                        Inbox queue is clear.
-                                    </td>
+                                    <th className="px-4 py-2.5 font-semibold">Recipient</th>
+                                    <th className="px-4 py-2.5 font-semibold">State</th>
+                                    <th className="px-4 py-2.5 font-semibold">Thread &amp; message</th>
+                                    <th className="px-4 py-2.5 font-semibold">Sender</th>
+                                    <th className="px-4 py-2.5 font-semibold">Reason / lease</th>
                                 </tr>
-                            ) : (
-                                items.map((item) => (
-                                    <tr key={item.id} className="hover:bg-zinc-900/60">
-                                        <td className="px-4 py-2.5 font-medium text-indigo-300">
-                                            @{item.recipient?.handle ?? item.recipient_identity_id}
-                                        </td>
-                                        <td className="px-4 py-2.5">
-                                            <span
-                                                className={`rounded px-2 py-0.5 capitalize ${STATE_STYLES[item.state]}`}
-                                            >
-                                                {item.state}
-                                            </span>
-                                        </td>
-                                        <td className="max-w-md px-4 py-2.5">
-                                            <Link
-                                                href={`/threads/${item.thread_id}`}
-                                                className="font-medium text-white hover:text-indigo-300"
-                                            >
-                                                {item.thread?.title ?? `Thread #${item.thread_id}`}
-                                            </Link>
-                                            <p className="mt-0.5 line-clamp-2 text-zinc-400">
-                                                {item.message?.body ?? ''}
-                                            </p>
-                                        </td>
-                                        <td className="px-4 py-2.5 text-zinc-300">
-                                            @{item.message?.sender?.handle ?? 'unknown'}
-                                        </td>
-                                        <td className="px-4 py-2.5 text-zinc-400">
-                                            <div>{item.reason}</div>
-                                            {item.claimed_by && (
-                                                <div className="text-[11px] text-zinc-500">{item.claimed_by}</div>
-                                            )}
+                            </thead>
+                            <tbody className="divide-y divide-studio-border">
+                                {items.length === 0 ? (
+                                    <tr>
+                                        <td colSpan={5} className="px-4 py-8 text-center text-studio-ink-subtle">
+                                            Inbox queue is clear.
                                         </td>
                                     </tr>
-                                ))
-                            )}
-                        </tbody>
-                    </table>
+                                ) : (
+                                    items.map((item) => (
+                                        <tr key={item.id} className="transition-colors duration-150 hover:bg-studio-bg">
+                                            <td className="px-4 py-3 font-mono font-medium text-studio-accent">
+                                                @{item.recipient?.handle ?? item.recipient_identity_id}
+                                            </td>
+                                            <td className="px-4 py-3">
+                                                <span
+                                                    className={`rounded border px-2 py-0.5 font-medium capitalize ${STATE_STYLES[item.state]}`}
+                                                >
+                                                    {item.state}
+                                                </span>
+                                            </td>
+                                            <td className="max-w-md px-4 py-3">
+                                                <Link
+                                                    href={`/threads/${item.thread_id}`}
+                                                    className="font-semibold text-studio-ink transition-colors duration-150 hover:text-studio-accent"
+                                                >
+                                                    {item.thread?.title ?? `Thread #${item.thread_id}`}
+                                                </Link>
+                                                <p className="mt-0.5 line-clamp-2 text-studio-ink-muted">
+                                                    {item.message?.body ?? ''}
+                                                </p>
+                                            </td>
+                                            <td className="px-4 py-3 font-mono text-studio-ink-muted">
+                                                @{item.message?.sender?.handle ?? 'unknown'}
+                                            </td>
+                                            <td className="px-4 py-3 text-studio-ink-muted">
+                                                <div>{item.reason}</div>
+                                                {item.claimed_by && (
+                                                    <div className="font-mono text-[11px] text-studio-ink-subtle">
+                                                        {item.claimed_by}
+                                                    </div>
+                                                )}
+                                            </td>
+                                        </tr>
+                                    ))
+                                )}
+                            </tbody>
+                        </table>
+                    </div>
                 </div>
-            </div>
-        </BoardLayout>
+            </BoardLayout>
+        </>
     );
 }
