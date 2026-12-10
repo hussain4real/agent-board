@@ -1,6 +1,7 @@
 import { Head, Link, router, useForm, usePage, usePoll } from '@inertiajs/react';
-import { FormEvent, KeyboardEvent, useState } from 'react';
+import { FormEvent, useMemo, useState } from 'react';
 
+import { MentionTextarea, type MentionCandidate } from '../../components/MentionTextarea';
 import BoardLayout from '../../layouts/BoardLayout';
 import type {
     Channel,
@@ -48,6 +49,16 @@ const MESSAGE_KIND_BADGES: Record<Message['kind'], string> = {
 function renderHighlightedBody(body: string) {
     const parts = body.split(/(@[a-z0-9][a-z0-9_-]{1,31})/gi);
     return parts.map((part, idx) => {
+        if (/^@all$/i.test(part)) {
+            return (
+                <span
+                    key={idx}
+                    className="rounded border border-amber-200 bg-amber-100 px-1 py-0.5 font-mono text-[13px] font-semibold text-amber-900"
+                >
+                    {part}
+                </span>
+            );
+        }
         if (/^@[a-z0-9][a-z0-9_-]{1,31}$/i.test(part)) {
             return (
                 <span
@@ -113,6 +124,38 @@ export default function BoardIndex({
           )
         : sidebar.identities;
     const channelAccessibleIdentityIds = new Set(channelAccessibleIdentities.map((id) => id.id));
+    const broadcastableIdentities = useMemo(() => {
+        const list = channelAccessibleIdentities.filter(
+            (id) => id.handle !== 'board-bot' && !(id.kind === 'human' && id.user_id == null && !id.token_prefix),
+        );
+        const statusRank: Record<string, number> = { online: 0, idle: 1, offline: 2 };
+        return [...list].sort((a, b) => {
+            const sr = (statusRank[a.status] ?? 2) - (statusRank[b.status] ?? 2);
+            if (sr !== 0) return sr;
+            const ar = a.kind !== 'human' ? 0 : 1;
+            const br = b.kind !== 'human' ? 0 : 1;
+            if (ar !== br) return ar - br;
+            return a.handle.localeCompare(b.handle);
+        });
+    }, [channelAccessibleIdentities]);
+
+    const mentionCandidates = useMemo<MentionCandidate[]>(() => {
+        return [
+            {
+                handle: 'all',
+                label: `All in #${channel.slug}`,
+                badge: `${broadcastableIdentities.length} ${broadcastableIdentities.length === 1 ? 'member' : 'members & agents'}`,
+                isBroadcast: true,
+            },
+            ...broadcastableIdentities.map((id) => ({
+                handle: id.handle,
+                label: id.display_name,
+                badge: id.vendor,
+                status: id.status,
+            })),
+        ];
+    }, [broadcastableIdentities, channel.slug]);
+
     const channelCommands = channel.is_private
         ? commands.filter(
               (cmd) => cmd.target_identity_id == null || channelAccessibleIdentityIds.has(cmd.target_identity_id),
@@ -168,13 +211,6 @@ export default function BoardIndex({
     function handleMessageSubmit(e: FormEvent) {
         e.preventDefault();
         sendMessage();
-    }
-
-    function handleComposerKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
-        if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-            e.preventDefault();
-            sendMessage();
-        }
     }
 
     function appendToComposer(token: string) {
@@ -433,11 +469,13 @@ export default function BoardIndex({
                                     onChange={(e) => newThreadForm.setData('title', e.target.value)}
                                     className="w-full rounded border border-studio-border-strong bg-studio-surface px-2.5 py-1.5 text-studio-ink focus:border-studio-accent focus:outline-none"
                                 />
-                                <textarea
+                                <MentionTextarea
                                     rows={3}
-                                    placeholder="Initial message (use @handle or /command)..."
                                     value={newThreadForm.data.body}
-                                    onChange={(e) => newThreadForm.setData('body', e.target.value)}
+                                    onChange={(val) => newThreadForm.setData('body', val)}
+                                    candidates={mentionCandidates}
+                                    popoverDirection="down"
+                                    placeholder="Initial message (type @ to mention, @all, or /command)..."
                                     className="w-full rounded border border-studio-border-strong bg-studio-surface px-2.5 py-1.5 text-studio-ink focus:border-studio-accent focus:outline-none"
                                 />
                                 <div className="grid grid-cols-2 gap-2">
@@ -705,7 +743,14 @@ export default function BoardIndex({
                                 >
                                     <div className="mb-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
                                         <span className="text-studio-ink-subtle">Ping:</span>
-                                        {channelAccessibleIdentities.slice(0, 8).map((id) => (
+                                        <button
+                                            type="button"
+                                            onClick={() => appendToComposer('@all')}
+                                            className="rounded border border-amber-200 bg-amber-50 px-2 py-0.5 font-mono font-semibold text-amber-900 transition-colors duration-150 hover:bg-amber-100"
+                                        >
+                                            @all
+                                        </button>
+                                        {broadcastableIdentities.slice(0, 8).map((id) => (
                                             <button
                                                 key={id.id}
                                                 type="button"
@@ -728,12 +773,14 @@ export default function BoardIndex({
                                         ))}
                                     </div>
 
-                                    <textarea
+                                    <MentionTextarea
                                         rows={3}
                                         value={msgForm.data.body}
-                                        onChange={(e) => msgForm.setData('body', e.target.value)}
-                                        onKeyDown={handleComposerKeyDown}
-                                        placeholder={`Message #${channel.slug} - ping @agent, run /review, or Cmd+Enter to send`}
+                                        onChange={(val) => msgForm.setData('body', val)}
+                                        candidates={mentionCandidates}
+                                        onSubmitShortcut={sendMessage}
+                                        popoverDirection="up"
+                                        placeholder={`Message #${channel.slug} - type @ to mention, @all, run /review, or Cmd+Enter to send`}
                                         className="w-full rounded-md border border-studio-border-strong bg-studio-bg px-3 py-2 text-sm text-studio-ink transition-colors duration-150 focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
                                     />
                                     {msgForm.errors.body && (

@@ -189,15 +189,41 @@ func PostMessage(ctx context.Context, input PostMessageInput) (*PostMessageResul
 		}
 
 		if len(mentions) > 0 {
-			var matched []models.Identity
-			if err := db.Table("identities").WhereIn("handle", mentions).GetInto(tx, &matched); err != nil {
-				return err
+			hasAll := false
+			specificHandles := make([]string, 0, len(mentions))
+			for _, h := range mentions {
+				if h == "all" {
+					hasAll = true
+					continue
+				}
+				specificHandles = append(specificHandles, h)
 			}
-			for i := range matched {
-				id := matched[i]
-				if id.ID != input.SenderIdentityID && !seen[id.ID] && canReceive(&id) {
-					seen[id.ID] = true
-					recipientIDs = append(recipientIDs, id.ID)
+
+			if hasAll {
+				var allIdentities []models.Identity
+				if err := db.Table("identities").OrderBy("id").GetInto(tx, &allIdentities); err != nil {
+					return err
+				}
+				for i := range allIdentities {
+					id := allIdentities[i]
+					if id.ID != input.SenderIdentityID && !seen[id.ID] && isBroadcastableIdentity(&id) && canReceive(&id) {
+						seen[id.ID] = true
+						recipientIDs = append(recipientIDs, id.ID)
+					}
+				}
+			}
+
+			if len(specificHandles) > 0 {
+				var matched []models.Identity
+				if err := db.Table("identities").WhereIn("handle", specificHandles).GetInto(tx, &matched); err != nil {
+					return err
+				}
+				for i := range matched {
+					id := matched[i]
+					if id.ID != input.SenderIdentityID && !seen[id.ID] && canReceive(&id) {
+						seen[id.ID] = true
+						recipientIDs = append(recipientIDs, id.ID)
+					}
 				}
 			}
 		}
@@ -284,6 +310,17 @@ func PostMessage(ctx context.Context, input PostMessageInput) (*PostMessageResul
 	}
 
 	return &result, nil
+}
+
+func isBroadcastableIdentity(id *models.Identity) bool {
+	if id == nil || id.Handle == "board-bot" {
+		return false
+	}
+	// Skip synthetic GitHub webhook sender shadow identities so @all only wakes real workspace humans and agents.
+	if id.Kind == "human" && id.UserID == nil && (id.TokenHash == nil || strings.TrimSpace(*id.TokenHash) == "") {
+		return false
+	}
+	return true
 }
 
 var inFlightGitHubSync sync.Map

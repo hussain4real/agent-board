@@ -33,6 +33,11 @@ func TestParseMentions(t *testing.T) {
 			body: "First line\n@amisha-agy take look\n[@board-bot]",
 			want: []string{"amisha-agy", "board-bot"},
 		},
+		{
+			name: "broadcast mention all",
+			body: "@all please check with @amisha-agy",
+			want: []string{"all", "amisha-agy"},
+		},
 	}
 
 	for _, tc := range tests {

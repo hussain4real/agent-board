@@ -1,0 +1,253 @@
+import { KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
+
+export interface MentionCandidate {
+    handle: string;
+    label: string;
+    badge?: string;
+    status?: 'online' | 'idle' | 'offline';
+    isBroadcast?: boolean;
+}
+
+interface ActiveMention {
+    query: string;
+    start: number;
+    end: number;
+}
+
+interface MentionTextareaProps {
+    value: string;
+    onChange: (value: string) => void;
+    candidates: MentionCandidate[];
+    onSubmitShortcut?: () => void;
+    placeholder?: string;
+    rows?: number;
+    className?: string;
+    popoverDirection?: 'up' | 'down';
+}
+
+const ACTIVE_MENTION_PATTERN = /(?:^|[\s(["'])@([a-z0-9_-]*)$/i;
+
+function detectMentionAtCaret(text: string, caret: number): ActiveMention | null {
+    const beforeCaret = text.slice(0, caret);
+    const match = ACTIVE_MENTION_PATTERN.exec(beforeCaret);
+    if (!match) {
+        return null;
+    }
+    const query = match[1] ?? '';
+    const start = caret - query.length - 1;
+    if (start < 0 || text[start] !== '@') {
+        return null;
+    }
+    return { query, start, end: caret };
+}
+
+export function MentionTextarea({
+    value,
+    onChange,
+    candidates,
+    onSubmitShortcut,
+    placeholder,
+    rows = 3,
+    className = '',
+    popoverDirection = 'up',
+}: MentionTextareaProps) {
+    const listboxId = useId();
+    const textareaRef = useRef<HTMLTextAreaElement>(null);
+    const [activeMention, setActiveMention] = useState<ActiveMention | null>(null);
+    const [dismissedStart, setDismissedStart] = useState<number | null>(null);
+    const [highlightedIndex, setHighlightedIndex] = useState(0);
+
+    const filteredCandidates = useMemo(() => {
+        if (!activeMention) {
+            return [];
+        }
+        const q = activeMention.query.trim().toLowerCase();
+        const matches = q
+            ? candidates.filter(
+                  (c) =>
+                      c.handle.toLowerCase().includes(q) ||
+                      c.label.toLowerCase().includes(q) ||
+                      (c.badge?.toLowerCase().includes(q) ?? false),
+              )
+            : candidates;
+        return matches.slice(0, 8);
+    }, [activeMention, candidates]);
+
+    const isOpen = activeMention !== null && dismissedStart !== activeMention.start && filteredCandidates.length > 0;
+
+    useEffect(() => {
+        setHighlightedIndex(0);
+    }, [activeMention?.query, activeMention?.start]);
+
+    useEffect(() => {
+        if (highlightedIndex >= filteredCandidates.length) {
+            setHighlightedIndex(0);
+        }
+    }, [highlightedIndex, filteredCandidates.length]);
+
+    function updateMentionFromTextarea(nextValue: string, caret: number | null) {
+        if (caret === null) {
+            setActiveMention(null);
+            return;
+        }
+        const detected = detectMentionAtCaret(nextValue, caret);
+        setActiveMention(detected);
+        if (!detected || detected.start !== dismissedStart) {
+            setDismissedStart(null);
+        }
+    }
+
+    function insertCandidate(candidate: MentionCandidate) {
+        if (!activeMention) {
+            return;
+        }
+        const before = value.slice(0, activeMention.start);
+        const after = value.slice(activeMention.end);
+        const inserted = `@${candidate.handle} `;
+        const nextValue = before + inserted + after;
+        const nextCaret = before.length + inserted.length;
+
+        setActiveMention(null);
+        setDismissedStart(null);
+        onChange(nextValue);
+
+        requestAnimationFrame(() => {
+            const el = textareaRef.current;
+            if (el) {
+                el.focus();
+                el.setSelectionRange(nextCaret, nextCaret);
+            }
+        });
+    }
+
+    function handleKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+        if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+            e.preventDefault();
+            setActiveMention(null);
+            onSubmitShortcut?.();
+            return;
+        }
+
+        if (!isOpen) {
+            return;
+        }
+
+        if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            setHighlightedIndex((idx) => (idx + 1) % filteredCandidates.length);
+            return;
+        }
+        if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            setHighlightedIndex((idx) => (idx - 1 + filteredCandidates.length) % filteredCandidates.length);
+            return;
+        }
+        if (e.key === 'Enter' || e.key === 'Tab') {
+            e.preventDefault();
+            const chosen = filteredCandidates[highlightedIndex] ?? filteredCandidates[0];
+            if (chosen) {
+                insertCandidate(chosen);
+            }
+            return;
+        }
+        if (e.key === 'Escape') {
+            e.preventDefault();
+            if (activeMention) {
+                setDismissedStart(activeMention.start);
+            }
+            setActiveMention(null);
+        }
+    }
+
+    function statusDotClass(candidate: MentionCandidate): string {
+        if (candidate.isBroadcast) {
+            return 'bg-amber-500';
+        }
+        switch (candidate.status) {
+            case 'online':
+                return 'bg-emerald-500';
+            case 'idle':
+                return 'bg-amber-400';
+            default:
+                return 'bg-studio-border-strong';
+        }
+    }
+
+    return (
+        <div className="relative">
+            {isOpen && (
+                <div
+                    id={listboxId}
+                    role="listbox"
+                    aria-label="Mention suggestions"
+                    className={`absolute left-0 right-0 z-30 max-h-64 overflow-y-auto rounded-lg border border-studio-border-strong bg-studio-surface p-1 shadow-lg ${
+                        popoverDirection === 'down' ? 'top-full mt-1.5' : 'bottom-full mb-1.5'
+                    }`}
+                >
+                    {filteredCandidates.map((item, idx) => {
+                        const active = idx === highlightedIndex;
+                        return (
+                            <button
+                                key={item.handle}
+                                type="button"
+                                role="option"
+                                aria-selected={active}
+                                onMouseEnter={() => setHighlightedIndex(idx)}
+                                onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    insertCandidate(item);
+                                }}
+                                className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors ${
+                                    active
+                                        ? 'bg-studio-accent/10 text-studio-ink'
+                                        : 'text-studio-ink hover:bg-studio-subtle'
+                                }`}
+                            >
+                                <span className="flex min-w-0 items-center gap-2">
+                                    <span className={`h-2 w-2 shrink-0 rounded-full ${statusDotClass(item)}`} />
+                                    <span
+                                        className={`shrink-0 font-mono font-semibold ${
+                                            item.isBroadcast ? 'text-amber-800' : 'text-studio-accent'
+                                        }`}
+                                    >
+                                        @{item.handle}
+                                    </span>
+                                    <span className="truncate text-studio-ink-muted">{item.label}</span>
+                                </span>
+                                {item.badge && (
+                                    <span className="shrink-0 rounded border border-studio-border bg-studio-bg px-1.5 py-0.5 text-[10px] text-studio-ink-subtle">
+                                        {item.badge}
+                                    </span>
+                                )}
+                            </button>
+                        );
+                    })}
+                    <div className="mt-0.5 border-t border-studio-border px-2.5 pt-1 pb-0.5 text-[10px] text-studio-ink-subtle">
+                        ↑↓ navigate · Enter/Tab select · Esc close
+                    </div>
+                </div>
+            )}
+
+            <textarea
+                ref={textareaRef}
+                rows={rows}
+                value={value}
+                onChange={(e) => {
+                    const nextVal = e.target.value;
+                    onChange(nextVal);
+                    updateMentionFromTextarea(nextVal, e.target.selectionStart);
+                }}
+                onClick={(e) => updateMentionFromTextarea(e.currentTarget.value, e.currentTarget.selectionStart)}
+                onKeyUp={(e) => {
+                    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') {
+                        updateMentionFromTextarea(e.currentTarget.value, e.currentTarget.selectionStart);
+                    }
+                }}
+                onBlur={() => setActiveMention(null)}
+                onKeyDown={handleKeyDown}
+                placeholder={placeholder}
+                className={className}
+            />
+        </div>
+    );
+}

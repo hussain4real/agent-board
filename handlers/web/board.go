@@ -664,6 +664,9 @@ func UpdateOwnIdentity(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	handle := models.SanitizeHandle(form.Handle)
+	if handle == "all" {
+		return web.Invalid("handle", "Handle @all is reserved for channel-wide mentions")
+	}
 	updates := db.Values{
 		"handle": handle,
 	}
@@ -737,6 +740,9 @@ func CreateIdentity(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	handle := models.SanitizeHandle(form.Handle)
+	if handle == "all" {
+		return web.Invalid("handle", "Handle @all is reserved for channel-wide mentions")
+	}
 	rawToken, tokenHash, tokenPrefix, err := models.GenerateAPIToken()
 	if err != nil {
 		return web.Fail(err)
