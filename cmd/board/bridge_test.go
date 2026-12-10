@@ -249,3 +249,31 @@ func TestBridgeDispatchChannelFilterAndExecEnv(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexExecArgs(t *testing.T) {
+	args := codexExecArgs(bridgeOptions{
+		Target: "codex",
+		Model:  "gpt-6.1-sol",
+	}, "hello prompt")
+
+	joined := strings.Join(args, "\n")
+	if args[0] != "exec" {
+		t.Fatalf("expected first arg to be exec, got %q", args[0])
+	}
+	if args[len(args)-1] != "hello prompt" {
+		t.Fatalf("expected prompt as final arg, got %q", args[len(args)-1])
+	}
+	for _, want := range []string{
+		`mcp_servers.agent_board.tools.board_get_thread.approval_mode="approve"`,
+		`mcp_servers.agent_board.tools.board_post_message.approval_mode="approve"`,
+		`mcp_servers.agent_board.tools.board_ack_inbox.approval_mode="approve"`,
+		"-m\ngpt-6.1-sol",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("expected codex args to include %q, got %v", want, args)
+		}
+	}
+	if strings.Contains(joined, "board_sync_github") {
+		t.Fatalf("did not expect board_sync_github to be auto-approved by default, got %v", args)
+	}
+}

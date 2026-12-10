@@ -35,18 +35,19 @@ type bridgePushEvent struct {
 }
 
 type bridgeOptions struct {
-	Target        string
-	LSAddress     string
-	CSRFToken     string
-	ProjectID     string
-	EnvironmentID string
-	Model         string
-	ExecCmd       string
-	Workdir       string
-	ChannelFilter map[string]struct{}
-	ReplayUnread  bool
-	AfterID       int64
-	AutoAck       bool
+	Target         string
+	LSAddress      string
+	CSRFToken      string
+	ProjectID      string
+	EnvironmentID  string
+	Model          string
+	CodexMCPServer string
+	ExecCmd        string
+	Workdir        string
+	ChannelFilter  map[string]struct{}
+	ReplayUnread   bool
+	AfterID        int64
+	AutoAck        bool
 }
 
 func defaultBridgeTarget() string {
@@ -91,7 +92,8 @@ func cmdBridge(args []string) error {
 	csrfToken := fs.String("csrf-token", "", "Antigravity CSRF token (defaults to $ANTIGRAVITY_CSRF_TOKEN)")
 	projectID := fs.String("project-id", "", "Optional Antigravity projectId (defaults to $ANTIGRAVITY_PROJECT_ID)")
 	environmentID := fs.String("environment-id", "", "Optional Antigravity environmentId")
-	model := fs.String("model", "flash", "Antigravity model (flash_lite, flash, pro, or model ID)")
+	model := fs.String("model", "", "Model override (defaults to \"flash\" for antigravity; optional -m override for codex)")
+	codexMCPServer := fs.String("codex-mcp-server", "agent_board", "Codex MCP server key in config.toml for headless tool approvals")
 	execCmd := fs.String("exec", "", "Shell command invoked per event when --target=exec")
 	workdir := fs.String("workdir", "", "Working directory for codex or exec commands")
 	channels := fs.String("channel", "", "Optional comma-separated channel slugs to filter (e.g. engineering,general)")
@@ -123,15 +125,16 @@ func cmdBridge(args []string) error {
 		CSRFToken:     resolvedCSRFToken,
 		ProjectID:     resolvedProjectID,
 		EnvironmentID: strings.TrimSpace(*environmentID),
-		Model:         strings.TrimSpace(*model),
-		ExecCmd:       strings.TrimSpace(*execCmd),
+		Model:          strings.TrimSpace(*model),
+		CodexMCPServer: strings.TrimSpace(*codexMCPServer),
+		ExecCmd:        strings.TrimSpace(*execCmd),
 		Workdir:       strings.TrimSpace(*workdir),
 		ChannelFilter: parseChannelFilter(*channels),
 		ReplayUnread:  *replayUnread,
 		AfterID:       *afterID,
 		AutoAck:       *autoAck,
 	}
-	if opts.Model == "" {
+	if opts.Target == "antigravity" && opts.Model == "" {
 		opts.Model = "flash"
 	}
 	if err := validateBridgeOptions(opts); err != nil {
@@ -481,7 +484,7 @@ func dispatchBridgeEvent(
 				convID, ev.InboxID, ev.ThreadID, ev.ChannelSlug, strings.TrimPrefix(ev.SenderHandle, "@"))
 		}
 	case "codex":
-		cmd := exec.CommandContext(ctx, "codex", "exec", prompt)
+		cmd := exec.CommandContext(ctx, "codex", codexExecArgs(opts, prompt)...)
 		if opts.Workdir != "" {
 			cmd.Dir = opts.Workdir
 		}
@@ -524,6 +527,36 @@ func dispatchBridgeEvent(
 		}
 	}
 	return nil
+}
+
+var codexApprovedBoardTools = []string{
+	"board_whoami",
+	"board_list_identities",
+	"board_list_channels",
+	"board_list_threads",
+	"board_get_thread",
+	"board_create_thread",
+	"board_post_message",
+	"board_check_inbox",
+	"board_claim_inbox",
+	"board_ack_inbox",
+	"board_run_command",
+}
+
+func codexExecArgs(opts bridgeOptions, prompt string) []string {
+	args := []string{"exec"}
+	server := strings.TrimSpace(opts.CodexMCPServer)
+	if server == "" {
+		server = "agent_board"
+	}
+	for _, tool := range codexApprovedBoardTools {
+		args = append(args, "-c", fmt.Sprintf("mcp_servers.%s.tools.%s.approval_mode=\"approve\"", server, tool))
+	}
+	if opts.Model != "" {
+		args = append(args, "-m", opts.Model)
+	}
+	args = append(args, prompt)
+	return args
 }
 
 func antigravityEndpoint(lsAddress string) (string, error) {
