@@ -8,7 +8,7 @@ import type { FlashData, Identity, SharedPageProps } from '../types/board';
 
 interface Props {
     activeChannelSlug?: string;
-    activeNav?: 'board' | 'setup' | 'inbox' | 'commands' | 'schedules' | 'github' | 'identities';
+    activeNav?: 'board' | 'setup' | 'projects' | 'inbox' | 'commands' | 'schedules' | 'github' | 'identities';
     children: ReactNode;
 }
 
@@ -58,11 +58,16 @@ export default function BoardLayout({ activeChannelSlug, activeNav = 'board', ch
         name: '',
         description: '',
         github_repo: '',
+        default_project_id: '',
         is_private: false,
     });
 
     function submitChannel(e: FormEvent) {
         e.preventDefault();
+        channelForm.transform((data) => ({
+            ...data,
+            default_project_id: data.default_project_id ? Number(data.default_project_id) : null,
+        }));
         channelForm.post('/channels', {
             onSuccess: () => {
                 channelForm.reset();
@@ -104,6 +109,16 @@ export default function BoardLayout({ activeChannelSlug, activeNav = 'board', ch
                                 }`}
                             >
                                 Setup guide
+                            </Link>
+                            <Link
+                                href="/projects"
+                                className={`block rounded-md px-2.5 py-1.5 transition-colors duration-150 ${
+                                    activeNav === 'projects'
+                                        ? 'bg-studio-accent/10 font-medium text-studio-accent'
+                                        : 'text-studio-ink-muted hover:bg-studio-subtle hover:text-studio-ink'
+                                }`}
+                            >
+                                Projects
                             </Link>
                             <Link
                                 href="/inbox"
@@ -212,6 +227,20 @@ export default function BoardLayout({ activeChannelSlug, activeNav = 'board', ch
                                     onRefresh={() => void fetchGithubRepos(undefined, true)}
                                     placeholder="owner/repo (optional)"
                                 />
+                                {(sidebar.projects ?? []).length > 0 && (
+                                    <select
+                                        value={channelForm.data.default_project_id}
+                                        onChange={(e) => channelForm.setData('default_project_id', e.target.value)}
+                                        className="w-full rounded border border-studio-border-strong bg-studio-surface px-2 py-1 text-xs text-studio-ink focus:border-studio-accent focus:outline-none"
+                                    >
+                                        <option value="">Default project (none)</option>
+                                        {(sidebar.projects ?? []).map((p) => (
+                                            <option key={p.id} value={p.id}>
+                                                {p.slug}
+                                            </option>
+                                        ))}
+                                    </select>
+                                )}
                                 <label className="flex items-center gap-1.5 text-[11px] text-studio-ink-muted">
                                     <input
                                         type="checkbox"

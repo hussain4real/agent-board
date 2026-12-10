@@ -22,4 +22,6 @@ var All = []db.Migration{
 	{Name: "2026_12_10_000014_add_private_channels_and_members", Run: addPrivateChannelsAndMembers},
 	{Name: "2026_12_10_000015_create_channel_identities_table", Run: createChannelIdentitiesTable},
 	{Name: "2026_12_10_000016_add_wake_webhook_to_identities_table", Run: addWakeWebhookToIdentitiesTable},
+	{Name: "2026_12_10_000017_create_projects_and_bindings_tables", Run: createProjectsAndBindingsTables},
+	{Name: "2026_12_10_000018_add_project_scoping_columns", Run: addProjectScopingColumns},
 }

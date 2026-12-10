@@ -11,19 +11,21 @@ import (
 )
 
 type Channel struct {
-	ID              int64     `json:"id"`
-	Slug            string    `json:"slug"`
-	Name            string    `json:"name"`
-	Description     string    `json:"description"`
-	GithubRepo      *string   `json:"github_repo" db:"github_repo"`
-	IsPrivate       bool      `json:"is_private"`
-	CreatedByUserID *int64    `json:"created_by_user_id" db:"created_by_user_id"`
-	IsArchived      bool      `json:"is_archived"`
-	CreatedAt       time.Time `json:"created_at"`
-	UpdatedAt       time.Time `json:"updated_at"`
+	ID               int64     `json:"id"`
+	Slug             string    `json:"slug"`
+	Name             string    `json:"name"`
+	Description      string    `json:"description"`
+	GithubRepo       *string   `json:"github_repo" db:"github_repo"`
+	DefaultProjectID *int64    `json:"default_project_id" db:"default_project_id"`
+	IsPrivate        bool      `json:"is_private"`
+	CreatedByUserID  *int64    `json:"created_by_user_id" db:"created_by_user_id"`
+	IsArchived       bool      `json:"is_archived"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
 
-	Threads []Thread        `json:"threads,omitzero" model:"has_many"`
-	Members []ChannelMember `json:"members,omitzero" model:"has_many"`
+	DefaultProject *Project        `json:"default_project,omitzero" model:"belongs_to,foreign_key=default_project_id"`
+	Threads        []Thread        `json:"threads,omitzero" model:"has_many"`
+	Members        []ChannelMember `json:"members,omitzero" model:"has_many"`
 }
 
 func (Channel) TableName() string {

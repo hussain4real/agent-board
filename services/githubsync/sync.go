@@ -263,9 +263,15 @@ func ensureLinkedThread(ctx context.Context, repo, kind string, number int64, ti
 		status = "review"
 	}
 
+	var projectID *int64
+	if proj, pErr := models.FindProjectByRepo(ctx, repo); pErr == nil && proj != nil {
+		projectID = &proj.ID
+	}
+
 	fullTitle := fmt.Sprintf("[%s#%d] %s", repo, number, strings.TrimSpace(title))
 	thread := models.Thread{
 		ChannelID:           channelID,
+		ProjectID:           projectID,
 		Title:               fullTitle,
 		Status:              status,
 		CreatedByIdentityID: creator.ID,

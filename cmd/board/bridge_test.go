@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -275,5 +276,228 @@ func TestCodexExecArgs(t *testing.T) {
 	}
 	if strings.Contains(joined, "board_sync_github") {
 		t.Fatalf("did not expect board_sync_github to be auto-approved by default, got %v", args)
+	}
+}
+
+func TestMultiProjectConfigRoutingAndWorkdir(t *testing.T) {
+	tmpRoot := t.TempDir()
+	dirA := filepath.Join(tmpRoot, "repo-alpha")
+	dirB := filepath.Join(tmpRoot, "repo-beta")
+	if err := os.MkdirAll(dirA, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dirB, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outFile := filepath.Join(tmpRoot, "captured.txt")
+	cfgPath := filepath.Join(tmpRoot, "projects.json")
+
+	rawCfg, err := json.Marshal(map[string]any{
+		"default_target": "exec",
+		"default_exec":   fmt.Sprintf(`printf '%%s|%%s|%%s|%%s\n' "$BOARD_PROJECT_SLUG" "$BOARD_PROJECT_DIR" "$(pwd -P)" "$BOARD_INBOX_ID" >> %q`, outFile),
+		"projects": map[string]any{
+			"alpha": map[string]any{
+				"dir":         dirA,
+				"github_repo": "acme/alpha",
+			},
+			"beta": map[string]any{
+				"dir":         dirB,
+				"github_repo": "acme/beta",
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfgPath, rawCfg, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	projectsCfg, err := loadProjectsConfig(cfgPath)
+	if err != nil {
+		t.Fatalf("loadProjectsConfig: %v", err)
+	}
+	opts := bridgeOptions{
+		Target:         "exec",
+		ProjectsConfig: projectsCfg,
+	}
+
+	var out, errOut bytes.Buffer
+	// Route by project_slug -> alpha.
+	if err := dispatchBridgeEvent(context.Background(), Config{}, opts, nil, bridgePushEvent{
+		InboxID:     11,
+		ThreadID:    1,
+		ChannelSlug: "general",
+		ProjectSlug: "alpha",
+		Body:        "Fix alpha",
+	}, &out, &errOut); err != nil {
+		t.Fatalf("dispatch alpha: %v", err)
+	}
+	// Route by github_repo -> beta.
+	if err := dispatchBridgeEvent(context.Background(), Config{}, opts, nil, bridgePushEvent{
+		InboxID:     12,
+		ThreadID:    2,
+		ChannelSlug: "general",
+		GithubRepo:  "acme/beta",
+		Body:        "Fix beta",
+	}, &out, &errOut); err != nil {
+		t.Fatalf("dispatch beta: %v", err)
+	}
+	// Unknown project is silently ignored.
+	if err := dispatchBridgeEvent(context.Background(), Config{}, opts, nil, bridgePushEvent{
+		InboxID:     13,
+		ThreadID:    3,
+		ChannelSlug: "general",
+		ProjectSlug: "unconfigured",
+		Body:        "Ignored",
+	}, &out, &errOut); err != nil {
+		t.Fatalf("dispatch unconfigured: %v", err)
+	}
+
+	captured, err := os.ReadFile(outFile)
+	if err != nil {
+		t.Fatalf("read captured output: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(captured)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("expected 2 dispatched project runs, got %d:\n%s", len(lines), string(captured))
+	}
+	if !strings.HasPrefix(lines[0], "alpha|") || !strings.Contains(lines[0], "repo-alpha") || !strings.HasSuffix(lines[0], "|11") {
+		t.Fatalf("unexpected alpha line: %q", lines[0])
+	}
+	if !strings.HasPrefix(lines[1], "beta|") || !strings.Contains(lines[1], "repo-beta") || !strings.HasSuffix(lines[1], "|12") {
+		t.Fatalf("unexpected beta line: %q", lines[1])
+	}
+}
+
+func TestBridgeSpawnerClaimsExactItemAndSkipsConflict(t *testing.T) {
+	var (
+		mu         sync.Mutex
+		claimCalls int
+		status     = http.StatusOK
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/claim") {
+			mu.Lock()
+			claimCalls++
+			st := status
+			mu.Unlock()
+			w.WriteHeader(st)
+			_, _ = w.Write([]byte(`{}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	cfg := Config{URL: srv.URL, Token: "tok"}
+	opts := bridgeOptions{
+		Target:              "stdout",
+		ClaimBeforeDispatch: true,
+		LeaseSeconds:        120,
+	}
+
+	var out, errOut bytes.Buffer
+	if err := dispatchBridgeEvent(context.Background(), cfg, opts, srv.Client(), bridgePushEvent{
+		InboxID: 201,
+		Body:    "first",
+	}, &out, &errOut); err != nil {
+		t.Fatalf("first dispatch failed: %v", err)
+	}
+	if !strings.Contains(out.String(), `"inbox_id":201`) {
+		t.Fatalf("expected stdout output when claim succeeds, got %q", out.String())
+	}
+
+	mu.Lock()
+	status = http.StatusConflict
+	mu.Unlock()
+	out.Reset()
+
+	if err := dispatchBridgeEvent(context.Background(), cfg, opts, srv.Client(), bridgePushEvent{
+		InboxID: 202,
+		Body:    "already claimed by hot session",
+	}, &out, &errOut); err != nil {
+		t.Fatalf("conflict dispatch should not error, got: %v", err)
+	}
+	if out.Len() != 0 {
+		t.Fatalf("expected 409 conflict to skip dispatch, got %q", out.String())
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if claimCalls != 2 {
+		t.Fatalf("expected 2 claim calls, got %d", claimCalls)
+	}
+}
+
+func TestSpawnerSSEBridgePreservesFloorAfterIDOnReconnect(t *testing.T) {
+	var (
+		mu       sync.Mutex
+		requests int
+		gotAfter []string
+	)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		requests++
+		attempt := requests
+		gotAfter = append(gotAfter, r.URL.Query().Get("after_id"))
+		mu.Unlock()
+
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		if attempt == 1 {
+			_, _ = fmt.Fprint(w, "retry: 500\n\n")
+			_, _ = fmt.Fprint(w, "id: 102\nevent: inbox.item\ndata: {\"inbox_id\":102,\"project_slug\":\"beta\",\"body\":\"newer beta\"}\n\n")
+			return
+		}
+		_, _ = fmt.Fprint(w, "id: 101\nevent: inbox.item\ndata: {\"inbox_id\":101,\"project_slug\":\"alpha\",\"body\":\"delayed alpha\"}\n\n")
+		_, _ = fmt.Fprint(w, "id: 102\nevent: inbox.item\ndata: {\"inbox_id\":102,\"project_slug\":\"beta\",\"body\":\"newer beta\"}\n\n")
+		if fl, ok := w.(http.Flusher); ok {
+			fl.Flush()
+		}
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	var (
+		evMu sync.Mutex
+		got  []int64
+	)
+	extra := url.Values{"mode": {"spawner"}, "projects": {"alpha,beta"}}
+	done := make(chan error, 1)
+	go func() {
+		done <- runSSEBridgeWithQuery(ctx, Config{URL: srv.URL, Token: "tok"}, 100, extra, srv.Client(), func(_ context.Context, ev bridgePushEvent) error {
+			evMu.Lock()
+			got = append(got, ev.InboxID)
+			n := len(got)
+			evMu.Unlock()
+			if n >= 2 {
+				cancel()
+			}
+			return nil
+		}, io.Discard)
+	}()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("runSSEBridgeWithQuery failed: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		cancel()
+		t.Fatal("timed out waiting for spawner reconnect test")
+	}
+
+	evMu.Lock()
+	defer evMu.Unlock()
+	if len(got) != 2 || got[0] != 102 || got[1] != 101 {
+		t.Fatalf("expected out-of-order recovery [102 101], got %v", got)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(gotAfter) < 2 || gotAfter[0] != "100" || gotAfter[1] != "100" {
+		t.Fatalf("expected spawner reconnect to keep floor after_id=100, got %v", gotAfter)
 	}
 }

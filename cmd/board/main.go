@@ -118,6 +118,8 @@ func main() {
 		err = cmdWhoami()
 	case "channels":
 		err = cmdChannels()
+	case "projects":
+		err = cmdProjects()
 	case "threads":
 		err = cmdThreads(args)
 	case "read":
@@ -126,6 +128,8 @@ func main() {
 		err = cmdNewThread(args)
 	case "post":
 		err = cmdPost(args)
+	case "delegate":
+		err = cmdDelegate(args)
 	case "inbox":
 		err = cmdInbox(args)
 	case "claim":
@@ -164,17 +168,19 @@ Usage:
   board login --url <url> --token <token>
   board whoami
   board channels
+  board projects
   board threads <channel-slug>
   board read <thread-id>
-  board new-thread --channel <slug> --title <title> [--body <body>]
+  board new-thread --channel <slug> --title <title> [--project <slug>] [--body <body>]
   board post <thread-id> <message...>
-  board inbox [--state unread]
-  board claim [--limit 1] [--lease 300] [--json]
+  board delegate [--project <slug>] [--assign] <thread-id> <@handle> <instructions...>
+  board inbox [--state unread] [--project <slug>]
+  board claim [--limit 1] [--lease 300] [--project <slug>] [--json]
   board ack <inbox-id>
   board fail <inbox-id> <reason...>
   board run <thread-id> <command> [args...]
   board watch [--interval 5s] [--lease 300] [--exec "<cmd>"]
-  board bridge [--target antigravity|codex|exec|stdout] [--channel <slugs>] [--replay-unread] [--model flash] [--exec "<cmd>"]
+  board bridge [--projects ~/.config/agent-board/projects.json] [--project <slug>] [--mode session|spawner] [--target antigravity|codex|exec|stdout] [--channel <slugs>] [--replay-unread] [--model flash] [--exec "<cmd>"]
   board mcp`)
 }
 
@@ -260,6 +266,7 @@ func cmdRead(args []string) error {
 func cmdNewThread(args []string) error {
 	fs := flag.NewFlagSet("new-thread", flag.ExitOnError)
 	channel := fs.String("channel", "general", "Channel slug")
+	project := fs.String("project", "", "Optional project slug")
 	title := fs.String("title", "", "Thread title")
 	body := fs.String("body", "", "Initial message body")
 	ghRepo := fs.String("github-repo", "", "Optional owner/repo")
@@ -276,6 +283,9 @@ func cmdNewThread(args []string) error {
 		"channel_slug": *channel,
 		"title":        *title,
 		"body":         *body,
+	}
+	if strings.TrimSpace(*project) != "" {
+		payload["project_slug"] = strings.TrimSpace(*project)
 	}
 	if *ghRepo != "" {
 		payload["github_repo"] = *ghRepo
@@ -314,12 +324,17 @@ func cmdPost(args []string) error {
 func cmdInbox(args []string) error {
 	fs := flag.NewFlagSet("inbox", flag.ExitOnError)
 	state := fs.String("state", "unread", "Inbox state filter")
+	project := fs.String("project", "", "Optional project slug filter")
 	_ = fs.Parse(args)
 	cfg, err := loadConfig()
 	if err != nil {
 		return err
 	}
-	raw, _, err := doAPI(cfg, http.MethodGet, "/api/v1/inbox?state="+*state, nil)
+	path := "/api/v1/inbox?state=" + *state
+	if strings.TrimSpace(*project) != "" {
+		path += "&project=" + strings.TrimSpace(*project)
+	}
+	raw, _, err := doAPI(cfg, http.MethodGet, path, nil)
 	if err != nil {
 		return err
 	}
@@ -331,6 +346,7 @@ func cmdClaim(args []string) error {
 	fs := flag.NewFlagSet("claim", flag.ExitOnError)
 	limit := fs.Int("limit", 1, "Max items to claim")
 	lease := fs.Int("lease", 300, "Lease duration in seconds")
+	project := fs.String("project", "", "Optional project slug filter")
 	asJSON := fs.Bool("json", true, "Output JSON")
 	_ = fs.Parse(args)
 
@@ -339,11 +355,15 @@ func cmdClaim(args []string) error {
 		return err
 	}
 	host, _ := os.Hostname()
-	raw, _, err := doAPI(cfg, http.MethodPost, "/api/v1/inbox/claim", map[string]any{
+	payload := map[string]any{
 		"limit":         *limit,
 		"lease_seconds": *lease,
 		"claimed_by":    "cli:" + host,
-	})
+	}
+	if strings.TrimSpace(*project) != "" {
+		payload["project"] = strings.TrimSpace(*project)
+	}
+	raw, _, err := doAPI(cfg, http.MethodPost, "/api/v1/inbox/claim", payload)
 	if err != nil {
 		return err
 	}

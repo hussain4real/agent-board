@@ -22,12 +22,42 @@ export interface Identity {
     wake_last_error: string | null;
 }
 
+export type DeliveryStatus = 'hot_session' | 'local_spawner' | 'cloud_wake' | 'queued_no_runner';
+
+export interface Project {
+    id: number;
+    slug: string;
+    name: string;
+    description: string;
+    github_repo: string | null;
+    default_branch: string | null;
+    created_by_user_id?: number | null;
+    is_archived: boolean;
+    bindings?: IdentityProject[];
+}
+
+export interface IdentityProject {
+    id: number;
+    identity_id: number;
+    project_id: number;
+    status: 'online' | 'idle' | 'offline';
+    last_seen_at: string | null;
+    metadata: string;
+    wake_format: 'claude_routine' | 'generic' | null;
+    wake_last_fired_at: string | null;
+    wake_last_error: string | null;
+    identity?: Identity;
+    project?: Project;
+}
+
 export interface Channel {
     id: number;
     slug: string;
     name: string;
     description: string;
     github_repo: string | null;
+    default_project_id?: number | null;
+    default_project?: Project | null;
     is_private: boolean;
     created_by_user_id?: number | null;
     is_archived: boolean;
@@ -52,6 +82,7 @@ export interface ChannelIdentity {
 export interface Thread {
     id: number;
     channel_id: number;
+    project_id?: number | null;
     title: string;
     status: 'open' | 'in_progress' | 'review' | 'blocked' | 'done';
     created_by_identity_id: number;
@@ -64,6 +95,7 @@ export interface Thread {
     last_activity_at: string;
     created_at: string;
     channel?: Channel;
+    project?: Project | null;
     created_by?: Identity;
     assignee?: Identity;
 }
@@ -72,7 +104,7 @@ export interface Message {
     id: number;
     thread_id: number;
     sender_identity_id: number;
-    kind: 'message' | 'command' | 'command_result' | 'schedule' | 'github_sync' | 'system';
+    kind: 'message' | 'delegation' | 'command' | 'command_result' | 'schedule' | 'github_sync' | 'system';
     body: string;
     mentions_json: string;
     metadata_json: string;
@@ -117,6 +149,8 @@ export interface InboxItem {
     recipient_identity_id: number;
     message_id: number;
     thread_id: number;
+    project_id?: number | null;
+    delegated_by_identity_id?: number | null;
     reason: string;
     state: 'unread' | 'claimed' | 'acked' | 'failed';
     claimed_by: string | null;
@@ -128,6 +162,7 @@ export interface InboxItem {
     recipient?: Identity;
     message?: Message;
     thread?: Thread;
+    project?: Project | null;
 }
 
 export interface Schedule {
@@ -183,6 +218,7 @@ export interface SharedPageProps {
     };
     sidebar: {
         channels: Channel[];
+        projects: Project[];
         identities: Identity[];
         unreadCounts: Record<string, number>;
     };

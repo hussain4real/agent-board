@@ -118,9 +118,10 @@ func renderBoard(r *web.Request, slug string, explicitThreadID int64) *web.Respo
 	}
 
 	statusFilter := strings.TrimSpace(r.URL.Query().Get("status"))
+	_ = model.Load(r, &ch, "default_project")
 	tq := model.Query[models.Thread]().
 		WhereEq("channel_id", ch.ID).
-		With("created_by", "assignee").
+		With("created_by", "assignee", "project").
 		OrderByDesc("last_activity_at")
 	if statusFilter != "" {
 		tq = tq.WhereEq("status", statusFilter)
@@ -149,7 +150,7 @@ func renderBoard(r *web.Request, slug string, explicitThreadID int64) *web.Respo
 		t, err := model.Query[models.Thread]().
 			WhereEq("id", selectedID).
 			WhereEq("channel_id", ch.ID).
-			With("channel", "created_by", "assignee").
+			With("channel", "project", "created_by", "assignee").
 			First(r)
 		if err == nil {
 			activeThread = &t
@@ -215,6 +216,23 @@ func renderBoard(r *web.Request, slug string, explicitThreadID int64) *web.Respo
 		}
 	}
 
+	deliveryStatuses := make(map[string]string)
+	if allProjects, pErr := model.Query[models.Project]().WhereEq("is_archived", false).Get(r); pErr == nil {
+		if allIdents, iErr := model.Query[models.Identity]().Get(r); iErr == nil {
+			for i := range allIdents {
+				ident := &allIdents[i]
+				if ident.Kind == "human" {
+					continue
+				}
+				deliveryStatuses[fmt.Sprintf("%d:0", ident.ID)] = board.ResolveDeliveryStatus(r, ident, nil)
+				for _, p := range allProjects {
+					pid := p.ID
+					deliveryStatuses[fmt.Sprintf("%d:%d", ident.ID, pid)] = board.ResolveDeliveryStatus(r, ident, &pid)
+				}
+			}
+		}
+	}
+
 	return inertia.Render("Board/Index", inertia.Props{
 		"channel":           ch,
 		"threads":           threads,
@@ -227,14 +245,16 @@ func renderBoard(r *web.Request, slug string, explicitThreadID int64) *web.Respo
 		"channelMembers":    channelMembers,
 		"channelIdentities": channelIdentities,
 		"workspaceUsers":    workspaceUsers,
+		"deliveryStatuses":  deliveryStatuses,
 	})
 }
 
 type createChannelForm struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	GithubRepo  string `json:"github_repo"`
-	IsPrivate   bool   `json:"is_private"`
+	Name             string `json:"name"`
+	Description      string `json:"description"`
+	GithubRepo       string `json:"github_repo"`
+	DefaultProjectID *int64 `json:"default_project_id"`
+	IsPrivate        bool   `json:"is_private"`
 }
 
 func (f *createChannelForm) Rules() validation.Rules {
@@ -254,15 +274,24 @@ func CreateChannel(r *web.Request) *web.Response {
 		v := strings.TrimSpace(form.GithubRepo)
 		repo = &v
 	}
+	var defaultProjectID *int64
+	if form.DefaultProjectID != nil && *form.DefaultProjectID > 0 {
+		if _, pErr := model.Find[models.Project](r, *form.DefaultProjectID); pErr != nil {
+			return web.Invalid("default_project_id", "Project not found")
+		}
+		pid := *form.DefaultProjectID
+		defaultProjectID = &pid
+	}
 	uid := currentUserID(r)
 	ch := models.Channel{
-		Slug:            slug,
-		Name:            strings.TrimSpace(form.Name),
-		Description:     strings.TrimSpace(form.Description),
-		GithubRepo:      repo,
-		IsPrivate:       form.IsPrivate,
-		CreatedByUserID: uid,
-		IsArchived:      false,
+		Slug:             slug,
+		Name:             strings.TrimSpace(form.Name),
+		Description:      strings.TrimSpace(form.Description),
+		GithubRepo:       repo,
+		DefaultProjectID: defaultProjectID,
+		IsPrivate:        form.IsPrivate,
+		CreatedByUserID:  uid,
+		IsArchived:       false,
 	}
 	if err := model.Create(r, &ch); err != nil {
 		if db.IsUniqueViolation(err) {
@@ -280,7 +309,8 @@ func CreateChannel(r *web.Request) *web.Response {
 }
 
 type updateChannelForm struct {
-	IsPrivate *bool `json:"is_private"`
+	IsPrivate        *bool  `json:"is_private"`
+	DefaultProjectID *int64 `json:"default_project_id"`
 }
 
 func UpdateChannel(r *web.Request) *web.Response {
@@ -299,6 +329,23 @@ func UpdateChannel(r *web.Request) *web.Response {
 	var form updateChannelForm
 	if err := r.BindInto(&form); err != nil {
 		return web.Fail(err)
+	}
+	if form.DefaultProjectID != nil {
+		if *form.DefaultProjectID <= 0 {
+			if err := model.Update(r, &ch, db.Values{"default_project_id": nil}); err != nil {
+				return web.Fail(err)
+			}
+			inertia.Flash(r, "success", fmt.Sprintf("Cleared default project for #%s", ch.Slug))
+		} else {
+			proj, pErr := model.Find[models.Project](r, *form.DefaultProjectID)
+			if pErr != nil {
+				return web.Invalid("default_project_id", "Project not found")
+			}
+			if err := model.Update(r, &ch, db.Values{"default_project_id": proj.ID}); err != nil {
+				return web.Fail(err)
+			}
+			inertia.Flash(r, "success", fmt.Sprintf("Set default project for #%s to %s", ch.Slug, proj.Slug))
+		}
 	}
 	if form.IsPrivate != nil {
 		updates := db.Values{"is_private": *form.IsPrivate}
@@ -452,6 +499,7 @@ func RemoveChannelMember(r *web.Request) *web.Response {
 
 type createThreadForm struct {
 	ChannelID         int64  `json:"channel_id"`
+	ProjectID         *int64 `json:"project_id"`
 	Title             string `json:"title"`
 	Body              string `json:"body"`
 	AssigneeID        *int64 `json:"assignee_id"`
@@ -504,8 +552,21 @@ func CreateThread(r *web.Request) *web.Response {
 		}
 	}
 
+	var projectID *int64
+	if form.ProjectID != nil && *form.ProjectID > 0 {
+		if _, pErr := model.Find[models.Project](r, *form.ProjectID); pErr != nil {
+			return web.Invalid("project_id", "Project not found")
+		}
+		pid := *form.ProjectID
+		projectID = &pid
+	} else if ch.DefaultProjectID != nil {
+		pid := *ch.DefaultProjectID
+		projectID = &pid
+	}
+
 	thread := models.Thread{
 		ChannelID:           ch.ID,
+		ProjectID:           projectID,
 		Title:               strings.TrimSpace(form.Title),
 		Status:              "open",
 		CreatedByIdentityID: actor.ID,
@@ -538,6 +599,7 @@ func CreateThread(r *web.Request) *web.Response {
 type updateThreadForm struct {
 	Status            string `json:"status"`
 	AssigneeID        *int64 `json:"assignee_id"`
+	ProjectID         *int64 `json:"project_id"`
 	GithubSyncEnabled *bool  `json:"github_sync_enabled"`
 }
 
@@ -568,6 +630,16 @@ func UpdateThread(r *web.Request) *web.Response {
 			updates["assignee_identity_id"] = nil
 		} else {
 			updates["assignee_identity_id"] = *form.AssigneeID
+		}
+	}
+	if form.ProjectID != nil {
+		if *form.ProjectID <= 0 {
+			updates["project_id"] = nil
+		} else {
+			if _, pErr := model.Find[models.Project](r, *form.ProjectID); pErr != nil {
+				return web.Invalid("project_id", "Project not found")
+			}
+			updates["project_id"] = *form.ProjectID
 		}
 	}
 	if form.GithubSyncEnabled != nil {
@@ -711,9 +783,14 @@ func IdentitiesIndex(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	bindings, err := model.Query[models.IdentityProject]().OrderBy("id").With("project").Get(r)
+	if err != nil {
+		return web.Fail(err)
+	}
 	return inertia.Render("Identities/Index", inertia.Props{
-		"allIdentities": identities,
-		"appUrl":        r.Root(),
+		"allIdentities":   identities,
+		"projectBindings": bindings,
+		"appUrl":          r.Root(),
 	})
 }
 
@@ -900,17 +977,23 @@ func UpdateIdentityWake(r *web.Request) *web.Response {
 func InboxIndex(r *web.Request) *web.Response {
 	stateFilter := strings.TrimSpace(r.URL.Query().Get("state"))
 	identityFilter := strings.TrimSpace(r.URL.Query().Get("identity_id"))
+	projectFilter := strings.TrimSpace(r.URL.Query().Get("project_id"))
 
 	q := model.Query[models.InboxItem]().
 		OrderByDesc("id").
 		Limit(100).
-		With("recipient", "message", "thread")
+		With("recipient", "message", "thread", "project")
 	if stateFilter != "" {
 		q = q.WhereEq("state", stateFilter)
 	}
 	if identityFilter != "" {
 		if id, err := strconv.ParseInt(identityFilter, 10, 64); err == nil && id > 0 {
 			q = q.WhereEq("recipient_identity_id", id)
+		}
+	}
+	if projectFilter != "" {
+		if pid, err := strconv.ParseInt(projectFilter, 10, 64); err == nil && pid > 0 {
+			q = q.WhereEq("project_id", pid)
 		}
 	}
 	items, err := q.Get(r)
@@ -938,6 +1021,7 @@ func InboxIndex(r *web.Request) *web.Response {
 		"items":          filteredItems,
 		"stateFilter":    stateFilter,
 		"identityFilter": identityFilter,
+		"projectFilter":  projectFilter,
 	})
 }
 

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/model"
 	"go.laravel.com/validation"
@@ -41,6 +42,7 @@ func Me(r *web.Request) *web.Response {
 type heartbeatInput struct {
 	Status   string         `json:"status"`
 	Metadata map[string]any `json:"metadata"`
+	Projects []string       `json:"projects"`
 }
 
 func (f *heartbeatInput) Rules() validation.Rules {
@@ -73,6 +75,11 @@ func Heartbeat(r *web.Request) *web.Response {
 	if err := model.Update(r, id, updates); err != nil {
 		return web.Fail(err)
 	}
+	for _, ref := range form.Projects {
+		if proj, pErr := models.ResolveProject(r, nil, ref); pErr == nil && proj != nil {
+			_, _ = models.UpsertIdentityProjectBinding(r, id.ID, proj.ID, status, form.Metadata)
+		}
+	}
 	refreshed, _ := model.Find[models.Identity](r, id.ID)
 	return web.JSON(map[string]any{"identity": refreshed})
 }
@@ -95,11 +102,13 @@ func ListChannels(r *web.Request) *web.Response {
 }
 
 type createChannelInput struct {
-	Slug        string  `json:"slug"`
-	Name        string  `json:"name"`
-	Description string  `json:"description"`
-	GithubRepo  *string `json:"github_repo"`
-	IsPrivate   bool    `json:"is_private"`
+	Slug               string  `json:"slug"`
+	Name               string  `json:"name"`
+	Description        string  `json:"description"`
+	GithubRepo         *string `json:"github_repo"`
+	DefaultProjectID   *int64  `json:"default_project_id"`
+	DefaultProjectSlug string  `json:"default_project_slug"`
+	IsPrivate          bool    `json:"is_private"`
 }
 
 func (f *createChannelInput) Rules() validation.Rules {
@@ -114,6 +123,17 @@ func CreateChannel(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	var defaultProjectID *int64
+	if (form.DefaultProjectID != nil && *form.DefaultProjectID > 0) || strings.TrimSpace(form.DefaultProjectSlug) != "" {
+		proj, pErr := models.ResolveProject(r, form.DefaultProjectID, form.DefaultProjectSlug)
+		if pErr != nil {
+			return web.Invalid("default_project_slug", "default project not found")
+		}
+		if proj != nil {
+			pid := proj.ID
+			defaultProjectID = &pid
+		}
+	}
 	slugSrc := form.Slug
 	if strings.TrimSpace(slugSrc) == "" {
 		slugSrc = form.Name
@@ -121,13 +141,14 @@ func CreateChannel(r *web.Request) *web.Response {
 	slug := models.SanitizeHandle(slugSrc)
 	ownerID := models.EffectiveUserID(actor)
 	ch := models.Channel{
-		Slug:            slug,
-		Name:            strings.TrimSpace(form.Name),
-		Description:     strings.TrimSpace(form.Description),
-		GithubRepo:      form.GithubRepo,
-		IsPrivate:       form.IsPrivate,
-		CreatedByUserID: ownerID,
-		IsArchived:      false,
+		Slug:             slug,
+		Name:             strings.TrimSpace(form.Name),
+		Description:      strings.TrimSpace(form.Description),
+		GithubRepo:       form.GithubRepo,
+		DefaultProjectID: defaultProjectID,
+		IsPrivate:        form.IsPrivate,
+		CreatedByUserID:  ownerID,
+		IsArchived:       false,
 	}
 	if err := model.Create(r, &ch); err != nil {
 		if db.IsUniqueViolation(err) {
@@ -160,10 +181,19 @@ func ListThreads(r *web.Request) *web.Response {
 
 	q := model.Query[models.Thread]().
 		WhereEq("channel_id", ch.ID).
-		With("created_by", "assignee").
+		With("created_by", "assignee", "project").
 		OrderByDesc("last_activity_at")
 	if status := strings.TrimSpace(r.URL.Query().Get("status")); status != "" {
 		q = q.WhereEq("status", status)
+	}
+	if projRef := strings.TrimSpace(r.URL.Query().Get("project")); projRef != "" {
+		proj, pErr := models.ResolveProject(r, nil, projRef)
+		if pErr != nil {
+			return web.Invalid("project", "project not found")
+		}
+		if proj != nil {
+			q = q.WhereEq("project_id", proj.ID)
+		}
 	}
 	threads, err := q.Get(r)
 	if err != nil {
@@ -175,6 +205,8 @@ func ListThreads(r *web.Request) *web.Response {
 type createThreadInput struct {
 	ChannelSlug       string  `json:"channel_slug"`
 	ChannelID         int64   `json:"channel_id"`
+	ProjectID         *int64  `json:"project_id"`
+	ProjectSlug       string  `json:"project_slug"`
 	Title             string  `json:"title"`
 	Status            string  `json:"status"`
 	Body              string  `json:"body"`
@@ -251,8 +283,24 @@ func CreateThread(r *web.Request) *web.Response {
 		assigneeID = &assignee.ID
 	}
 
+	var projectID *int64
+	if (form.ProjectID != nil && *form.ProjectID > 0) || strings.TrimSpace(form.ProjectSlug) != "" {
+		proj, pErr := models.ResolveProject(r, form.ProjectID, form.ProjectSlug)
+		if pErr != nil {
+			return web.Invalid("project_slug", "project not found")
+		}
+		if proj != nil {
+			pid := proj.ID
+			projectID = &pid
+		}
+	} else if ch.DefaultProjectID != nil {
+		pid := *ch.DefaultProjectID
+		projectID = &pid
+	}
+
 	thread := models.Thread{
 		ChannelID:           ch.ID,
+		ProjectID:           projectID,
 		Title:               strings.TrimSpace(form.Title),
 		Status:              status,
 		CreatedByIdentityID: actor.ID,
@@ -299,7 +347,7 @@ func ShowThread(r *web.Request) *web.Response {
 	if !ok {
 		return web.Abort(http.StatusForbidden)
 	}
-	_ = model.Load(r, &thread, "channel", "created_by", "assignee")
+	_ = model.Load(r, &thread, "channel", "project", "created_by", "assignee")
 
 	messages, err := model.Query[models.Message]().
 		WhereEq("thread_id", thread.ID).
@@ -330,6 +378,8 @@ type updateThreadInput struct {
 	Title             *string `json:"title"`
 	Status            *string `json:"status"`
 	AssigneeHandle    *string `json:"assignee_handle"`
+	ProjectID         *int64  `json:"project_id"`
+	ProjectSlug       *string `json:"project_slug"`
 	GithubSyncEnabled *bool   `json:"github_sync_enabled"`
 }
 
@@ -374,6 +424,27 @@ func UpdateThread(r *web.Request) *web.Response {
 				return web.Invalid("assignee_handle", "assignee not found")
 			}
 			updates["assignee_identity_id"] = assignee.ID
+		}
+	}
+	if form.ProjectID != nil {
+		if *form.ProjectID <= 0 {
+			updates["project_id"] = nil
+		} else {
+			if _, pErr := model.Find[models.Project](r, *form.ProjectID); pErr != nil {
+				return web.Invalid("project_id", "project not found")
+			}
+			updates["project_id"] = *form.ProjectID
+		}
+	} else if form.ProjectSlug != nil {
+		s := strings.TrimSpace(*form.ProjectSlug)
+		if s == "" {
+			updates["project_id"] = nil
+		} else {
+			proj, pErr := models.ResolveProject(r, nil, s)
+			if pErr != nil || proj == nil {
+				return web.Invalid("project_slug", "project not found")
+			}
+			updates["project_id"] = proj.ID
 		}
 	}
 	if form.GithubSyncEnabled != nil {
@@ -465,6 +536,16 @@ func ListInbox(r *web.Request) *web.Response {
 	if state != "" {
 		q = q.WhereEq("state", state)
 	}
+	projectRefs := parseProjectRefs(r.URL.Query().Get("project"), r.URL.Query().Get("projects"), r.Header.Get("X-Agent-Board-Project"))
+	if len(projectRefs) > 0 {
+		projectIDs, pErr := models.ResolveProjectIDs(r, projectRefs)
+		if pErr != nil {
+			return web.Invalid("project", "project not found")
+		}
+		if len(projectIDs) > 0 {
+			q = q.WhereIn("project_id", projectIDs)
+		}
+	}
 	items, err := q.Get(r)
 	if err != nil {
 		return web.Fail(err)
@@ -489,21 +570,54 @@ func ListInbox(r *web.Request) *web.Response {
 func StreamInbox(r *web.Request) *web.Response {
 	actor := r.User[models.Identity]()
 	afterID := inboxhub.ParseAfterEventID(r.Header.Get("Last-Event-ID"), r.URL.Query().Get("after_id"))
+	mode := inboxhub.NormalizeMode(r.URL.Query().Get("mode"))
+
+	projectRefs := parseProjectRefs(r.URL.Query().Get("project"), r.URL.Query().Get("projects"), r.Header.Get("X-Agent-Board-Project"))
+	var projectIDs []int64
+	if len(projectRefs) > 0 {
+		var pErr error
+		projectIDs, pErr = models.ResolveProjectIDs(r, projectRefs)
+		if pErr != nil {
+			return web.Invalid("project", "project not found")
+		}
+	}
+
+	filter := inboxhub.SubscriptionFilter{Mode: mode}
+	if len(projectIDs) > 0 {
+		filter.ProjectIDs = make(map[int64]struct{}, len(projectIDs))
+		for _, pid := range projectIDs {
+			filter.ProjectIDs[pid] = struct{}{}
+		}
+	}
 
 	var subCh <-chan inboxhub.InboxPushEvent
 	unsubscribe := func() {}
 	if svcs := services.From(r); svcs != nil && svcs.InboxHub != nil {
-		subCh, unsubscribe = svcs.InboxHub.Subscribe(actor.ID)
+		subCh, unsubscribe = svcs.InboxHub.SubscribeWithFilter(actor.ID, filter)
 	} else {
 		closed := make(chan inboxhub.InboxPushEvent)
 		close(closed)
 		subCh = closed
 	}
 
-	catchUp, err := board.ListUnreadPushEventsAfter(r, actor, afterID)
+	catchUp, err := board.ListUnreadPushEventsAfterForProjects(r, actor, afterID, projectIDs)
 	if err != nil {
 		unsubscribe()
 		return web.Fail(err)
+	}
+	if mode == inboxhub.ModeSpawner {
+		if svcs := services.From(r); svcs != nil && svcs.InboxHub != nil && svcs.WakeGraceDelay > 0 {
+			now := date.Now(r).UTC()
+			ready := make([]inboxhub.InboxPushEvent, 0, len(catchUp))
+			for _, ev := range catchUp {
+				if svcs.InboxHub.HasSubscriber(actor.ID, ev.ProjectID, inboxhub.ModeSession) &&
+					now.Sub(ev.CreatedAt) < svcs.WakeGraceDelay {
+					continue
+				}
+				ready = append(ready, ev)
+			}
+			catchUp = ready
+		}
 	}
 
 	res := web.Stream(func(w io.Writer) error {
@@ -518,9 +632,11 @@ func StreamInbox(r *web.Request) *web.Response {
 }
 
 type claimInboxInput struct {
-	Limit        int    `json:"limit"`
-	LeaseSeconds int    `json:"lease_seconds"`
-	ClaimedBy    string `json:"claimed_by"`
+	Limit        int      `json:"limit"`
+	LeaseSeconds int      `json:"lease_seconds"`
+	ClaimedBy    string   `json:"claimed_by"`
+	Project      string   `json:"project"`
+	Projects     []string `json:"projects"`
 }
 
 func ClaimInbox(r *web.Request) *web.Response {
@@ -528,7 +644,21 @@ func ClaimInbox(r *web.Request) *web.Response {
 	var form claimInboxInput
 	_ = r.BindInto(&form)
 
-	entries, err := board.ClaimInbox(r, actor.ID, form.Limit, form.LeaseSeconds, form.ClaimedBy)
+	var refs []string
+	if strings.TrimSpace(form.Project) != "" {
+		refs = append(refs, strings.TrimSpace(form.Project))
+	}
+	refs = append(refs, form.Projects...)
+	var projectIDs []int64
+	if len(refs) > 0 {
+		var pErr error
+		projectIDs, pErr = models.ResolveProjectIDs(r, refs)
+		if pErr != nil {
+			return web.Invalid("project", "project not found")
+		}
+	}
+
+	entries, err := board.ClaimInboxForProjects(r, actor.ID, projectIDs, form.Limit, form.LeaseSeconds, form.ClaimedBy)
 	if err != nil {
 		return web.Fail(err)
 	}

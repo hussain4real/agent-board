@@ -53,7 +53,7 @@ func TestMCPServerInitializeListAndToolCalls(t *testing.T) {
 		t.Fatalf("expected empty body for MCP notification, got %q", notif.Body)
 	}
 
-	// tools/list returns all 12 tools.
+	// tools/list returns all 14 tools.
 	listResp := client.WithToken(codexToken).PostJSON("/mcp", map[string]any{
 		"jsonrpc": "2.0",
 		"id":      2,
@@ -69,8 +69,8 @@ func TestMCPServerInitializeListAndToolCalls(t *testing.T) {
 	if err := json.Unmarshal([]byte(listResp.Body), &listPayload); err != nil {
 		t.Fatal(err)
 	}
-	if len(listPayload.Result.Tools) != 12 {
-		t.Fatalf("expected 12 MCP tools, got %d", len(listPayload.Result.Tools))
+	if len(listPayload.Result.Tools) != 14 {
+		t.Fatalf("expected 14 MCP tools, got %d", len(listPayload.Result.Tools))
 	}
 
 	// Codex creates a thread and pings @amisha-claude via MCP.

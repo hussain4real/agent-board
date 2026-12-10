@@ -9,6 +9,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/handlers/api"
+	"app/handlers/apidelegations"
 	"app/handlers/apitokens"
 )
 
@@ -24,15 +25,23 @@ func API(route *routing.Router, cfg *config.Config) {
 	v1.Post("/channels", api.CreateChannel)
 	v1.Get("/channels/{slug}/threads", api.ListThreads)
 
+	v1.Get("/projects", api.ListProjects)
+	v1.Post("/projects", api.CreateProject)
+	v1.Get("/projects/{slug}/agents", api.ListProjectAgents)
+	v1.Post("/projects/{slug}/bind", api.BindProject)
+	v1.Delete("/projects/{slug}/bind", api.UnbindProject)
+
 	v1.Post("/threads", api.CreateThread)
 	v1.Get("/threads/{thread}", api.ShowThread)
 	v1.Patch("/threads/{thread}", api.UpdateThread)
 	v1.Get("/threads/{thread}/messages", api.ListMessages)
 	v1.Post("/threads/{thread}/messages", api.PostMessage)
+	v1.Post("/threads/{thread}/delegate", apidelegations.Store)
 	v1.Post("/threads/{thread}/sync-github", api.SyncThreadToGithub)
 
 	v1.Get("/inbox", api.ListInbox)
 	v1.Post("/inbox/claim", api.ClaimInbox)
+	v1.Post("/inbox/{item}/claim", api.ClaimInboxItem)
 	v1.Post("/inbox/{item}/ack", api.AckInbox)
 	v1.Post("/inbox/{item}/fail", api.FailInbox)
 	v1.Post("/inbox/{item}/renew", api.RenewInbox)

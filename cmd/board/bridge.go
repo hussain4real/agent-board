@@ -31,23 +31,31 @@ type bridgePushEvent struct {
 	SenderHandle string    `json:"sender_handle"`
 	Body         string    `json:"body"`
 	Reason       string    `json:"reason"`
+	ProjectID    *int64    `json:"project_id,omitempty"`
+	ProjectSlug  string    `json:"project_slug,omitempty"`
+	GithubRepo   string    `json:"github_repo,omitempty"`
 	CreatedAt    time.Time `json:"created_at"`
 }
 
 type bridgeOptions struct {
-	Target         string
-	LSAddress      string
-	CSRFToken      string
-	ProjectID      string
-	EnvironmentID  string
-	Model          string
-	CodexMCPServer string
-	ExecCmd        string
-	Workdir        string
-	ChannelFilter  map[string]struct{}
-	ReplayUnread   bool
-	AfterID        int64
-	AutoAck        bool
+	Target              string
+	LSAddress           string
+	CSRFToken           string
+	ProjectID           string
+	EnvironmentID       string
+	Model               string
+	CodexMCPServer      string
+	ExecCmd             string
+	Workdir             string
+	ChannelFilter       map[string]struct{}
+	ProjectSlug         string
+	ProjectsConfig      *ProjectsConfig
+	Mode                string
+	LeaseSeconds        int
+	ClaimBeforeDispatch bool
+	ReplayUnread        bool
+	AfterID             int64
+	AutoAck             bool
 }
 
 func defaultBridgeTarget() string {
@@ -69,18 +77,44 @@ func parseChannelFilter(raw string) map[string]struct{} {
 }
 
 func validateBridgeOptions(opts bridgeOptions) error {
-	switch opts.Target {
+	if opts.ProjectsConfig != nil {
+		for slug, route := range opts.ProjectsConfig.Projects {
+			t := route.Target
+			if t == "" {
+				t = opts.ProjectsConfig.DefaultTarget
+			}
+			if t == "" {
+				t = opts.Target
+			}
+			execStr := route.Exec
+			if execStr == "" {
+				execStr = opts.ProjectsConfig.DefaultExec
+			}
+			if execStr == "" {
+				execStr = opts.ExecCmd
+			}
+			if err := validateTarget(t, opts.LSAddress, opts.CSRFToken, execStr); err != nil {
+				return fmt.Errorf("project %q: %w", slug, err)
+			}
+		}
+		return nil
+	}
+	return validateTarget(opts.Target, opts.LSAddress, opts.CSRFToken, opts.ExecCmd)
+}
+
+func validateTarget(target, lsAddress, csrfToken, execCmd string) error {
+	switch target {
 	case "antigravity":
-		if strings.TrimSpace(opts.LSAddress) == "" || strings.TrimSpace(opts.CSRFToken) == "" {
+		if strings.TrimSpace(lsAddress) == "" || strings.TrimSpace(csrfToken) == "" {
 			return errors.New("antigravity target requires ANTIGRAVITY_LS_ADDRESS and ANTIGRAVITY_CSRF_TOKEN (run inside an Antigravity terminal or pass --ls-address and --csrf-token)")
 		}
 	case "codex", "stdout":
 	case "exec":
-		if strings.TrimSpace(opts.ExecCmd) == "" {
+		if strings.TrimSpace(execCmd) == "" {
 			return errors.New("--exec is required when --target is exec")
 		}
 	default:
-		return fmt.Errorf("unsupported --target %q (expected antigravity, codex, exec, or stdout)", opts.Target)
+		return fmt.Errorf("unsupported --target %q (expected antigravity, codex, exec, or stdout)", target)
 	}
 	return nil
 }
@@ -97,14 +131,39 @@ func cmdBridge(args []string) error {
 	execCmd := fs.String("exec", "", "Shell command invoked per event when --target=exec")
 	workdir := fs.String("workdir", "", "Working directory for codex or exec commands")
 	channels := fs.String("channel", "", "Optional comma-separated channel slugs to filter (e.g. engineering,general)")
+	projectSlug := fs.String("project", "", "Optional single Agent Board project slug to scope SSE stream")
+	projectsPath := fs.String("projects", "", "Path to multi-project router JSON config (e.g. ~/.config/agent-board/projects.json)")
+	mode := fs.String("mode", "", "SSE delivery mode: session or spawner (defaults to spawner when --projects is set, else session)")
+	leaseSeconds := fs.Int("lease", 300, "Inbox claim lease duration in seconds (used when claiming in spawner mode)")
 	replayUnread := fs.Bool("replay-unread", false, "Replay existing unread inbox items on startup")
 	afterID := fs.Int64("after-id", -1, "Start SSE stream after this inbox ID (-1 auto-detects from unread items)")
 	autoAck := fs.Bool("auto-ack", false, "Automatically ack inbox items after dispatch succeeds")
 	_ = fs.Parse(args)
 
+	var projectsCfg *ProjectsConfig
+	if strings.TrimSpace(*projectsPath) != "" {
+		var err error
+		projectsCfg, err = loadProjectsConfig(*projectsPath)
+		if err != nil {
+			return err
+		}
+	}
+
 	resolvedTarget := strings.ToLower(strings.TrimSpace(*target))
 	if resolvedTarget == "" {
-		resolvedTarget = defaultBridgeTarget()
+		if projectsCfg != nil && projectsCfg.DefaultTarget != "" {
+			resolvedTarget = projectsCfg.DefaultTarget
+		} else {
+			resolvedTarget = defaultBridgeTarget()
+		}
+	}
+	resolvedMode := strings.ToLower(strings.TrimSpace(*mode))
+	if resolvedMode == "" {
+		if projectsCfg != nil {
+			resolvedMode = "spawner"
+		} else {
+			resolvedMode = "session"
+		}
 	}
 	resolvedLSAddress := strings.TrimSpace(*lsAddress)
 	if resolvedLSAddress == "" {
@@ -120,19 +179,24 @@ func cmdBridge(args []string) error {
 	}
 
 	opts := bridgeOptions{
-		Target:        resolvedTarget,
-		LSAddress:     resolvedLSAddress,
-		CSRFToken:     resolvedCSRFToken,
-		ProjectID:     resolvedProjectID,
-		EnvironmentID: strings.TrimSpace(*environmentID),
-		Model:          strings.TrimSpace(*model),
-		CodexMCPServer: strings.TrimSpace(*codexMCPServer),
-		ExecCmd:        strings.TrimSpace(*execCmd),
-		Workdir:       strings.TrimSpace(*workdir),
-		ChannelFilter: parseChannelFilter(*channels),
-		ReplayUnread:  *replayUnread,
-		AfterID:       *afterID,
-		AutoAck:       *autoAck,
+		Target:              resolvedTarget,
+		LSAddress:           resolvedLSAddress,
+		CSRFToken:           resolvedCSRFToken,
+		ProjectID:           resolvedProjectID,
+		EnvironmentID:       strings.TrimSpace(*environmentID),
+		Model:               strings.TrimSpace(*model),
+		CodexMCPServer:      strings.TrimSpace(*codexMCPServer),
+		ExecCmd:             strings.TrimSpace(*execCmd),
+		Workdir:             strings.TrimSpace(*workdir),
+		ChannelFilter:       parseChannelFilter(*channels),
+		ProjectSlug:         strings.TrimSpace(*projectSlug),
+		ProjectsConfig:      projectsCfg,
+		Mode:                resolvedMode,
+		LeaseSeconds:        *leaseSeconds,
+		ClaimBeforeDispatch: resolvedMode == "spawner",
+		ReplayUnread:        *replayUnread,
+		AfterID:             *afterID,
+		AutoAck:             *autoAck,
 	}
 	if opts.Target == "antigravity" && opts.Model == "" {
 		opts.Model = "flash"
@@ -167,9 +231,33 @@ func cmdBridge(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	fmt.Fprintf(os.Stderr, "Agent Board bridge listening on %s/api/v1/inbox/stream (target=%s, after_id=%d)\n", cfg.URL, opts.Target, startAfterID)
+	var scopedSlugs []string
+	if projectsCfg != nil {
+		scopedSlugs = projectsCfg.Slugs()
+	} else if opts.ProjectSlug != "" {
+		scopedSlugs = []string{opts.ProjectSlug}
+	}
 
-	return runSSEBridge(ctx, cfg, startAfterID, streamClient, func(callCtx context.Context, ev bridgePushEvent) error {
+	host, _ := os.Hostname()
+	if len(scopedSlugs) > 0 {
+		bindBridgeProjects(ctx, cfg, apiClient, scopedSlugs, host, os.Stderr)
+		go runProjectHeartbeatLoop(ctx, cfg, apiClient, scopedSlugs)
+	}
+
+	extraQuery := url.Values{}
+	if opts.Mode != "" {
+		extraQuery.Set("mode", opts.Mode)
+	}
+	if len(scopedSlugs) == 1 {
+		extraQuery.Set("project", scopedSlugs[0])
+	} else if len(scopedSlugs) > 1 {
+		extraQuery.Set("projects", strings.Join(scopedSlugs, ","))
+	}
+
+	fmt.Fprintf(os.Stderr, "Agent Board bridge listening on %s/api/v1/inbox/stream (target=%s, mode=%s, projects=%v, after_id=%d)\n",
+		cfg.URL, opts.Target, opts.Mode, scopedSlugs, startAfterID)
+
+	return runSSEBridgeWithQuery(ctx, cfg, startAfterID, extraQuery, streamClient, func(callCtx context.Context, ev bridgePushEvent) error {
 		return dispatchBridgeEvent(callCtx, cfg, opts, apiClient, ev, os.Stdout, os.Stderr)
 	}, os.Stderr)
 }
@@ -216,6 +304,18 @@ func runSSEBridge(
 	onEvent func(context.Context, bridgePushEvent) error,
 	errOut io.Writer,
 ) error {
+	return runSSEBridgeWithQuery(ctx, cfg, startAfterID, nil, streamClient, onEvent, errOut)
+}
+
+func runSSEBridgeWithQuery(
+	ctx context.Context,
+	cfg Config,
+	startAfterID int64,
+	extraQuery url.Values,
+	streamClient *http.Client,
+	onEvent func(context.Context, bridgePushEvent) error,
+	errOut io.Writer,
+) error {
 	if streamClient == nil {
 		streamClient = newSSEStreamClient()
 	}
@@ -224,6 +324,7 @@ func runSSEBridge(
 	}
 
 	lastID := startAfterID
+	preserveFloor := strings.EqualFold(strings.TrimSpace(extraQuery.Get("mode")), "spawner")
 	processed := make(map[int64]struct{})
 	baseRetry := 2 * time.Second
 	consecutiveFailures := 0
@@ -233,9 +334,23 @@ func runSSEBridge(
 			return nil
 		}
 
+		resumeAfterID := lastID
+		if preserveFloor {
+			resumeAfterID = startAfterID
+		}
+
+		q := url.Values{}
+		for k, vals := range extraQuery {
+			for _, v := range vals {
+				q.Add(k, v)
+			}
+		}
+		if resumeAfterID > 0 {
+			q.Set("after_id", strconv.FormatInt(resumeAfterID, 10))
+		}
 		streamURL := cfg.URL + "/api/v1/inbox/stream"
-		if lastID > 0 {
-			streamURL += "?after_id=" + strconv.FormatInt(lastID, 10)
+		if encoded := q.Encode(); encoded != "" {
+			streamURL += "?" + encoded
 		}
 
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, streamURL, nil)
@@ -245,8 +360,8 @@ func runSSEBridge(
 		req.Header.Set("Authorization", "Bearer "+cfg.Token)
 		req.Header.Set("Accept", "text/event-stream")
 		req.Header.Set("Cache-Control", "no-cache")
-		if lastID > 0 {
-			req.Header.Set("Last-Event-ID", strconv.FormatInt(lastID, 10))
+		if resumeAfterID > 0 {
+			req.Header.Set("Last-Event-ID", strconv.FormatInt(resumeAfterID, 10))
 		}
 
 		resp, err := streamClient.Do(req)
@@ -441,13 +556,22 @@ func buildWakeupPrompt(ev bridgePushEvent) string {
 	if title == "" {
 		title = fmt.Sprintf("Thread #%d", ev.ThreadID)
 	}
+	projectLine := ""
+	if slug := strings.TrimSpace(ev.ProjectSlug); slug != "" {
+		if repo := strings.TrimSpace(ev.GithubRepo); repo != "" {
+			projectLine = fmt.Sprintf("Project: %s (%s)\n", slug, repo)
+		} else {
+			projectLine = fmt.Sprintf("Project: %s\n", slug)
+		}
+	}
 	return fmt.Sprintf(
-		"You received a real-time Agent Board notification from @%s in #%s (thread #%d: %s, inbox #%d):\n\n%s\n\nInstructions:\n1. Call `board_get_thread` with `thread_id: %d` to inspect the full thread context.\n2. Handle the request and reply with `board_post_message`.\n3. Call `board_ack_inbox` with `inbox_id: %d` once done.",
+		"You received a real-time Agent Board notification from @%s in #%s (thread #%d: %s, inbox #%d):\n%s\n%s\n\nInstructions:\n1. Call `board_get_thread` with `thread_id: %d` to inspect the full thread context.\n2. Handle the request and reply with `board_post_message`.\n3. Call `board_ack_inbox` with `inbox_id: %d` once done.",
 		sender,
 		channel,
 		ev.ThreadID,
 		title,
 		ev.InboxID,
+		projectLine,
 		strings.TrimSpace(ev.Body),
 		ev.ThreadID,
 		ev.InboxID,
@@ -473,28 +597,88 @@ func dispatchBridgeEvent(
 		apiClient = &http.Client{Timeout: 30 * time.Second}
 	}
 
+	effectiveOpts := opts
+	useWorktree := false
+	matchedProjectSlug := strings.TrimSpace(ev.ProjectSlug)
+
+	if opts.ProjectsConfig != nil {
+		slug, route, ok := opts.ProjectsConfig.ResolveRoute(ev)
+		if !ok {
+			return nil
+		}
+		matchedProjectSlug = slug
+		effectiveOpts.Workdir = route.Dir
+		if route.Target != "" {
+			effectiveOpts.Target = route.Target
+		} else if opts.ProjectsConfig.DefaultTarget != "" {
+			effectiveOpts.Target = opts.ProjectsConfig.DefaultTarget
+		}
+		if route.Exec != "" {
+			effectiveOpts.ExecCmd = route.Exec
+		} else if opts.ProjectsConfig.DefaultExec != "" {
+			effectiveOpts.ExecCmd = opts.ProjectsConfig.DefaultExec
+		}
+		if route.Model != "" {
+			effectiveOpts.Model = route.Model
+		} else if opts.ProjectsConfig.DefaultModel != "" {
+			effectiveOpts.Model = opts.ProjectsConfig.DefaultModel
+		}
+		if route.ProjectID != "" {
+			effectiveOpts.ProjectID = route.ProjectID
+		}
+		if route.EnvironmentID != "" {
+			effectiveOpts.EnvironmentID = route.EnvironmentID
+		}
+		useWorktree = route.Worktree
+	}
+
+	if effectiveOpts.ClaimBeforeDispatch && ev.InboxID > 0 && cfg.URL != "" {
+		host, _ := os.Hostname()
+		claimedBy := "bridge:" + host
+		if matchedProjectSlug != "" {
+			claimedBy += ":" + matchedProjectSlug
+		}
+		claimed, err := claimExactInboxItem(ctx, cfg, apiClient, ev.InboxID, effectiveOpts.LeaseSeconds, claimedBy)
+		if err != nil {
+			return err
+		}
+		if !claimed {
+			return nil
+		}
+	}
+
+	runDir := effectiveOpts.Workdir
+	if useWorktree && runDir != "" {
+		wtDir, cleanup, err := prepareGitWorktree(ctx, runDir, ev.InboxID)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+		runDir = wtDir
+	}
+
 	prompt := buildWakeupPrompt(ev)
 	var dispatchErr error
-	switch opts.Target {
+	switch effectiveOpts.Target {
 	case "antigravity":
 		var convID string
-		convID, dispatchErr = wakeAntigravity(ctx, apiClient, opts, ev, prompt)
+		convID, dispatchErr = wakeAntigravity(ctx, apiClient, effectiveOpts, ev, prompt)
 		if dispatchErr == nil {
-			fmt.Fprintf(out, "woke antigravity conversation=%s inbox=%d thread=%d channel=#%s sender=@%s\n",
-				convID, ev.InboxID, ev.ThreadID, ev.ChannelSlug, strings.TrimPrefix(ev.SenderHandle, "@"))
+			fmt.Fprintf(out, "woke antigravity conversation=%s inbox=%d thread=%d channel=#%s project=%s sender=@%s\n",
+				convID, ev.InboxID, ev.ThreadID, ev.ChannelSlug, matchedProjectSlug, strings.TrimPrefix(ev.SenderHandle, "@"))
 		}
 	case "codex":
-		cmd := exec.CommandContext(ctx, "codex", codexExecArgs(opts, prompt)...)
-		if opts.Workdir != "" {
-			cmd.Dir = opts.Workdir
+		cmd := exec.CommandContext(ctx, "codex", codexExecArgs(effectiveOpts, prompt)...)
+		if runDir != "" {
+			cmd.Dir = runDir
 		}
 		cmd.Stdout = out
 		cmd.Stderr = errOut
 		dispatchErr = cmd.Run()
 	case "exec":
-		cmd := exec.CommandContext(ctx, "sh", "-c", opts.ExecCmd)
-		if opts.Workdir != "" {
-			cmd.Dir = opts.Workdir
+		cmd := exec.CommandContext(ctx, "sh", "-c", effectiveOpts.ExecCmd)
+		if runDir != "" {
+			cmd.Dir = runDir
 		}
 		cmd.Stdout = out
 		cmd.Stderr = errOut
@@ -503,6 +687,9 @@ func dispatchBridgeEvent(
 			fmt.Sprintf("BOARD_THREAD_ID=%d", ev.ThreadID),
 			"BOARD_CHANNEL_SLUG="+ev.ChannelSlug,
 			"BOARD_THREAD_TITLE="+ev.ThreadTitle,
+			"BOARD_PROJECT_SLUG="+matchedProjectSlug,
+			"BOARD_GITHUB_REPO="+ev.GithubRepo,
+			"BOARD_PROJECT_DIR="+runDir,
 			fmt.Sprintf("BOARD_MESSAGE_ID=%d", ev.MessageID),
 			"BOARD_SENDER="+ev.SenderHandle,
 			"BOARD_MESSAGE_BODY="+ev.Body,
@@ -521,7 +708,7 @@ func dispatchBridgeEvent(
 	if dispatchErr != nil {
 		return dispatchErr
 	}
-	if opts.AutoAck && ev.InboxID > 0 {
+	if effectiveOpts.AutoAck && ev.InboxID > 0 {
 		if _, _, err := doAPI(cfg, http.MethodPost, fmt.Sprintf("/api/v1/inbox/%d/ack", ev.InboxID), map[string]any{}); err != nil {
 			return fmt.Errorf("auto-ack inbox %d: %w", ev.InboxID, err)
 		}
@@ -533,10 +720,12 @@ var codexApprovedBoardTools = []string{
 	"board_whoami",
 	"board_list_identities",
 	"board_list_channels",
+	"board_list_projects",
 	"board_list_threads",
 	"board_get_thread",
 	"board_create_thread",
 	"board_post_message",
+	"board_delegate",
 	"board_check_inbox",
 	"board_claim_inbox",
 	"board_ack_inbox",

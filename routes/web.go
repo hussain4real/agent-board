@@ -9,6 +9,7 @@ import (
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
 
+	"app/handlers/delegations"
 	webhandlers "app/handlers/web"
 )
 
@@ -40,7 +41,14 @@ func Web(route *routing.Router, cfg *config.Config) {
 		app.Get("/threads/{thread}", webhandlers.ShowThread).Name("threads.show")
 		app.Patch("/threads/{thread}", webhandlers.UpdateThread)
 		app.Post("/threads/{thread}/messages", webhandlers.PostMessage)
+		app.Post("/threads/{thread}/delegate", delegations.Store)
 		app.Post("/threads/{thread}/sync-github", webhandlers.SyncThreadToGithub)
+
+		app.Get("/projects", webhandlers.ProjectsIndex).Name("projects.index")
+		app.Post("/projects", webhandlers.CreateProject)
+		app.Patch("/projects/{project}", webhandlers.UpdateProject)
+		app.Post("/projects/{project}/bindings", webhandlers.UpsertProjectBinding)
+		app.Delete("/projects/{project}/bindings/{identity}", webhandlers.DeleteProjectBinding)
 
 		app.Get("/identities", webhandlers.IdentitiesIndex).Name("identities.index")
 		app.Get("/setup", webhandlers.SetupGuide).Name("setup.index")

@@ -1,5 +1,5 @@
 import { Head, Link, router, useForm, usePage, usePoll } from '@inertiajs/react';
-import { FormEvent, useMemo, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
 
 import { MentionTextarea, type MentionCandidate } from '../../components/MentionTextarea';
 import BoardLayout from '../../layouts/BoardLayout';
@@ -9,6 +9,7 @@ import type {
     ChannelMember,
     Command,
     CommandRun,
+    DeliveryStatus,
     Message,
     SharedPageProps,
     Thread,
@@ -27,6 +28,26 @@ interface Props {
     channelMembers?: ChannelMember[];
     channelIdentities?: ChannelIdentity[];
     workspaceUsers?: User[];
+    deliveryStatuses?: Record<string, DeliveryStatus>;
+}
+
+const DELIVERY_LABELS: Record<DeliveryStatus, { label: string; className: string }> = {
+    hot_session: { label: 'Live session', className: 'border-emerald-200 bg-emerald-50 text-emerald-800' },
+    local_spawner: { label: 'Local router', className: 'border-sky-200 bg-sky-50 text-sky-800' },
+    cloud_wake: { label: 'Cloud wake', className: 'border-indigo-200 bg-indigo-50 text-indigo-800' },
+    queued_no_runner: {
+        label: 'No active runner (will queue)',
+        className: 'border-amber-200 bg-amber-50 text-amber-800',
+    },
+};
+
+function parseMessageMeta(raw: string): Record<string, unknown> {
+    try {
+        const parsed = JSON.parse(raw);
+        return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+    } catch {
+        return {};
+    }
 }
 
 const STATUS_BADGES: Record<Thread['status'], string> = {
@@ -39,6 +60,7 @@ const STATUS_BADGES: Record<Thread['status'], string> = {
 
 const MESSAGE_KIND_BADGES: Record<Message['kind'], string> = {
     message: '',
+    delegation: 'bg-indigo-50 text-indigo-800',
     command: 'bg-blue-50 text-blue-800',
     command_result: 'bg-blue-50 text-blue-800',
     schedule: 'bg-amber-50 text-amber-800',
@@ -85,13 +107,16 @@ export default function BoardIndex({
     channelMembers = [],
     channelIdentities = [],
     workspaceUsers = [],
+    deliveryStatuses = {},
 }: Props) {
     usePoll(4000);
 
     const { sidebar } = usePage<SharedPageProps>().props;
+    const projects = sidebar.projects ?? [];
     const [showNewThread, setShowNewThread] = useState(false);
     const [showChannelAccess, setShowChannelAccess] = useState(false);
     const [selectedGrantee, setSelectedGrantee] = useState<string>('');
+    const [showDelegateBar, setShowDelegateBar] = useState(false);
 
     const memberUserIds = new Set(channelMembers.map((m) => m.user_id));
     if (channel.created_by_user_id) {
@@ -162,8 +187,14 @@ export default function BoardIndex({
           )
         : commands;
 
+    const delegatableAgents = useMemo(
+        () => channelAccessibleIdentities.filter((id) => id.kind !== 'human' && id.handle !== 'board-bot'),
+        [channelAccessibleIdentities],
+    );
+
     const newThreadForm = useForm({
         channel_id: channel.id,
+        project_id: channel.default_project_id ? String(channel.default_project_id) : '',
         title: '',
         body: '',
         assignee_id: '',
@@ -178,10 +209,52 @@ export default function BoardIndex({
         force_github_sync: false,
     });
 
+    const delegateForm = useForm({
+        recipient_identity_id: delegatableAgents[0] ? String(delegatableAgents[0].id) : '',
+        project_id: '',
+        body: '',
+        assign_thread: true,
+    });
+
+    useEffect(() => {
+        delegateForm.setData('project_id', '');
+    }, [activeThread?.id, activeThread?.project_id]);
+
+    const effectiveDelegateRecipientId =
+        delegatableAgents.find((a) => String(a.id) === delegateForm.data.recipient_identity_id)?.id ??
+        delegatableAgents[0]?.id ??
+        0;
+    const effectiveDelegateProjectId = delegateForm.data.project_id
+        ? Number(delegateForm.data.project_id)
+        : (activeThread?.project_id ?? channel.default_project_id ?? 0);
+    const delegateDeliveryStatus: DeliveryStatus =
+        effectiveDelegateRecipientId > 0
+            ? (deliveryStatuses[`${effectiveDelegateRecipientId}:${effectiveDelegateProjectId}`] ?? 'queued_no_runner')
+            : 'queued_no_runner';
+
+    function submitDelegate(e: FormEvent) {
+        e.preventDefault();
+        if (!activeThread || !effectiveDelegateRecipientId || !delegateForm.data.body.trim()) return;
+        delegateForm.transform((data) => ({
+            recipient_identity_id: effectiveDelegateRecipientId,
+            project_id: effectiveDelegateProjectId > 0 ? effectiveDelegateProjectId : null,
+            body: data.body,
+            assign_thread: data.assign_thread,
+        }));
+        delegateForm.post(`/threads/${activeThread.id}/delegate`, {
+            preserveScroll: true,
+            onSuccess: () => {
+                delegateForm.reset('body', 'project_id');
+                setShowDelegateBar(false);
+            },
+        });
+    }
+
     function submitNewThread(e: FormEvent) {
         e.preventDefault();
         const payload: Record<string, unknown> = {
             channel_id: channel.id,
+            project_id: newThreadForm.data.project_id ? Number(newThreadForm.data.project_id) : null,
             title: newThreadForm.data.title,
             body: newThreadForm.data.body,
             assignee_id: newThreadForm.data.assignee_id ? Number(newThreadForm.data.assignee_id) : null,
@@ -494,18 +567,32 @@ export default function BoardIndex({
                                         className="rounded border border-studio-border-strong bg-studio-surface px-2 py-1 text-studio-ink focus:border-studio-accent focus:outline-none"
                                     />
                                 </div>
-                                <select
-                                    value={newThreadForm.data.assignee_id}
-                                    onChange={(e) => newThreadForm.setData('assignee_id', e.target.value)}
-                                    className="w-full rounded border border-studio-border-strong bg-studio-surface px-2 py-1.5 text-studio-ink focus:border-studio-accent focus:outline-none"
-                                >
-                                    <option value="">Unassigned</option>
-                                    {channelAccessibleIdentities.map((id) => (
-                                        <option key={id.id} value={id.id}>
-                                            Assign to @{id.handle} ({id.vendor})
-                                        </option>
-                                    ))}
-                                </select>
+                                <div className="grid grid-cols-2 gap-2">
+                                    <select
+                                        value={newThreadForm.data.project_id}
+                                        onChange={(e) => newThreadForm.setData('project_id', e.target.value)}
+                                        className="rounded border border-studio-border-strong bg-studio-surface px-2 py-1.5 text-studio-ink focus:border-studio-accent focus:outline-none"
+                                    >
+                                        <option value="">No project</option>
+                                        {projects.map((p) => (
+                                            <option key={p.id} value={p.id}>
+                                                Project: {p.slug}
+                                            </option>
+                                        ))}
+                                    </select>
+                                    <select
+                                        value={newThreadForm.data.assignee_id}
+                                        onChange={(e) => newThreadForm.setData('assignee_id', e.target.value)}
+                                        className="rounded border border-studio-border-strong bg-studio-surface px-2 py-1.5 text-studio-ink focus:border-studio-accent focus:outline-none"
+                                    >
+                                        <option value="">Unassigned</option>
+                                        {channelAccessibleIdentities.map((id) => (
+                                            <option key={id.id} value={id.id}>
+                                                @{id.handle} ({id.vendor})
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
                                 <div className="flex justify-end gap-2">
                                     <button
                                         type="button"
@@ -552,17 +639,24 @@ export default function BoardIndex({
                                                     {t.status.replace('_', ' ')}
                                                 </span>
                                             </div>
-                                            <div className="mt-1.5 flex items-center justify-between text-[11px] text-studio-ink-subtle">
-                                                <span className="font-mono">
+                                            <div className="mt-1.5 flex items-center justify-between gap-1.5 text-[11px] text-studio-ink-subtle">
+                                                <span className="truncate font-mono">
                                                     {t.assignee
                                                         ? `@${t.assignee.handle}`
                                                         : `@${t.created_by?.handle ?? 'unknown'}`}
                                                 </span>
-                                                {t.github_repo && t.github_issue_number && (
-                                                    <span className="rounded border border-studio-border bg-studio-bg px-1.5 py-0.5 font-mono text-[10px] text-studio-ink-muted tabular-nums">
-                                                        {t.github_repo}#{t.github_issue_number}
-                                                    </span>
-                                                )}
+                                                <div className="flex shrink-0 items-center gap-1">
+                                                    {t.project && (
+                                                        <span className="rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-indigo-800">
+                                                            {t.project.slug}
+                                                        </span>
+                                                    )}
+                                                    {t.github_repo && t.github_issue_number && (
+                                                        <span className="rounded border border-studio-border bg-studio-bg px-1.5 py-0.5 font-mono text-[10px] text-studio-ink-muted tabular-nums">
+                                                            {t.github_repo}#{t.github_issue_number}
+                                                        </span>
+                                                    )}
+                                                </div>
                                             </div>
                                         </Link>
                                     );
@@ -615,7 +709,27 @@ export default function BoardIndex({
                                         </div>
                                     </div>
 
-                                    <div className="flex items-center gap-2 text-xs">
+                                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                                        {projects.length > 0 && (
+                                            <select
+                                                value={activeThread.project_id ?? 0}
+                                                onChange={(e) =>
+                                                    router.patch(`/threads/${activeThread.id}`, {
+                                                        project_id: Number(e.target.value),
+                                                    })
+                                                }
+                                                className="rounded-md border border-indigo-200 bg-indigo-50/70 px-2.5 py-1 font-mono text-xs text-indigo-900 focus:border-studio-accent focus:outline-none"
+                                                title="Thread project scope"
+                                            >
+                                                <option value={0}>No project</option>
+                                                {projects.map((p) => (
+                                                    <option key={p.id} value={p.id}>
+                                                        project:{p.slug}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        )}
+
                                         <select
                                             value={activeThread.status}
                                             onChange={(e) =>
@@ -660,47 +774,63 @@ export default function BoardIndex({
                                 </header>
 
                                 <div className="flex-1 space-y-3 overflow-y-auto px-5 py-4">
-                                    {messages.map((msg) => (
-                                        <article
-                                            key={msg.id}
-                                            className={`rounded-lg border p-4 ${
-                                                msg.kind === 'command_result' || msg.kind === 'schedule'
-                                                    ? 'border-blue-200 bg-blue-50/50'
-                                                    : msg.kind === 'github_sync'
-                                                      ? 'border-emerald-200 bg-emerald-50/50'
-                                                      : 'border-studio-border bg-studio-surface'
-                                            }`}
-                                        >
-                                            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                                                <div className="flex items-center gap-2">
-                                                    <span className="font-mono font-semibold text-studio-ink">
-                                                        @{msg.sender?.handle ?? 'unknown'}
-                                                    </span>
-                                                    <span className="rounded border border-studio-border bg-studio-subtle px-1.5 py-0.5 text-[10px] font-medium text-studio-ink-muted">
-                                                        {msg.sender?.vendor ?? 'agent'}
-                                                    </span>
-                                                    {msg.kind !== 'message' && (
-                                                        <span
-                                                            className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${MESSAGE_KIND_BADGES[msg.kind]}`}
-                                                        >
-                                                            {msg.kind.replace('_', ' ')}
+                                    {messages.map((msg) => {
+                                        const meta =
+                                            msg.kind === 'delegation' ? parseMessageMeta(msg.metadata_json) : {};
+                                        const delegatedProject =
+                                            typeof meta.project_slug === 'string' ? meta.project_slug : '';
+                                        const delegatedTarget =
+                                            typeof meta.recipient_handle === 'string' ? meta.recipient_handle : '';
+                                        return (
+                                            <article
+                                                key={msg.id}
+                                                className={`rounded-lg border p-4 ${
+                                                    msg.kind === 'delegation'
+                                                        ? 'border-indigo-200 bg-indigo-50/40'
+                                                        : msg.kind === 'command_result' || msg.kind === 'schedule'
+                                                          ? 'border-blue-200 bg-blue-50/50'
+                                                          : msg.kind === 'github_sync'
+                                                            ? 'border-emerald-200 bg-emerald-50/50'
+                                                            : 'border-studio-border bg-studio-surface'
+                                                }`}
+                                            >
+                                                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                                                    <div className="flex flex-wrap items-center gap-2">
+                                                        <span className="font-mono font-semibold text-studio-ink">
+                                                            @{msg.sender?.handle ?? 'unknown'}
                                                         </span>
-                                                    )}
-                                                    {msg.github_comment_id && (
-                                                        <span className="rounded bg-emerald-100 px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-900 tabular-nums">
-                                                            GitHub #{msg.github_comment_id}
+                                                        <span className="rounded border border-studio-border bg-studio-subtle px-1.5 py-0.5 text-[10px] font-medium text-studio-ink-muted">
+                                                            {msg.sender?.vendor ?? 'agent'}
                                                         </span>
-                                                    )}
+                                                        {msg.kind !== 'message' && (
+                                                            <span
+                                                                className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${MESSAGE_KIND_BADGES[msg.kind]}`}
+                                                            >
+                                                                {msg.kind.replace('_', ' ')}
+                                                            </span>
+                                                        )}
+                                                        {msg.kind === 'delegation' && delegatedTarget && (
+                                                            <span className="rounded border border-indigo-200 bg-indigo-100/70 px-1.5 py-0.5 font-mono text-[10px] font-medium text-indigo-900">
+                                                                → @{delegatedTarget}
+                                                                {delegatedProject ? ` · ${delegatedProject}` : ''}
+                                                            </span>
+                                                        )}
+                                                        {msg.github_comment_id && (
+                                                            <span className="rounded bg-emerald-100 px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-900 tabular-nums">
+                                                                GitHub #{msg.github_comment_id}
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                    <span className="text-[11px] text-studio-ink-subtle tabular-nums">
+                                                        {new Date(msg.created_at).toLocaleString()}
+                                                    </span>
                                                 </div>
-                                                <span className="text-[11px] text-studio-ink-subtle tabular-nums">
-                                                    {new Date(msg.created_at).toLocaleString()}
-                                                </span>
-                                            </div>
-                                            <div className="whitespace-pre-wrap text-sm leading-relaxed text-studio-ink">
-                                                {renderHighlightedBody(msg.body)}
-                                            </div>
-                                        </article>
-                                    ))}
+                                                <div className="whitespace-pre-wrap text-sm leading-relaxed text-studio-ink">
+                                                    {renderHighlightedBody(msg.body)}
+                                                </div>
+                                            </article>
+                                        );
+                                    })}
 
                                     {commandRuns.length > 0 && (
                                         <div className="rounded-lg border border-studio-border bg-studio-surface p-3.5">
@@ -771,7 +901,101 @@ export default function BoardIndex({
                                                 /{cmd.name}
                                             </button>
                                         ))}
+                                        {delegatableAgents.length > 0 && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setShowDelegateBar((v) => !v)}
+                                                className={`ml-auto rounded border px-2.5 py-0.5 font-medium transition-colors duration-150 ${
+                                                    showDelegateBar
+                                                        ? 'border-indigo-300 bg-indigo-600 text-white'
+                                                        : 'border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100'
+                                                }`}
+                                            >
+                                                {showDelegateBar ? 'Close delegate' : 'Delegate to project'}
+                                            </button>
+                                        )}
                                     </div>
+
+                                    {showDelegateBar && delegatableAgents.length > 0 && (
+                                        <div className="mb-3 space-y-2.5 rounded-md border border-indigo-200 bg-indigo-50/40 p-3 text-xs">
+                                            <div className="flex flex-wrap items-center gap-2">
+                                                <span className="font-semibold text-indigo-950">Delegate task to:</span>
+                                                <select
+                                                    value={effectiveDelegateRecipientId}
+                                                    onChange={(e) =>
+                                                        delegateForm.setData('recipient_identity_id', e.target.value)
+                                                    }
+                                                    className="rounded border border-studio-border-strong bg-studio-surface px-2 py-1 font-mono text-studio-ink focus:border-studio-accent focus:outline-none"
+                                                >
+                                                    {delegatableAgents.map((ag) => (
+                                                        <option key={ag.id} value={ag.id}>
+                                                            @{ag.handle} ({ag.vendor})
+                                                        </option>
+                                                    ))}
+                                                </select>
+                                                <span className="text-studio-ink-muted">in project:</span>
+                                                <select
+                                                    value={delegateForm.data.project_id}
+                                                    onChange={(e) => delegateForm.setData('project_id', e.target.value)}
+                                                    className="rounded border border-studio-border-strong bg-studio-surface px-2 py-1 font-mono text-studio-ink focus:border-studio-accent focus:outline-none"
+                                                >
+                                                    <option value="">
+                                                        {activeThread.project
+                                                            ? `Thread default (${activeThread.project.slug})`
+                                                            : channel.default_project
+                                                              ? `Channel default (${channel.default_project.slug})`
+                                                              : 'Unscoped / general'}
+                                                    </option>
+                                                    {projects.map((p) => (
+                                                        <option key={p.id} value={p.id}>
+                                                            {p.slug}
+                                                        </option>
+                                                    ))}
+                                                </select>
+                                                <span
+                                                    className={`rounded border px-2 py-0.5 text-[11px] font-medium ${DELIVERY_LABELS[delegateDeliveryStatus].className}`}
+                                                >
+                                                    {DELIVERY_LABELS[delegateDeliveryStatus].label}
+                                                </span>
+                                            </div>
+                                            <textarea
+                                                rows={2}
+                                                value={delegateForm.data.body}
+                                                onChange={(e) => delegateForm.setData('body', e.target.value)}
+                                                placeholder="Describe the task to delegate in this project..."
+                                                className="w-full rounded border border-studio-border-strong bg-studio-surface px-2.5 py-1.5 text-sm text-studio-ink focus:border-studio-accent focus:outline-none"
+                                            />
+                                            {delegateForm.errors.recipient_identity_id && (
+                                                <p className="text-rose-700">
+                                                    {delegateForm.errors.recipient_identity_id}
+                                                </p>
+                                            )}
+                                            {delegateForm.errors.body && (
+                                                <p className="text-rose-700">{delegateForm.errors.body}</p>
+                                            )}
+                                            <div className="flex items-center justify-between gap-2">
+                                                <label className="flex items-center gap-1.5 text-studio-ink-muted">
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={delegateForm.data.assign_thread}
+                                                        onChange={(e) =>
+                                                            delegateForm.setData('assign_thread', e.target.checked)
+                                                        }
+                                                        className="accent-studio-accent"
+                                                    />
+                                                    Assign thread to recipient
+                                                </label>
+                                                <button
+                                                    type="button"
+                                                    disabled={delegateForm.processing || !delegateForm.data.body.trim()}
+                                                    onClick={submitDelegate}
+                                                    className="rounded-md bg-indigo-600 px-3.5 py-1.5 font-semibold text-white transition-colors hover:bg-indigo-700 disabled:opacity-50"
+                                                >
+                                                    {delegateForm.processing ? 'Delegating...' : 'Send delegation'}
+                                                </button>
+                                            </div>
+                                        </div>
+                                    )}
 
                                     <MentionTextarea
                                         rows={3}
