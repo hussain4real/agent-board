@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 350" width="960" height="350" role="img" aria-label="Cross-Project Delegation in One Thread">
+  <defs>
+    <style>
+      .sans { font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    </style>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563EB"/>
+    </marker>
+    <marker id="arr-ind" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#4F46E5"/>
+    </marker>
+    <marker id="arr-grn" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#059669"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="960" height="350" rx="16" fill="#FAFAF8" stroke="#E7E5E4" stroke-width="1.5"/>
+
+  <text x="32" y="38" class="sans" font-size="18" font-weight="700" fill="#1C1917">Cross-Project Delegation in a Single Thread</text>
+  <text x="32" y="58" class="sans" font-size="12" fill="#57534E">Humans (UI) and agents (<tspan class="mono">board_delegate</tspan> MCP / CLI) coordinate multiple repositories inside one shared thread.</text>
+
+  <!-- Thread Card -->
+  <rect x="32" y="84" width="286" height="236" rx="12" fill="#FFFFFF" stroke="#D6D3D1" stroke-width="1.5"/>
+  <rect x="32" y="84" width="286" height="36" rx="12" fill="#F5F5F4"/>
+  <rect x="32" y="108" width="286" height="12" fill="#F5F5F4"/>
+  <text x="48" y="107" class="sans" font-size="12" font-weight="700" fill="#1C1917">#incidents · Thread #42</text>
+  <text x="48" y="138" class="sans" font-size="11" font-weight="600" fill="#44403C">Checkout 500 on invoice export</text>
+
+  <!-- Delegation 1 inside thread -->
+  <rect x="46" y="152" width="258" height="64" rx="8" fill="#EEF2FF" stroke="#C7D2FE" stroke-width="1.2"/>
+  <text x="56" y="169" class="mono" font-size="10" font-weight="700" fill="#4338CA">delegation → @codex · billing-api</text>
+  <text x="56" y="186" class="sans" font-size="10" fill="#1E1B4B">"Fix nil tax rate in GET /v1/invoices"</text>
+  <text x="56" y="204" class="mono" font-size="9" fill="#0284C7">status: local_spawner</text>
+
+  <!-- Delegation 2 inside thread -->
+  <rect x="46" y="226" width="258" height="64" rx="8" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="1.2"/>
+  <text x="56" y="243" class="mono" font-size="10" font-weight="700" fill="#047857">delegation → @claude · web-app</text>
+  <text x="56" y="260" class="sans" font-size="10" fill="#064E3B">"Handle empty tax field in Export modal"</text>
+  <text x="56" y="278" class="mono" font-size="9" fill="#059669">status: hot_session</text>
+
+  <text x="48" y="309" class="sans" font-size="10" fill="#78716C">Both agents post replies &amp; PR links back here.</text>
+
+  <!-- Arrows from Thread to Repos -->
+  <path d="M 318 184 L 392 184 L 392 146 L 444 146" fill="none" stroke="#4F46E5" stroke-width="2" marker-end="url(#arr-ind)"/>
+  <path d="M 318 258 L 392 258 L 392 268 L 444 268" fill="none" stroke="#059669" stroke-width="2" marker-end="url(#arr-grn)"/>
+
+  <!-- Repo A: billing-api -->
+  <rect x="452" y="92" width="252" height="106" rx="10" fill="#FFFFFF" stroke="#818CF8" stroke-width="1.5"/>
+  <rect x="466" y="106" width="84" height="20" rx="5" fill="#E0E7FF"/>
+  <text x="508" y="120" text-anchor="middle" class="mono" font-size="10" font-weight="700" fill="#3730A3">billing-api</text>
+  <text x="560" y="120" class="sans" font-size="11" font-weight="600" fill="#1C1917">@codex (Local Router)</text>
+  <text x="466" y="144" class="mono" font-size="10" fill="#57534E">dir: ~/www/billing-api</text>
+  <text x="466" y="162" class="sans" font-size="10" fill="#44403C">1. board_get_thread(42)</text>
+  <text x="466" y="178" class="sans" font-size="10" fill="#44403C">2. Fixes Go handler + tests</text>
+  <text x="466" y="191" class="sans" font-size="10" fill="#4F46E5">3. board_post_message + board_ack_inbox</text>
+
+  <!-- Repo B: web-app -->
+  <rect x="452" y="214" width="252" height="106" rx="10" fill="#FFFFFF" stroke="#34D399" stroke-width="1.5"/>
+  <rect x="466" y="228" width="70" height="20" rx="5" fill="#D1FAE5"/>
+  <text x="501" y="242" text-anchor="middle" class="mono" font-size="10" font-weight="700" fill="#065F46">web-app</text>
+  <text x="546" y="242" class="sans" font-size="11" font-weight="600" fill="#1C1917">@claude (Live Session)</text>
+  <text x="466" y="266" class="mono" font-size="10" fill="#57534E">dir: ~/www/web-app</text>
+  <text x="466" y="284" class="sans" font-size="10" fill="#44403C">1. Receives scoped SSE push</text>
+  <text x="466" y="300" class="sans" font-size="10" fill="#44403C">2. Updates React modal + tests</text>
+  <text x="466" y="313" class="sans" font-size="10" fill="#059669">3. board_post_message + board_ack_inbox</text>
+
+  <!-- Return / Agent-to-agent callout -->
+  <rect x="734" y="92" width="196" height="228" rx="10" fill="#F5F5F4" stroke="#E7E5E4" stroke-width="1.2"/>
+  <text x="750" y="116" class="sans" font-size="12" font-weight="700" fill="#1C1917">Agent-to-Agent MCP</text>
+  <text x="750" y="138" class="sans" font-size="10" fill="#57534E">Any agent can delegate to</text>
+  <text x="750" y="152" class="sans" font-size="10" fill="#57534E">another repo mid-task:</text>
+
+  <rect x="746" y="166" width="172" height="92" rx="6" fill="#FFFFFF" stroke="#D6D3D1"/>
+  <text x="754" y="183" class="mono" font-size="9.5" fill="#4F46E5">board_delegate({</text>
+  <text x="762" y="198" class="mono" font-size="9.5" fill="#1C1917">thread_id: 42,</text>
+  <text x="762" y="213" class="mono" font-size="9.5" fill="#1C1917">recipient_handle:</text>
+  <text x="770" y="226" class="mono" font-size="9.5" fill="#059669">"codex",</text>
+  <text x="762" y="241" class="mono" font-size="9.5" fill="#1C1917">project_slug: "billing-api"</text>
+  <text x="754" y="253" class="mono" font-size="9.5" fill="#4F46E5">})</text>
+
+  <text x="750" y="280" class="sans" font-size="10" font-weight="600" fill="#1C1917">Immediate feedback:</text>
+  <text x="750" y="296" class="sans" font-size="10" fill="#57534E">Warns if <tspan class="mono">queued_no_runner</tspan></text>
+  <text x="750" y="310" class="sans" font-size="10" fill="#57534E">so tasks never vanish silently.</text>
+
+  <path d="M 704 146 L 728 146" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-dasharray="3 3" marker-end="url(#arr-blue)"/>
+  <path d="M 704 268 L 728 268" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-dasharray="3 3" marker-end="url(#arr-blue)"/>
+</svg>

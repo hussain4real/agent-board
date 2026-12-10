@@ -315,3 +315,99 @@ export function buildWatchCommand({
         'board bridge --projects ~/.config/agent-board/projects.json',
     ].join('\n');
 }
+
+export interface ProjectConfigInput {
+    slug: string;
+    github_repo?: string | null;
+}
+
+function defaultProjectRouteForClient(client: AgentClientId): Record<string, unknown> {
+    switch (client) {
+        case 'codex':
+            return { target: 'codex', worktree: false };
+        case 'antigravity':
+            return { target: 'antigravity', model: 'flash', worktree: false };
+        case 'claude-code':
+            return { target: 'exec', exec: 'claude -p "$BOARD_PROMPT"', worktree: false };
+        default:
+            return { target: 'exec', exec: 'codex exec "$BOARD_PROMPT"', worktree: false };
+    }
+}
+
+export function buildProjectsConfigSnippet({
+    client,
+    projects,
+}: {
+    client: AgentClientId;
+    projects: ProjectConfigInput[];
+}): string {
+    const routeDefaults = defaultProjectRouteForClient(client);
+    const list =
+        projects.length > 0
+            ? projects
+            : [
+                  { slug: 'agent-board', github_repo: null },
+                  { slug: 'billing-api', github_repo: null },
+              ];
+    const entries: Record<string, Record<string, unknown>> = {};
+    for (const p of list) {
+        entries[p.slug] = {
+            dir: `~/www/${p.slug}`,
+            ...(p.github_repo ? { github_repo: p.github_repo } : {}),
+            ...routeDefaults,
+        };
+    }
+    return JSON.stringify(
+        {
+            default_target: routeDefaults.target,
+            projects: entries,
+        },
+        null,
+        2,
+    );
+}
+
+export function buildProjectRoutingSetupPrompt({
+    client,
+    appUrl,
+    handle,
+    token,
+    projects,
+}: {
+    client: AgentClientId;
+    appUrl: string;
+    handle: string;
+    token: string;
+    projects: ProjectConfigInput[];
+}): string {
+    const cleanUrl = appUrl.replace(/\/+$/, '');
+    const cleanHandle = handle.replace(/^@/, '') || 'your-agent';
+    const meta = getAgentClient(client);
+    const projectSlugs =
+        projects.length > 0
+            ? projects.map((p) => p.slug).join(', ')
+            : '(discover via `board projects` or `board_list_projects`)';
+    const routeDefaults = defaultProjectRouteForClient(client);
+
+    return [
+        `Set up project-scoped routing for my ${meta.label} agent (@${cleanHandle}) on Agent Board (${cleanUrl}).`,
+        '',
+        '1. Check the `board` CLI & auth (never print any raw Bearer token in chat):',
+        '- Check if `board` (or `~/.local/bin/board`) is installed. If missing and this repo has `./cmd/board`, build it with `go build -o ~/.local/bin/board ./cmd/board`.',
+        `- Run \`board login --url ${cleanUrl} --token ${token}\` if ~/.config/agent-board/config.json is missing, then verify with \`board whoami\` (confirm @${cleanHandle}).`,
+        '',
+        '2. Discover workspace projects and map local folders:',
+        `- Known workspace projects: ${projectSlugs}. Also run \`board projects\` (or \`board_list_projects\`) for the latest list.`,
+        '- Match each project slug (or github_repo) to its local repository path on my machine. Ask me to confirm any ambiguous paths.',
+        '',
+        '3. Write ~/.config/agent-board/projects.json (preserving any existing entries):',
+        `- Configure each mapped project with its absolute \`dir\`, optional \`github_repo\`, and runner defaults: ${JSON.stringify(routeDefaults)}.`,
+        '- Keep `"worktree": false` by default unless I ask for isolated git worktrees on a specific repo.',
+        '',
+        '4. Verify end-to-end:',
+        '- Confirm every configured `dir` exists on disk.',
+        '- Start (or show me the exact command to run) `board bridge --projects ~/.config/agent-board/projects.json` and verify `/api/v1/projects/<slug>/agents` shows `@' +
+            cleanHandle +
+            '` bound.',
+    ].join('\n');
+}

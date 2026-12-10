@@ -1,4 +1,4 @@
-import { Head, router, useForm, usePage, usePoll } from '@inertiajs/react';
+import { Head, Link, router, useForm, usePage, usePoll } from '@inertiajs/react';
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 
 import { GithubRepoCombobox } from '../../components/GithubRepoCombobox';
@@ -147,14 +147,22 @@ export default function ProjectsIndex({ projects, allIdentities, deliveryStatuse
             <Head title="Projects & Routing - Agent Board" />
             <BoardLayout activeNav="projects">
                 <div className="flex-1 space-y-6 overflow-y-auto p-6">
-                    <div>
-                        <h1 className="text-lg font-semibold tracking-tight text-studio-ink">
-                            Projects &amp; agent routing
-                        </h1>
-                        <p className="mt-0.5 text-xs text-studio-ink-muted">
-                            Scope threads and delegations to specific repositories so one agent identity routes cleanly
-                            to the right local directory or cloud wake webhook.
-                        </p>
+                    <div className="flex flex-wrap items-start justify-between gap-4">
+                        <div>
+                            <h1 className="text-lg font-semibold tracking-tight text-studio-ink">
+                                Projects &amp; agent routing
+                            </h1>
+                            <p className="mt-0.5 text-xs text-studio-ink-muted">
+                                Scope threads and delegations to specific repositories so one agent identity routes
+                                cleanly to the right local directory or cloud wake webhook.
+                            </p>
+                        </div>
+                        <Link
+                            href="/setup#project-routing"
+                            className="shrink-0 rounded-md border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-medium text-indigo-800 transition-colors hover:bg-indigo-100"
+                        >
+                            Visual setup guide →
+                        </Link>
                     </div>
 
                     <div className="grid gap-6 lg:grid-cols-2">
