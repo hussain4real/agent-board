@@ -47,10 +47,12 @@ func ServeStream(
 		return nil
 	}
 
-	var lastSentID int64
+	sent := make(map[int64]struct{}, len(catchUp))
 	emit := func(ev InboxPushEvent) bool {
-		if ev.InboxID <= lastSentID {
-			return true
+		if ev.InboxID > 0 {
+			if _, alreadySent := sent[ev.InboxID]; alreadySent {
+				return true
+			}
 		}
 		eventName, payload, err := encode(ev)
 		if err != nil {
@@ -59,7 +61,9 @@ func ServeStream(
 		if _, err := fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", ev.InboxID, eventName, payload); err != nil {
 			return false
 		}
-		lastSentID = ev.InboxID
+		if ev.InboxID > 0 {
+			sent[ev.InboxID] = struct{}{}
+		}
 		return true
 	}
 

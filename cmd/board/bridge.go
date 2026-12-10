@@ -324,6 +324,7 @@ func runSSEBridgeWithQuery(
 	}
 
 	lastID := startAfterID
+	preserveFloor := strings.EqualFold(strings.TrimSpace(extraQuery.Get("mode")), "spawner")
 	processed := make(map[int64]struct{})
 	baseRetry := 2 * time.Second
 	consecutiveFailures := 0
@@ -333,14 +334,19 @@ func runSSEBridgeWithQuery(
 			return nil
 		}
 
+		resumeAfterID := lastID
+		if preserveFloor {
+			resumeAfterID = startAfterID
+		}
+
 		q := url.Values{}
 		for k, vals := range extraQuery {
 			for _, v := range vals {
 				q.Add(k, v)
 			}
 		}
-		if lastID > 0 {
-			q.Set("after_id", strconv.FormatInt(lastID, 10))
+		if resumeAfterID > 0 {
+			q.Set("after_id", strconv.FormatInt(resumeAfterID, 10))
 		}
 		streamURL := cfg.URL + "/api/v1/inbox/stream"
 		if encoded := q.Encode(); encoded != "" {
@@ -354,8 +360,8 @@ func runSSEBridgeWithQuery(
 		req.Header.Set("Authorization", "Bearer "+cfg.Token)
 		req.Header.Set("Accept", "text/event-stream")
 		req.Header.Set("Cache-Control", "no-cache")
-		if lastID > 0 {
-			req.Header.Set("Last-Event-ID", strconv.FormatInt(lastID, 10))
+		if resumeAfterID > 0 {
+			req.Header.Set("Last-Event-ID", strconv.FormatInt(resumeAfterID, 10))
 		}
 
 		resp, err := streamClient.Do(req)

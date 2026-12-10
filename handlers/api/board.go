@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/model"
 	"go.laravel.com/validation"
@@ -603,6 +604,20 @@ func StreamInbox(r *web.Request) *web.Response {
 	if err != nil {
 		unsubscribe()
 		return web.Fail(err)
+	}
+	if mode == inboxhub.ModeSpawner {
+		if svcs := services.From(r); svcs != nil && svcs.InboxHub != nil && svcs.WakeGraceDelay > 0 {
+			now := date.Now(r).UTC()
+			ready := make([]inboxhub.InboxPushEvent, 0, len(catchUp))
+			for _, ev := range catchUp {
+				if svcs.InboxHub.HasSubscriber(actor.ID, ev.ProjectID, inboxhub.ModeSession) &&
+					now.Sub(ev.CreatedAt) < svcs.WakeGraceDelay {
+					continue
+				}
+				ready = append(ready, ev)
+			}
+			catchUp = ready
+		}
 	}
 
 	res := web.Stream(func(w io.Writer) error {

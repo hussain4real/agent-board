@@ -493,3 +493,75 @@ func TestGithubSyncAutoLinksMatchingProject(t *testing.T) {
 		t.Fatalf("expected GitHub-synced thread to auto-link project %d, got %v", proj.ID, thread.ProjectID)
 	}
 }
+
+func TestDelayedSpawnerFallbackDeliveredOutOfOrderAfterNewerProjectItem(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{
+		"BOARD_WAKE_GRACE_MS": "60",
+	}))
+	ctx := client.Context()
+	if err := seeders.BoardDefaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	agent, agentToken := createAgentWithToken(t, client, "oo-codex", "codex")
+	sender, senderToken := createAgentWithToken(t, client, "oo-human", "human")
+
+	projA := client.Create(factories.Project, func(p *models.Project) {
+		p.Slug = "oo-alpha"
+		p.Name = "OO Alpha"
+	})
+	projB := client.Create(factories.Project, func(p *models.Project) {
+		p.Slug = "oo-beta"
+		p.Name = "OO Beta"
+	})
+
+	ch, err := model.Query[models.Channel]().WhereEq("slug", "engineering").First(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread := client.Create(factories.Thread, func(th *models.Thread) {
+		th.ChannelID = ch.ID
+		th.Title = "Out of order fallback"
+		th.CreatedByIdentityID = sender.ID
+	})
+
+	// Multi-project spawner listens for both projects; hot session only listens for oo-alpha and ignores it.
+	cancelSpawner, spawnerCh := startAsyncStream(t, client, agentToken, "/api/v1/inbox/stream?projects=oo-alpha,oo-beta&mode=spawner", "")
+	waitForSubscriber(t, ctx, agent.ID)
+
+	_, unsubHot := services.From(ctx).InboxHub.SubscribeWithFilter(agent.ID, inboxhub.SubscriptionFilter{
+		ProjectIDs: map[int64]struct{}{projA.ID: {}},
+		Mode:       inboxhub.ModeSession,
+	})
+	defer unsubHot()
+
+	// Fire A (older ID, enters 60ms grace wait) concurrently with B (newer ID, delivered immediately to spawner).
+	doneA := make(chan struct{})
+	go func() {
+		defer close(doneA)
+		client.WithToken(senderToken).PostJSON(fmt.Sprintf("/api/v1/threads/%d/delegate", thread.ID), map[string]any{
+			"recipient_handle": agent.Handle,
+			"project_slug":     projA.Slug,
+			"body":             "Delayed alpha fallback item",
+		}).AssertCreated()
+	}()
+
+	time.Sleep(15 * time.Millisecond)
+	client.WithToken(senderToken).PostJSON(fmt.Sprintf("/api/v1/threads/%d/delegate", thread.ID), map[string]any{
+		"recipient_handle": agent.Handle,
+		"project_slug":     projB.Slug,
+		"body":             "Immediate beta spawner item",
+	}).AssertCreated()
+
+	<-doneA
+	time.Sleep(30 * time.Millisecond)
+	cancelSpawner()
+	res := <-spawnerCh
+
+	if !strings.Contains(res.Body, "Immediate beta spawner item") {
+		t.Fatalf("expected immediate beta item on spawner stream, got: %s", res.Body)
+	}
+	if !strings.Contains(res.Body, "Delayed alpha fallback item") {
+		t.Fatalf("expected delayed out-of-order alpha fallback item on spawner stream, got: %s", res.Body)
+	}
+}

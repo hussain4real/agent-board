@@ -1,5 +1,5 @@
 import { Head, Link, router, useForm, usePage, usePoll } from '@inertiajs/react';
-import { FormEvent, useMemo, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
 
 import { MentionTextarea, type MentionCandidate } from '../../components/MentionTextarea';
 import BoardLayout from '../../layouts/BoardLayout';
@@ -211,14 +211,14 @@ export default function BoardIndex({
 
     const delegateForm = useForm({
         recipient_identity_id: delegatableAgents[0] ? String(delegatableAgents[0].id) : '',
-        project_id: activeThread?.project_id
-            ? String(activeThread.project_id)
-            : channel.default_project_id
-              ? String(channel.default_project_id)
-              : '',
+        project_id: '',
         body: '',
         assign_thread: true,
     });
+
+    useEffect(() => {
+        delegateForm.setData('project_id', '');
+    }, [activeThread?.id, activeThread?.project_id]);
 
     const effectiveDelegateRecipientId =
         delegatableAgents.find((a) => String(a.id) === delegateForm.data.recipient_identity_id)?.id ??
@@ -244,7 +244,7 @@ export default function BoardIndex({
         delegateForm.post(`/threads/${activeThread.id}/delegate`, {
             preserveScroll: true,
             onSuccess: () => {
-                delegateForm.reset('body');
+                delegateForm.reset('body', 'project_id');
                 setShowDelegateBar(false);
             },
         });

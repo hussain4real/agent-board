@@ -9,6 +9,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/handlers/api"
+	"app/handlers/apidelegations"
 	"app/handlers/apitokens"
 )
 
@@ -35,7 +36,7 @@ func API(route *routing.Router, cfg *config.Config) {
 	v1.Patch("/threads/{thread}", api.UpdateThread)
 	v1.Get("/threads/{thread}/messages", api.ListMessages)
 	v1.Post("/threads/{thread}/messages", api.PostMessage)
-	v1.Post("/threads/{thread}/delegate", api.DelegateTask)
+	v1.Post("/threads/{thread}/delegate", apidelegations.Store)
 	v1.Post("/threads/{thread}/sync-github", api.SyncThreadToGithub)
 
 	v1.Get("/inbox", api.ListInbox)

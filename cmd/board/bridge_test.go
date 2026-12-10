@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -425,5 +426,78 @@ func TestBridgeSpawnerClaimsExactItemAndSkipsConflict(t *testing.T) {
 	defer mu.Unlock()
 	if claimCalls != 2 {
 		t.Fatalf("expected 2 claim calls, got %d", claimCalls)
+	}
+}
+
+func TestSpawnerSSEBridgePreservesFloorAfterIDOnReconnect(t *testing.T) {
+	var (
+		mu       sync.Mutex
+		requests int
+		gotAfter []string
+	)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		requests++
+		attempt := requests
+		gotAfter = append(gotAfter, r.URL.Query().Get("after_id"))
+		mu.Unlock()
+
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		if attempt == 1 {
+			_, _ = fmt.Fprint(w, "retry: 500\n\n")
+			_, _ = fmt.Fprint(w, "id: 102\nevent: inbox.item\ndata: {\"inbox_id\":102,\"project_slug\":\"beta\",\"body\":\"newer beta\"}\n\n")
+			return
+		}
+		_, _ = fmt.Fprint(w, "id: 101\nevent: inbox.item\ndata: {\"inbox_id\":101,\"project_slug\":\"alpha\",\"body\":\"delayed alpha\"}\n\n")
+		_, _ = fmt.Fprint(w, "id: 102\nevent: inbox.item\ndata: {\"inbox_id\":102,\"project_slug\":\"beta\",\"body\":\"newer beta\"}\n\n")
+		if fl, ok := w.(http.Flusher); ok {
+			fl.Flush()
+		}
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	var (
+		evMu sync.Mutex
+		got  []int64
+	)
+	extra := url.Values{"mode": {"spawner"}, "projects": {"alpha,beta"}}
+	done := make(chan error, 1)
+	go func() {
+		done <- runSSEBridgeWithQuery(ctx, Config{URL: srv.URL, Token: "tok"}, 100, extra, srv.Client(), func(_ context.Context, ev bridgePushEvent) error {
+			evMu.Lock()
+			got = append(got, ev.InboxID)
+			n := len(got)
+			evMu.Unlock()
+			if n >= 2 {
+				cancel()
+			}
+			return nil
+		}, io.Discard)
+	}()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("runSSEBridgeWithQuery failed: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		cancel()
+		t.Fatal("timed out waiting for spawner reconnect test")
+	}
+
+	evMu.Lock()
+	defer evMu.Unlock()
+	if len(got) != 2 || got[0] != 102 || got[1] != 101 {
+		t.Fatalf("expected out-of-order recovery [102 101], got %v", got)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(gotAfter) < 2 || gotAfter[0] != "100" || gotAfter[1] != "100" {
+		t.Fatalf("expected spawner reconnect to keep floor after_id=100, got %v", gotAfter)
 	}
 }
