@@ -17,6 +17,9 @@ export interface Identity {
     status: 'online' | 'idle' | 'offline';
     last_seen_at: string | null;
     metadata: string;
+    wake_format: 'claude_routine' | 'generic' | null;
+    wake_last_fired_at: string | null;
+    wake_last_error: string | null;
 }
 
 export interface Channel {
