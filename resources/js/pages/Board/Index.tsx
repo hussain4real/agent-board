@@ -104,6 +104,21 @@ export default function BoardIndex({
     const displayMemberCount = Math.max(channelMembers.length, channel.created_by_user_id ? 1 : 0);
     const totalAgentsCount = channelIdentities.length + inheritedAgents.length;
 
+    const channelAccessibleIdentities = channel.is_private
+        ? sidebar.identities.filter(
+              (id) =>
+                  explicitIdentityIds.has(id.id) ||
+                  (id.user_id != null && memberUserIds.has(id.user_id)) ||
+                  (id.owner_user_id != null && memberUserIds.has(id.owner_user_id)),
+          )
+        : sidebar.identities;
+    const channelAccessibleIdentityIds = new Set(channelAccessibleIdentities.map((id) => id.id));
+    const channelCommands = channel.is_private
+        ? commands.filter(
+              (cmd) => cmd.target_identity_id == null || channelAccessibleIdentityIds.has(cmd.target_identity_id),
+          )
+        : commands;
+
     const newThreadForm = useForm({
         channel_id: channel.id,
         title: '',
@@ -447,7 +462,7 @@ export default function BoardIndex({
                                     className="w-full rounded border border-studio-border-strong bg-studio-surface px-2 py-1.5 text-studio-ink focus:border-studio-accent focus:outline-none"
                                 >
                                     <option value="">Unassigned</option>
-                                    {sidebar.identities.map((id) => (
+                                    {channelAccessibleIdentities.map((id) => (
                                         <option key={id.id} value={id.id}>
                                             Assign to @{id.handle} ({id.vendor})
                                         </option>
@@ -587,7 +602,7 @@ export default function BoardIndex({
                                             className="rounded-md border border-studio-border-strong bg-studio-bg px-2.5 py-1 text-xs text-studio-ink focus:border-studio-accent focus:outline-none"
                                         >
                                             <option value={0}>Unassigned</option>
-                                            {sidebar.identities.map((id) => (
+                                            {channelAccessibleIdentities.map((id) => (
                                                 <option key={id.id} value={id.id}>
                                                     @{id.handle}
                                                 </option>
@@ -690,7 +705,7 @@ export default function BoardIndex({
                                 >
                                     <div className="mb-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
                                         <span className="text-studio-ink-subtle">Ping:</span>
-                                        {sidebar.identities.slice(0, 8).map((id) => (
+                                        {channelAccessibleIdentities.slice(0, 8).map((id) => (
                                             <button
                                                 key={id.id}
                                                 type="button"
@@ -701,7 +716,7 @@ export default function BoardIndex({
                                             </button>
                                         ))}
                                         <span className="ml-2 text-studio-ink-subtle">Commands:</span>
-                                        {commands.map((cmd) => (
+                                        {channelCommands.map((cmd) => (
                                             <button
                                                 key={cmd.id}
                                                 type="button"
