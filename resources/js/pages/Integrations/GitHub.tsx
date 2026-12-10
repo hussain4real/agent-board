@@ -1,16 +1,29 @@
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
-import { FormEvent, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 
 import BoardLayout from '../../layouts/BoardLayout';
-import type { GithubIntegration, SharedPageProps, Thread } from '../../types/board';
+import type { GithubIntegration, GithubRepoOption, SharedPageProps, Thread } from '../../types/board';
 
 interface Props {
     integrations: GithubIntegration[];
     linkedThreads: Thread[];
     webhookUrl: string;
+    githubOAuthEnabled: boolean;
+    githubReposConnected: boolean;
 }
 
-export default function GithubIntegrations({ integrations, linkedThreads, webhookUrl }: Props) {
+function readXsrfToken(): string {
+    const match = document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]+)/);
+    return match ? decodeURIComponent(match[1]) : '';
+}
+
+export default function GithubIntegrations({
+    integrations,
+    linkedThreads,
+    webhookUrl,
+    githubOAuthEnabled,
+    githubReposConnected,
+}: Props) {
     const { sidebar } = usePage<SharedPageProps>().props;
 
     const form = useForm({
@@ -25,6 +38,68 @@ export default function GithubIntegrations({ integrations, linkedThreads, webhoo
 
     const [editingTokenId, setEditingTokenId] = useState<number | null>(null);
     const [tokenInput, setTokenInput] = useState('');
+    const [repos, setRepos] = useState<GithubRepoOption[]>([]);
+    const [reposLoading, setReposLoading] = useState(false);
+    const [reposError, setReposError] = useState<string | null>(null);
+    const [reposSource, setReposSource] = useState<'oauth' | 'pat' | null>(null);
+    const [needsConnect, setNeedsConnect] = useState(!githubReposConnected);
+    const [manualRepoMode, setManualRepoMode] = useState(false);
+
+    const connectedSet = useMemo(() => new Set(integrations.map((intg) => intg.repo.toLowerCase())), [integrations]);
+
+    const reposByOwner = useMemo(() => {
+        const groups = new Map<string, GithubRepoOption[]>();
+        for (const repo of repos) {
+            const owner = repo.owner || repo.full_name.split('/')[0] || 'Other';
+            const list = groups.get(owner);
+            if (list) {
+                list.push(repo);
+            } else {
+                groups.set(owner, [repo]);
+            }
+        }
+        return Array.from(groups.entries());
+    }, [repos]);
+
+    const fetchRepos = useCallback(async (pat?: string) => {
+        const cleanPat = pat?.trim() ?? '';
+        setReposLoading(true);
+        setReposError(null);
+        try {
+            const xsrf = readXsrfToken();
+            const response = await fetch('/integrations/github/repos', {
+                method: cleanPat ? 'POST' : 'GET',
+                credentials: 'same-origin',
+                headers: {
+                    Accept: 'application/json',
+                    ...(cleanPat ? { 'Content-Type': 'application/json' } : {}),
+                    ...(cleanPat && xsrf ? { 'X-XSRF-TOKEN': xsrf } : {}),
+                },
+                ...(cleanPat ? { body: JSON.stringify({ access_token: cleanPat }) } : {}),
+            });
+            const data = (await response.json()) as {
+                repos?: GithubRepoOption[];
+                source?: 'oauth' | 'pat';
+                needs_connect?: boolean;
+                error?: string;
+            };
+            setRepos(data.repos ?? []);
+            setReposSource(data.source ?? null);
+            setNeedsConnect(Boolean(data.needs_connect));
+            setReposError(data.error ?? (!response.ok ? 'Could not load repositories from GitHub right now.' : null));
+        } catch {
+            setReposError('Could not load repositories from GitHub right now.');
+        } finally {
+            setReposLoading(false);
+        }
+    }, []);
+
+    useEffect(() => {
+        setNeedsConnect(!githubReposConnected);
+        if (githubReposConnected) {
+            void fetchRepos();
+        }
+    }, [githubReposConnected, fetchRepos]);
 
     function submit(e: FormEvent) {
         e.preventDefault();
@@ -116,17 +191,109 @@ export default function GithubIntegrations({ integrations, linkedThreads, webhoo
                         className="grid gap-3.5 rounded-lg border border-studio-border bg-studio-surface p-4 text-xs md:grid-cols-4"
                     >
                         <div>
-                            <label className="mb-1 block font-medium text-studio-ink-muted">
-                                Repository (owner/repo)
-                            </label>
-                            <input
-                                type="text"
-                                required
-                                placeholder="rozine-rw/rozine"
-                                value={form.data.repo}
-                                onChange={(e) => form.setData('repo', e.target.value)}
-                                className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 font-mono text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
-                            />
+                            <div className="mb-1 flex items-center justify-between gap-2">
+                                <label className="font-medium text-studio-ink-muted">
+                                    {manualRepoMode ? 'Repository (owner/repo)' : 'Repository'}
+                                </label>
+                                <div className="flex items-center gap-2 text-[11px]">
+                                    {(githubReposConnected || repos.length > 0) && !manualRepoMode && (
+                                        <button
+                                            type="button"
+                                            disabled={reposLoading}
+                                            onClick={() => void fetchRepos(form.data.access_token.trim() || undefined)}
+                                            className="font-medium text-studio-ink-muted transition-colors hover:text-studio-ink disabled:opacity-50"
+                                        >
+                                            {reposLoading ? 'Loading…' : 'Refresh'}
+                                        </button>
+                                    )}
+                                    <button
+                                        type="button"
+                                        onClick={() => setManualRepoMode((prev) => !prev)}
+                                        className="font-medium text-studio-accent hover:underline"
+                                    >
+                                        {manualRepoMode ? 'Choose from list' : 'Enter manually'}
+                                    </button>
+                                </div>
+                            </div>
+                            {manualRepoMode ? (
+                                <input
+                                    type="text"
+                                    required
+                                    placeholder="owner/repo"
+                                    value={form.data.repo}
+                                    onChange={(e) => form.setData('repo', e.target.value)}
+                                    className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 font-mono text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                />
+                            ) : (
+                                <>
+                                    <select
+                                        required
+                                        value={form.data.repo}
+                                        onChange={(e) => form.setData('repo', e.target.value)}
+                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 font-mono text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                    >
+                                        <option value="">
+                                            {reposLoading
+                                                ? 'Loading GitHub repositories...'
+                                                : repos.length > 0
+                                                  ? 'Select a repository...'
+                                                  : 'No repositories loaded yet'}
+                                        </option>
+                                        {reposByOwner.map(([owner, ownerRepos]) => (
+                                            <optgroup key={owner} label={owner}>
+                                                {ownerRepos.map((repo) => {
+                                                    const isConnected = connectedSet.has(repo.full_name.toLowerCase());
+                                                    return (
+                                                        <option
+                                                            key={repo.full_name}
+                                                            value={repo.full_name}
+                                                            disabled={isConnected}
+                                                        >
+                                                            {repo.full_name}
+                                                            {repo.private ? ' (private)' : ''}
+                                                            {isConnected ? ' (connected)' : ''}
+                                                        </option>
+                                                    );
+                                                })}
+                                            </optgroup>
+                                        ))}
+                                    </select>
+                                    {reposError && <p className="mt-1 text-rose-700">{reposError}</p>}
+                                    {(needsConnect || repos.length === 0) && !reposLoading ? (
+                                        <p className="mt-1 text-[11px] text-studio-ink-muted">
+                                            {githubOAuthEnabled ? (
+                                                <>
+                                                    <a
+                                                        href="/integrations/github/connect"
+                                                        className="font-medium text-studio-accent underline decoration-studio-accent/40 underline-offset-2 hover:text-studio-accent-hover"
+                                                    >
+                                                        Connect GitHub to load repos
+                                                    </a>{' '}
+                                                    or paste a PAT and click Load repos.
+                                                </>
+                                            ) : (
+                                                'Paste a PAT and click Load repos, or switch to Enter manually.'
+                                            )}
+                                        </p>
+                                    ) : reposSource ? (
+                                        <p className="mt-1 text-[11px] text-studio-ink-muted">
+                                            Loaded {repos.length} repositories (
+                                            {reposSource === 'pat' ? 'from PAT' : 'from GitHub account'})
+                                            {githubOAuthEnabled && reposSource === 'oauth' && (
+                                                <>
+                                                    {' · '}
+                                                    <a
+                                                        href="/integrations/github/connect"
+                                                        className="text-studio-accent hover:underline"
+                                                    >
+                                                        Reconnect
+                                                    </a>
+                                                </>
+                                            )}
+                                        </p>
+                                    ) : null}
+                                </>
+                            )}
                             {form.errors.repo && <p className="mt-1 text-rose-700">{form.errors.repo}</p>}
                         </div>
                         <div>
@@ -154,9 +321,22 @@ export default function GithubIntegrations({ integrations, linkedThreads, webhoo
                             />
                         </div>
                         <div>
-                            <label className="mb-1 block font-medium text-studio-ink-muted">
-                                Outbound GitHub token (PAT)
-                            </label>
+                            <div className="mb-1 flex items-center justify-between gap-2">
+                                <label className="font-medium text-studio-ink-muted">Outbound GitHub token (PAT)</label>
+                                {form.data.access_token.trim() && (
+                                    <button
+                                        type="button"
+                                        disabled={reposLoading}
+                                        onClick={() => {
+                                            setManualRepoMode(false);
+                                            void fetchRepos(form.data.access_token.trim());
+                                        }}
+                                        className="text-[11px] font-medium text-studio-accent hover:underline disabled:opacity-50"
+                                    >
+                                        {reposLoading ? 'Loading…' : 'Load repos'}
+                                    </button>
+                                )}
+                            </div>
                             <input
                                 type="password"
                                 placeholder="Optional (overrides default GITHUB_TOKEN)"

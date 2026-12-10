@@ -138,6 +138,15 @@ export interface GithubIntegration {
     default_channel?: Channel;
 }
 
+export interface GithubRepoOption {
+    full_name: string;
+    name: string;
+    owner: string;
+    private: boolean;
+    default_branch: string;
+    html_url: string;
+}
+
 export interface SharedPageProps {
     [key: string]: unknown;
     name: string;

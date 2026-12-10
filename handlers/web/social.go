@@ -15,6 +15,7 @@ import (
 
 	"go.laravel.com/auth"
 	"go.laravel.com/auth/social"
+	"go.laravel.com/crypt"
 	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
@@ -36,7 +37,54 @@ func GithubRedirect(r *web.Request) *web.Response {
 	return social.RedirectWith(r, social.GitHub, social.Options{Scopes: scopes})
 }
 
+func GithubConnectRepos(r *web.Request) *web.Response {
+	policy := authPolicy(r)
+	if !policy.GithubOAuthEnabled {
+		inertia.Flash(r, "error", "GitHub OAuth is not configured on this workspace.")
+		return web.Redirect("/integrations/github")
+	}
+	r.Session().Put("github_oauth_connect", true)
+	scopes := []string{"repo", "user:email"}
+	if policy.GithubAllowedOrg != "" {
+		scopes = append(scopes, "read:org")
+	}
+	return social.RedirectWith(r, social.GitHub, social.Options{Scopes: scopes})
+}
+
 func GithubCallback(r *web.Request) *web.Response {
+	if currentUser := models.CurrentUser(r); currentUser != nil {
+		profile, err := social.User(r, social.GitHub)
+		r.Session().Forget("github_oauth_connect")
+		if errors.Is(err, social.ErrDenied) {
+			inertia.Flash(r, "error", "GitHub repository access was cancelled.")
+			return web.Redirect("/integrations/github")
+		}
+		if err != nil {
+			return web.Fail(err)
+		}
+		cleanToken := strings.TrimSpace(profile.Token.Access)
+		if cleanToken == "" {
+			inertia.Flash(r, "error", "GitHub did not return an access token.")
+			return web.Redirect("/integrations/github")
+		}
+		enc, err := crypt.EncryptString(r, cleanToken)
+		if err != nil {
+			return web.Fail(err)
+		}
+		scopes := strings.Join(profile.Token.Scopes, ",")
+		if strings.TrimSpace(scopes) == "" {
+			scopes = "repo"
+		}
+		if err := model.Update(r, currentUser, db.Values{
+			"github_token_encrypted": enc,
+			"github_token_scopes":    scopes,
+		}); err != nil {
+			return web.Fail(err)
+		}
+		inertia.Flash(r, "success", "Connected GitHub account — your repositories are now available in the dropdown.")
+		return web.Redirect("/integrations/github")
+	}
+
 	profile, err := social.User(r, social.GitHub)
 	if errors.Is(err, social.ErrDenied) {
 		inertia.Flash(r, "error", "GitHub sign-in was cancelled.")
@@ -63,6 +111,19 @@ func GithubCallback(r *web.Request) *web.Response {
 	if user == nil {
 		inertia.Flash(r, "error", "We couldn't confirm a verified email address on your GitHub account.")
 		return web.Redirect("/login")
+	}
+
+	if cleanToken := strings.TrimSpace(profile.Token.Access); cleanToken != "" {
+		scopes := strings.Join(profile.Token.Scopes, ",")
+		hasNewRepoScope := models.HasGithubRepoScope(scopes)
+		if user.GithubTokenEncrypted == nil || (len(profile.Token.Scopes) > 0 && (hasNewRepoScope || !user.HasGithubRepoAccess())) {
+			if enc, encErr := crypt.EncryptString(r, cleanToken); encErr == nil {
+				_ = model.Update(r, user, db.Values{
+					"github_token_encrypted": enc,
+					"github_token_scopes":    scopes,
+				})
+			}
+		}
 	}
 
 	if err := seeders.BoardDefaults(r); err != nil {

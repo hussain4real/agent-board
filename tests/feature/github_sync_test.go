@@ -11,9 +11,13 @@ import (
 	"strings"
 	"testing"
 
+	"go.laravel.com/auth/social"
+	"go.laravel.com/crypt"
 	"go.laravel.com/db"
+	"go.laravel.com/laraveltest"
 	"go.laravel.com/model"
 
+	"app/database/factories"
 	"app/database/seeders"
 	"app/models"
 	"app/services"
@@ -181,4 +185,105 @@ func TestConnectGithubCommandCreatesIntegration(t *testing.T) {
 	if !integration.SyncIssues || !integration.SyncComments || !integration.PushHandoffsOnly {
 		t.Fatalf("unexpected integration flags: %+v", integration)
 	}
+}
+
+func TestGithubRepoDropdownAuthConnectAndListing(t *testing.T) {
+	ghMock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/user/repos" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.Header.Get("Authorization") {
+		case "Bearer gh_user_oauth_token":
+			_, _ = w.Write([]byte(`[
+				{"full_name":"erastus/billing-api","name":"billing-api","private":true,"default_branch":"main","html_url":"https://github.com/erastus/billing-api","owner":{"login":"erastus"}},
+				{"full_name":"rozine-rw/rozine","name":"rozine","private":true,"default_branch":"dev","html_url":"https://github.com/rozine-rw/rozine","owner":{"login":"rozine-rw"}}
+			]`))
+		case "Bearer github_pat_custom_123":
+			_, _ = w.Write([]byte(`[
+				{"full_name":"hussain4real/contribution-tracker","name":"contribution-tracker","private":false,"default_branch":"main","html_url":"https://github.com/hussain4real/contribution-tracker","owner":{"login":"hussain4real"}}
+			]`))
+		default:
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"message":"Bad credentials"}`))
+		}
+	}))
+	defer ghMock.Close()
+
+	client := tests.New(t, laraveltest.Env(map[string]string{
+		"GITHUB_CLIENT_ID":     "gh_client",
+		"GITHUB_CLIENT_SECRET": "gh_secret",
+		"GITHUB_API_URL":       ghMock.URL,
+	}))
+	ctx := client.Context()
+	if err := seeders.BoardDefaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// Unauthenticated requests are rejected (redirect for web, 401 for JSON).
+	client.Get("/integrations/github/connect").AssertRedirect("/login")
+	client.Get("/integrations/github/repos").AssertRedirect("/login")
+	client.PostJSON("/integrations/github/repos", map[string]any{"access_token": "github_pat_custom_123"}).
+		AssertUnauthorized()
+
+	// Signed-in user without GitHub token yet.
+	user := client.Create(factories.User)
+	authed := client.ActingAs(&user)
+
+	authed.Get("/integrations/github").
+		AssertOK().
+		AssertInertia("Integrations/GitHub").
+		AssertProp("githubOAuthEnabled", true).
+		AssertProp("githubReposConnected", false)
+
+	// Without OAuth token, GET returns needs_connect=true and empty repos.
+	authed.Get("/integrations/github/repos").
+		AssertOK().
+		AssertJSONPath("needs_connect", true)
+
+	// Pasting a PAT fetches repos via POST even when OAuth isn't connected.
+	authed.PostJSON("/integrations/github/repos", map[string]any{
+		"access_token": "github_pat_custom_123",
+	}).
+		AssertOK().
+		AssertJSONPath("source", "pat").
+		AssertJSONPath("repos.0.full_name", "hussain4real/contribution-tracker")
+
+	// Authenticated user connecting GitHub OAuth stores encrypted token + scopes and redirects back.
+	authed.FakeSocial(social.GitHub, &social.Profile{
+		ID:            "gh-erastus-99",
+		Name:          "Erastus",
+		Nickname:      "erastus",
+		Email:         user.Email,
+		EmailVerified: true,
+		Token: social.Token{
+			Access: "gh_user_oauth_token",
+			Scopes: []string{"repo", "user:email"},
+		},
+	}).Get("/auth/github/callback").AssertRedirect("/integrations/github")
+
+	updatedUser, err := model.Find[models.User](ctx, user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !updatedUser.HasGithubRepoAccess() {
+		t.Fatalf("expected user to have github repo access after OAuth callback, scopes=%v", updatedUser.GithubTokenScopes)
+	}
+	decToken, err := crypt.DecryptString(ctx, *updatedUser.GithubTokenEncrypted)
+	if err != nil || decToken != "gh_user_oauth_token" {
+		t.Fatalf("expected encrypted OAuth token to decrypt cleanly, err=%v", err)
+	}
+
+	authed.Get("/integrations/github").
+		AssertOK().
+		AssertInertia("Integrations/GitHub").
+		AssertProp("githubReposConnected", true)
+
+	// GET /integrations/github/repos now lists repos using the user's decrypted OAuth token.
+	authed.Get("/integrations/github/repos").
+		AssertOK().
+		AssertJSONPath("source", "oauth").
+		AssertJSONPath("repos.0.full_name", "erastus/billing-api").
+		AssertJSONPath("repos.1.full_name", "rozine-rw/rozine")
 }

@@ -20,7 +20,19 @@ import (
 
 const DefaultAPIBaseURL = "https://api.github.com"
 
-var safeGitHubSegment = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+var (
+	safeGitHubSegment = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+	ErrUnauthorized   = errors.New("githubclient: unauthorized or insufficient scope")
+)
+
+type Repository struct {
+	FullName      string `json:"full_name"`
+	Name          string `json:"name"`
+	Owner         string `json:"owner"`
+	Private       bool   `json:"private"`
+	DefaultBranch string `json:"default_branch"`
+	HTMLURL       string `json:"html_url"`
+}
 
 // ValidateRepo ensures repo is an owner/name pair with safe URL path segments.
 func ValidateRepo(repo string) (string, string, error) {
@@ -223,4 +235,86 @@ func (c *Client) DispatchWorkflow(ctx context.Context, repo, workflow, ref strin
 		return fmt.Errorf("githubclient: workflow dispatch returned %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
 	}
 	return nil
+}
+
+// ListUserRepos fetches repositories accessible to Client.Token from GitHub
+// (up to 200 most recently updated across owner, collaborator, and org memberships).
+func (c *Client) ListUserRepos(ctx context.Context) ([]Repository, error) {
+	if c == nil || strings.TrimSpace(c.Token) == "" {
+		return nil, errors.New("githubclient: token is required to list repositories")
+	}
+
+	var repos []Repository
+	seen := make(map[string]struct{})
+	const perPage = 100
+
+	for page := 1; page <= 2; page++ {
+		endpoint := fmt.Sprintf(
+			"%s/user/repos?sort=updated&per_page=%d&affiliation=owner,collaborator,organization_member&page=%d",
+			c.apiBase(), perPage, page,
+		)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Authorization", "Bearer "+c.Token)
+		req.Header.Set("Accept", "application/vnd.github+json")
+		req.Header.Set("User-Agent", "agent-board-go")
+
+		resp, err := c.httpClient().Do(req)
+		if err != nil {
+			return nil, err
+		}
+
+		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		_ = resp.Body.Close()
+		if readErr != nil {
+			return nil, readErr
+		}
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+			return nil, fmt.Errorf("%w: HTTP %d", ErrUnauthorized, resp.StatusCode)
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return nil, fmt.Errorf("githubclient: list user repos returned %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+		}
+
+		var pageItems []struct {
+			FullName      string `json:"full_name"`
+			Name          string `json:"name"`
+			Private       bool   `json:"private"`
+			DefaultBranch string `json:"default_branch"`
+			HTMLURL       string `json:"html_url"`
+			Owner         struct {
+				Login string `json:"login"`
+			} `json:"owner"`
+		}
+		if err := json.Unmarshal(respBody, &pageItems); err != nil {
+			return nil, err
+		}
+
+		for _, item := range pageItems {
+			key := strings.ToLower(strings.TrimSpace(item.FullName))
+			if key == "" {
+				continue
+			}
+			if _, exists := seen[key]; exists {
+				continue
+			}
+			seen[key] = struct{}{}
+			repos = append(repos, Repository{
+				FullName:      item.FullName,
+				Name:          item.Name,
+				Owner:         item.Owner.Login,
+				Private:       item.Private,
+				DefaultBranch: item.DefaultBranch,
+				HTMLURL:       item.HTMLURL,
+			})
+		}
+
+		if len(pageItems) < perPage {
+			break
+		}
+	}
+
+	return repos, nil
 }

@@ -1,6 +1,7 @@
 package webhandlers
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -17,8 +18,10 @@ import (
 
 	"app/database/seeders"
 	"app/models"
+	"app/services"
 	"app/services/board"
 	"app/services/commands"
+	"app/services/githubclient"
 	"app/services/schedules"
 )
 
@@ -849,10 +852,90 @@ func GithubIndex(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	currentUser := models.CurrentUser(r)
+	if currentUser != nil {
+		if loaded, loadErr := model.Find[models.User](r, currentUser.ID); loadErr == nil {
+			currentUser = &loaded
+		}
+	}
 	return inertia.Render("Integrations/GitHub", inertia.Props{
-		"integrations":  integrations,
-		"linkedThreads": linkedThreads,
-		"webhookUrl":    r.Root() + "/webhooks/github",
+		"integrations":         integrations,
+		"linkedThreads":        linkedThreads,
+		"webhookUrl":           r.Root() + "/webhooks/github",
+		"githubOAuthEnabled":   authPolicy(r).GithubOAuthEnabled,
+		"githubReposConnected": currentUser != nil && currentUser.HasGithubRepoAccess(),
+	})
+}
+
+type listGithubReposRequest struct {
+	AccessToken string `json:"access_token"`
+}
+
+func ListGithubRepos(r *web.Request) *web.Response {
+	var token, source string
+	if r.Method == http.MethodPost {
+		var body listGithubReposRequest
+		if err := r.JSONInto(&body); err != nil && !r.IsJSON() {
+			// Ignore empty or non-JSON bodies and fall back to user's OAuth token.
+		}
+		if clean := strings.TrimSpace(body.AccessToken); clean != "" {
+			token = clean
+			source = "pat"
+		}
+	}
+
+	if token == "" {
+		if user := models.CurrentUser(r); user != nil {
+			if loaded, loadErr := model.Find[models.User](r, user.ID); loadErr == nil {
+				user = &loaded
+			}
+			if user.HasGithubRepoAccess() {
+				dec, err := crypt.DecryptString(r, *user.GithubTokenEncrypted)
+				if err == nil && strings.TrimSpace(dec) != "" {
+					token = strings.TrimSpace(dec)
+					source = "oauth"
+				}
+			}
+		}
+	}
+
+	if token == "" {
+		return web.JSON(map[string]any{
+			"repos":         []githubclient.Repository{},
+			"needs_connect": true,
+		})
+	}
+
+	var ghClient *githubclient.Client
+	if svcs := services.From(r); svcs != nil && svcs.Github != nil {
+		ghClient = svcs.Github.WithToken(token)
+	} else {
+		ghClient = githubclient.NewFromEnv().WithToken(token)
+	}
+
+	repos, err := ghClient.ListUserRepos(r)
+	if errors.Is(err, githubclient.ErrUnauthorized) {
+		return web.JSON(map[string]any{
+			"repos":         []githubclient.Repository{},
+			"needs_connect": source == "oauth",
+			"error":         "GitHub token is invalid, expired, or lacks repository read access.",
+		})
+	}
+	if err != nil {
+		resp := web.JSON(map[string]any{
+			"repos": []githubclient.Repository{},
+			"error": "Could not load repositories from GitHub right now.",
+		})
+		resp.Status = http.StatusBadGateway
+		return resp
+	}
+
+	if repos == nil {
+		repos = []githubclient.Repository{}
+	}
+	return web.JSON(map[string]any{
+		"repos":  repos,
+		"source": source,
 	})
 }
 

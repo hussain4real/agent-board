@@ -22,8 +22,9 @@ func Web(route *routing.Router, cfg *config.Config) {
 		guest.Post("/register", webhandlers.Register).Middleware(middleware.ThrottlePerMinute(15))
 
 		guest.Get("/auth/github/redirect", webhandlers.GithubRedirect).Name("auth.github.redirect")
-		guest.Get("/auth/github/callback", webhandlers.GithubCallback).Name("auth.github.callback")
 	})
+
+	route.Get("/auth/github/callback", webhandlers.GithubCallback).Name("auth.github.callback")
 
 	route.Middleware(auth.Authenticate{}).Group(func(app *routing.Router) {
 		app.Post("/logout", webhandlers.Logout).Name("logout")
@@ -56,6 +57,9 @@ func Web(route *routing.Router, cfg *config.Config) {
 		app.Post("/schedules/{schedule}/trigger", webhandlers.TriggerScheduleNow)
 
 		app.Get("/integrations/github", webhandlers.GithubIndex).Name("integrations.github")
+		app.Get("/integrations/github/connect", webhandlers.GithubConnectRepos).Name("integrations.github.connect")
+		app.Get("/integrations/github/repos", webhandlers.ListGithubRepos).Middleware(middleware.ThrottlePerMinute(60))
+		app.Post("/integrations/github/repos", webhandlers.ListGithubRepos).Middleware(middleware.ThrottlePerMinute(60))
 		app.Post("/integrations/github", webhandlers.CreateGithubIntegration)
 		app.Patch("/integrations/github/{integration}", webhandlers.UpdateGithubIntegration)
 	})
