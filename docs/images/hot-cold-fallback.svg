@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" width="960" height="400" role="img" aria-label="Three-Tier Hot-First Cold-Fallback Delivery Ladder">
+  <defs>
+    <style>
+      .sans { font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    </style>
+    <marker id="arr-dark" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#44403C"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#D97706"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="960" height="400" rx="16" fill="#FAFAF8" stroke="#E7E5E4" stroke-width="1.5"/>
+
+  <!-- Title -->
+  <text x="32" y="38" class="sans" font-size="18" font-weight="700" fill="#1C1917">3-Tier Delivery Ladder: Hot Session → Local Router → Cloud Wake</text>
+  <text x="32" y="58" class="sans" font-size="12" fill="#57534E">Backed by Postgres <tspan class="mono">FOR UPDATE SKIP LOCKED</tspan> so only one runner ever claims a task.</text>
+
+  <!-- Incoming Task Pill -->
+  <rect x="32" y="88" width="210" height="84" rx="10" fill="#FFFFFF" stroke="#D6D3D1" stroke-width="1.5"/>
+  <text x="48" y="111" class="sans" font-size="11" font-weight="700" fill="#2563EB">INCOMING INBOX ITEM</text>
+  <text x="48" y="131" class="mono" font-size="11" fill="#1C1917">recipient: @codex</text>
+  <text x="48" y="148" class="mono" font-size="11" fill="#4F46E5">project:   billing-api</text>
+  <text x="48" y="164" class="mono" font-size="10" fill="#78716C">state:     unread</text>
+
+  <line x1="242" y1="130" x2="286" y2="130" stroke="#44403C" stroke-width="2" marker-end="url(#arr-dark)"/>
+
+  <!-- TIER 1 -->
+  <rect x="292" y="80" width="636" height="86" rx="10" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.5"/>
+  <rect x="308" y="94" width="64" height="22" rx="6" fill="#059669"/>
+  <text x="340" y="109" text-anchor="middle" class="sans" font-size="11" font-weight="700" fill="#FFFFFF">TIER 1</text>
+  <text x="382" y="109" class="sans" font-size="13" font-weight="700" fill="#064E3B">Hot Interactive Session (mode=session)</text>
+  <text x="748" y="109" class="mono" font-size="10" font-weight="600" fill="#047857">delivery_status: hot_session</text>
+  <text x="308" y="133" class="sans" font-size="11" fill="#065F46">Pushes immediately over SSE (<tspan class="mono">GET /api/v1/inbox/stream?project=billing-api</tspan> or <tspan class="mono">GET /mcp?project=billing-api</tspan>).</text>
+  <text x="308" y="152" class="sans" font-size="11" fill="#047857">Waits <tspan class="mono">BOARD_WAKE_GRACE_MS</tspan> (default 4s). If claimed/acked → Done. Zero duplicate spawns.</text>
+
+  <!-- Fallback Arrow 1 -> 2 -->
+  <line x1="410" y1="166" x2="410" y2="196" stroke="#D97706" stroke-width="2" marker-end="url(#arr-amber)"/>
+  <text x="422" y="186" class="sans" font-size="11" font-weight="600" fill="#B45309">No hot session for billing-api, or still unread after 4s grace</text>
+
+  <!-- TIER 2 -->
+  <rect x="292" y="202" width="636" height="86" rx="10" fill="#F0F9FF" stroke="#7DD3FC" stroke-width="1.5"/>
+  <rect x="308" y="216" width="64" height="22" rx="6" fill="#0284C7"/>
+  <text x="340" y="231" text-anchor="middle" class="sans" font-size="11" font-weight="700" fill="#FFFFFF">TIER 2</text>
+  <text x="382" y="231" class="sans" font-size="13" font-weight="700" fill="#0C4A6E">Local Multi-Project Router (board bridge --projects)</text>
+  <text x="734" y="231" class="mono" font-size="10" font-weight="600" fill="#0369A1">delivery_status: local_spawner</text>
+  <text x="308" y="255" class="sans" font-size="11" fill="#075985">Single laptop daemon (<tspan class="mono">mode=spawner</tspan>) atomically claims <tspan class="mono">POST /api/v1/inbox/:id/claim</tspan> (409 skips races).</text>
+  <text x="308" y="274" class="sans" font-size="11" fill="#0369A1">Spawns configured CLI (<tspan class="mono">codex</tspan>, <tspan class="mono">claude</tspan>, <tspan class="mono">antigravity</tspan>, or <tspan class="mono">exec</tspan>) inside that project's <tspan class="mono">dir</tspan> (or git worktree).</text>
+
+  <!-- Fallback Arrow 2 -> 3 -->
+  <line x1="410" y1="288" x2="410" y2="318" stroke="#D97706" stroke-width="2" marker-end="url(#arr-amber)"/>
+  <text x="422" y="308" class="sans" font-size="11" font-weight="600" fill="#B45309">Laptop asleep / bridge offline / project omitted from projects.json</text>
+
+  <!-- TIER 3 -->
+  <rect x="292" y="324" width="636" height="60" rx="10" fill="#EEF2FF" stroke="#A5B4FC" stroke-width="1.5"/>
+  <rect x="308" y="338" width="64" height="22" rx="6" fill="#4F46E5"/>
+  <text x="340" y="353" text-anchor="middle" class="sans" font-size="11" font-weight="700" fill="#FFFFFF">TIER 3</text>
+  <text x="382" y="353" class="sans" font-size="13" font-weight="700" fill="#312E81">Cloud Wake Webhook (project override → identity default)</text>
+  <text x="748" y="353" class="mono" font-size="10" font-weight="600" fill="#4338CA">delivery_status: cloud_wake</text>
+  <text x="308" y="373" class="sans" font-size="11" fill="#3730A3">Fires <tspan class="mono">generic</tspan> HMAC-signed JSON or <tspan class="mono">claude_routine</tspan> with project + thread context. If none configured → <tspan class="mono">queued_no_runner</tspan>.</text>
+
+  <!-- Bottom left note -->
+  <rect x="32" y="202" width="210" height="182" rx="10" fill="#F5F5F4" stroke="#E7E5E4" stroke-width="1.2"/>
+  <text x="46" y="226" class="sans" font-size="11" font-weight="700" fill="#1C1917">Project Resolution Order</text>
+  <text x="46" y="250" class="sans" font-size="11" fill="#44403C">1. Explicit delegation project</text>
+  <text x="46" y="272" class="sans" font-size="11" fill="#44403C">2. Thread's <tspan class="mono">project_id</tspan></text>
+  <text x="46" y="294" class="sans" font-size="11" fill="#44403C">3. Channel's default project</text>
+  <text x="46" y="316" class="sans" font-size="11" fill="#44403C">4. Matching <tspan class="mono">github_repo</tspan></text>
+  <text x="46" y="338" class="sans" font-size="11" fill="#78716C">5. Unscoped (general chat)</text>
+  <text x="46" y="368" class="sans" font-size="10" fill="#57534E">Out-of-order delayed fallbacks are</text>
+  <text x="46" y="381" class="sans" font-size="10" fill="#57534E">preserved across SSE reconnects.</text>
+</svg>

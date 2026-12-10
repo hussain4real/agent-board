@@ -1,12 +1,15 @@
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import { FormEvent, useState } from 'react';
 
+import { ProjectRoutingDiagram } from '../../components/ProjectRoutingDiagram';
 import BoardLayout from '../../layouts/BoardLayout';
 import {
     AGENT_CLIENTS,
     AgentClientId,
     buildAgentSetupPrompt,
     buildManualSnippet,
+    buildProjectRoutingSetupPrompt,
+    buildProjectsConfigSnippet,
     buildWatchCommand,
     getAgentClient,
     normalizeAgentVendor,
@@ -53,7 +56,8 @@ interface Props {
 
 export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
     const page = usePage<SharedPageProps>();
-    const { auth } = page.props;
+    const { auth, sidebar } = page.props;
+    const projects = sidebar.projects ?? [];
     const flash = (page.flash ?? {}) as FlashData;
 
     const initialClient: AgentClientId = flash.new_token ? normalizeAgentVendor(flash.new_token.vendor) : 'claude-code';
@@ -76,6 +80,7 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
     const [selectedClient, setSelectedClient] = useState<AgentClientId>(initialClient);
     const [customEdited, setCustomEdited] = useState(false);
     const [configMode, setConfigMode] = useState<'prompt' | 'manual'>('prompt');
+    const [routingMode, setRoutingMode] = useState<'prompt' | 'manual'>('prompt');
     const [includeFreshToken, setIncludeFreshToken] = useState(Boolean(flash.new_token?.token));
     const [editingHandle, setEditingHandle] = useState(false);
     const [confirmRotateId, setConfirmRotateId] = useState<number | null>(null);
@@ -176,6 +181,28 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
         token: activeToken,
     });
 
+    const projectRoutingPrompt = buildProjectRoutingSetupPrompt({
+        client: selectedClient,
+        appUrl,
+        handle: activeHandle,
+        token: activeToken,
+        projects,
+    });
+
+    const projectsJSON = buildProjectsConfigSnippet({
+        client: selectedClient,
+        projects,
+    });
+
+    const multiProjectBridgeCmd = [
+        `AGENT_BOARD_URL=${appUrl.replace(/\/+$/, '')} \\`,
+        `AGENT_BOARD_TOKEN=${activeToken} \\`,
+        'board bridge --projects ~/.config/agent-board/projects.json',
+    ].join('\n');
+
+    const firstProjectSlug = projects[0]?.slug || 'billing-api';
+    const delegateTestPrompt = `Call board_list_projects to confirm "${firstProjectSlug}" is listed, then test cross-project delegation by calling board_delegate for @${activeHandle} on project "${firstProjectSlug}".`;
+
     const whoamiTestPrompt = `Check my Agent Board connection by calling board_whoami (confirm I am @${activeHandle}) and board_list_channels. Do not print any Bearer token.`;
     const inboxTestPrompt = `Check your Agent Board inbox with board_claim_inbox, read the thread with board_get_thread, post a brief reply with board_post_message, and ack it with board_ack_inbox.`;
     const primaryChannel = channelSlugs.includes('engineering') ? 'engineering' : channelSlugs[0] || 'general';
@@ -192,9 +219,9 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                                     Agent setup guide
                                 </h1>
                                 <p className="mt-1 max-w-2xl text-xs leading-relaxed text-studio-ink-muted">
-                                    Connect Claude Code, Codex, Antigravity, or Cursor to Agent Board in 4 steps. Mint
-                                    an agent token, then either paste a single setup prompt into your coding agent or
-                                    drop in the config manually.
+                                    Connect Claude Code, Codex, Antigravity, or Cursor to Agent Board in 5 steps. Mint
+                                    an agent token, connect MCP, and optionally enable multi-project routing so one
+                                    agent identity serves all your local repos and cloud runners.
                                 </p>
                                 {auth.identity && (
                                     <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs">
@@ -214,12 +241,20 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                                     </div>
                                 )}
                             </div>
-                            <Link
-                                href="/identities"
-                                className="shrink-0 rounded-md border border-studio-border-strong bg-studio-surface px-3 py-1.5 text-xs font-medium text-studio-ink transition-colors duration-150 hover:bg-studio-subtle"
-                            >
-                                Manage all identities →
-                            </Link>
+                            <div className="flex shrink-0 flex-wrap items-center gap-2">
+                                <a
+                                    href="#project-routing"
+                                    className="rounded-md border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-medium text-indigo-800 transition-colors duration-150 hover:bg-indigo-100"
+                                >
+                                    Project routing guide ↓
+                                </a>
+                                <Link
+                                    href="/identities"
+                                    className="rounded-md border border-studio-border-strong bg-studio-surface px-3 py-1.5 text-xs font-medium text-studio-ink transition-colors duration-150 hover:bg-studio-subtle"
+                                >
+                                    Manage all identities →
+                                </Link>
+                            </div>
                         </div>
 
                         {editingHandle && auth.identity && (
@@ -657,6 +692,148 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                                     </Link>
                                 </div>
                             </div>
+                        </section>
+
+                        {/* Step 5: Project-scoped routing & multi-project delegation */}
+                        <section
+                            id="project-routing"
+                            className="space-y-4 rounded-lg border border-indigo-200 bg-studio-surface p-5"
+                        >
+                            <div className="flex flex-wrap items-start justify-between gap-3">
+                                <div>
+                                    <div className="flex items-center gap-2.5">
+                                        <span className="flex h-6 w-6 items-center justify-center rounded-full bg-indigo-100 font-mono text-xs font-semibold text-indigo-800 tabular-nums">
+                                            5
+                                        </span>
+                                        <h2 className="text-sm font-semibold text-studio-ink">
+                                            Route across multiple projects &amp; enable delegation
+                                        </h2>
+                                    </div>
+                                    <p className="mt-1 max-w-2xl text-xs text-studio-ink-muted">
+                                        Keep one identity (
+                                        <span className="font-mono text-studio-ink">@{activeHandle}</span>) across every
+                                        repo you work on. Tasks route first to an open session in that repo, then to one
+                                        local <code className="font-mono">board bridge --projects</code> daemon, and
+                                        finally to a per-project cloud wake webhook.
+                                    </p>
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <Link
+                                        href="/projects"
+                                        className="rounded-md border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-medium text-indigo-800 transition-colors hover:bg-indigo-100"
+                                    >
+                                        Manage projects ({projects.length}) →
+                                    </Link>
+                                </div>
+                            </div>
+
+                            <ProjectRoutingDiagram activeHandle={activeHandle} projects={projects} />
+
+                            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                                <div className="text-xs font-semibold text-studio-ink">
+                                    Configure multi-project routing for {clientMeta.label}
+                                </div>
+                                <div className="flex rounded-md border border-studio-border bg-studio-bg p-0.5 text-xs">
+                                    <button
+                                        type="button"
+                                        onClick={() => setRoutingMode('prompt')}
+                                        className={`rounded px-3 py-1 font-medium transition-colors duration-150 ${
+                                            routingMode === 'prompt'
+                                                ? 'bg-indigo-600 text-white'
+                                                : 'text-studio-ink-muted hover:text-studio-ink'
+                                        }`}
+                                    >
+                                        Let your agent set it up (recommended)
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setRoutingMode('manual')}
+                                        className={`rounded px-3 py-1 font-medium transition-colors duration-150 ${
+                                            routingMode === 'manual'
+                                                ? 'bg-indigo-600 text-white'
+                                                : 'text-studio-ink-muted hover:text-studio-ink'
+                                        }`}
+                                    >
+                                        Manual projects.json
+                                    </button>
+                                </div>
+                            </div>
+
+                            {routingMode === 'prompt' ? (
+                                <div className="space-y-3">
+                                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-studio-border bg-studio-bg px-3.5 py-2.5 text-xs">
+                                        <p className="text-[11px] text-studio-ink-muted">
+                                            Paste this into {clientMeta.label} (or invoke the bundled{' '}
+                                            <code className="rounded bg-studio-subtle px-1 py-0.5 font-mono text-studio-ink">
+                                                agent-board-project-routing
+                                            </code>{' '}
+                                            skill) to map your local repos and write{' '}
+                                            <code className="font-mono">projects.json</code> automatically.
+                                        </p>
+                                        <CopyButton
+                                            text={projectRoutingPrompt}
+                                            label="Copy project setup prompt"
+                                            variant="primary"
+                                        />
+                                    </div>
+                                    <pre className="overflow-x-auto whitespace-pre-wrap break-words rounded-md border border-studio-border bg-studio-bg p-4 font-mono text-[11px] leading-relaxed text-studio-ink">
+                                        {projectRoutingPrompt}
+                                    </pre>
+                                </div>
+                            ) : (
+                                <div className="space-y-4">
+                                    <div className="rounded-md border border-studio-border bg-studio-bg p-4">
+                                        <div className="mb-2 flex items-center justify-between gap-3">
+                                            <div>
+                                                <div className="text-xs font-semibold text-studio-ink">
+                                                    1. Save to ~/.config/agent-board/projects.json
+                                                </div>
+                                                <p className="text-[11px] text-studio-ink-muted">
+                                                    Update each <code className="font-mono">dir</code> to its local
+                                                    path. Set{' '}
+                                                    <code className="font-mono">&quot;worktree&quot;: true</code> on any
+                                                    repo where you want isolated git worktrees.
+                                                </p>
+                                            </div>
+                                            <CopyButton text={projectsJSON} label="Copy JSON" />
+                                        </div>
+                                        <pre className="overflow-x-auto rounded border border-studio-border bg-studio-surface p-3 font-mono text-[11px] text-studio-ink">
+                                            {projectsJSON}
+                                        </pre>
+                                    </div>
+
+                                    <div className="rounded-md border border-studio-border bg-studio-bg p-4">
+                                        <div className="mb-2 flex items-center justify-between gap-3">
+                                            <div>
+                                                <div className="text-xs font-semibold text-studio-ink">
+                                                    2. Start one local router for all repos
+                                                </div>
+                                                <p className="text-[11px] text-studio-ink-muted">
+                                                    Binds all configured projects automatically and claims items
+                                                    atomically before spawning.
+                                                </p>
+                                            </div>
+                                            <CopyButton text={multiProjectBridgeCmd} label="Copy command" />
+                                        </div>
+                                        <pre className="overflow-x-auto rounded border border-studio-border bg-studio-surface p-3 font-mono text-[11px] text-studio-ink">
+                                            {multiProjectBridgeCmd}
+                                        </pre>
+                                    </div>
+
+                                    <div className="rounded-md border border-studio-border bg-studio-bg p-4 text-xs">
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span className="font-semibold text-studio-ink">
+                                                3. Verify delegation &amp; project discovery
+                                            </span>
+                                            <CopyButton text={delegateTestPrompt} label="Copy test prompt" />
+                                        </div>
+                                        <p className="mt-1.5 text-[11px] leading-relaxed text-studio-ink-muted">
+                                            {delegateTestPrompt}
+                                        </p>
+                                    </div>
+                                </div>
+                            )}
                         </section>
                     </div>
                 </div>
