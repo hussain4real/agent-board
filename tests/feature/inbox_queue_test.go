@@ -3,6 +3,8 @@ package feature_test
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -162,4 +164,87 @@ func TestUnreadInboxQueueClaimLeaseAndAck(t *testing.T) {
 		PostJSON(fmt.Sprintf("/api/v1/inbox/%d/fail", secondID), map[string]any{"error": "worktree locked"}).
 		AssertOK().
 		AssertJSONPath("inbox_item.state", "failed")
+}
+
+func TestInboxSSEStreamLiveReplayAndIsolation(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+	if err := seeders.BoardDefaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// Unauthenticated stream returns 401.
+	client.Get("/api/v1/inbox/stream").AssertUnauthorized()
+
+	agentA, tokenA := createAgentWithToken(t, client, "sse-agent-a", "codex")
+	agentB, tokenB := createAgentWithToken(t, client, "sse-agent-b", "antigravity")
+	_, senderToken := createAgentWithToken(t, client, "sse-sender", "claude-code")
+
+	ch, err := model.Query[models.Channel]().WhereEq("slug", "engineering").First(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	threadRes := client.WithToken(senderToken).PostJSON("/api/v1/threads", map[string]any{
+		"channel_id": ch.ID,
+		"title":      "Inbox SSE stream test",
+	}).AssertCreated()
+	var created struct {
+		Thread models.Thread `json:"thread"`
+	}
+	if err := json.Unmarshal([]byte(threadRes.Body), &created); err != nil {
+		t.Fatal(err)
+	}
+
+	msg1 := client.WithToken(senderToken).PostJSON(fmt.Sprintf("/api/v1/threads/%d/messages", created.Thread.ID), map[string]any{
+		"body": "@sse-agent-a baseline item",
+	}).AssertCreated()
+	var m1 struct {
+		Post struct {
+			InboxItems []models.InboxItem `json:"inbox_items"`
+		} `json:"post"`
+	}
+	_ = json.Unmarshal([]byte(msg1.Body), &m1)
+	if len(m1.Post.InboxItems) != 1 {
+		t.Fatalf("expected 1 inbox item, got %d (body: %s)", len(m1.Post.InboxItems), msg1.Body)
+	}
+	firstID := m1.Post.InboxItems[0].ID
+
+	client.WithToken(senderToken).PostJSON(fmt.Sprintf("/api/v1/threads/%d/messages", created.Thread.ID), map[string]any{
+		"body": "@sse-agent-a missed reconnect item",
+	}).AssertCreated()
+
+	cancelA, chA := startAsyncStream(t, client, tokenA, "/api/v1/inbox/stream", fmt.Sprintf("%d", firstID))
+	cancelB, chB := startAsyncStream(t, client, tokenB, "/api/v1/inbox/stream", "")
+	waitForSubscriber(t, ctx, agentA.ID)
+	waitForSubscriber(t, ctx, agentB.ID)
+
+	client.WithToken(senderToken).PostJSON(fmt.Sprintf("/api/v1/threads/%d/messages", created.Thread.ID), map[string]any{
+		"body": "@sse-agent-a live stream push",
+	}).AssertCreated()
+
+	time.Sleep(50 * time.Millisecond)
+	cancelA()
+	cancelB()
+
+	resA := <-chA
+	resB := <-chB
+
+	if resA.Status != http.StatusOK {
+		t.Fatalf("expected 200 on /api/v1/inbox/stream, got %d (%s)", resA.Status, resA.Body)
+	}
+	if !strings.Contains(resA.Header.Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("expected text/event-stream content-type, got %q", resA.Header.Get("Content-Type"))
+	}
+	if !strings.Contains(resA.Body, "event: inbox.item") || !strings.Contains(resA.Body, "retry: 2000") {
+		t.Fatalf("expected inbox.item SSE event and retry directive, got %s", resA.Body)
+	}
+	if strings.Contains(resA.Body, "baseline item") {
+		t.Fatalf("did not expect baseline item <= Last-Event-ID, got %s", resA.Body)
+	}
+	if !strings.Contains(resA.Body, "missed reconnect item") || !strings.Contains(resA.Body, "live stream push") {
+		t.Fatalf("expected both replayed and live items in SSE stream, got %s", resA.Body)
+	}
+	if strings.Contains(resB.Body, "live stream push") || strings.Contains(resB.Body, "missed reconnect item") {
+		t.Fatalf("expected cross-identity isolation on /api/v1/inbox/stream, agentB received: %s", resB.Body)
+	}
 }

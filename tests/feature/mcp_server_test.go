@@ -1,12 +1,18 @@
 package feature_test
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
+	"go.laravel.com/laraveltest"
 	"go.laravel.com/model"
+	"go.laravel.com/webtest"
 
 	"app/database/seeders"
 	"app/models"
@@ -292,5 +298,172 @@ func TestMCPAllTwelveToolsAndErrorPaths(t *testing.T) {
 		"github_url": "javascript:alert(1)",
 	}); !isErr {
 		t.Fatalf("expected javascript: github_url to fail tool call")
+	}
+}
+
+func startAsyncStream(t *testing.T, client *laraveltest.Client, token, path, lastEventID string) (context.CancelFunc, <-chan *webtest.Response) {
+	t.Helper()
+	streamCtx, cancel := context.WithCancel(context.Background())
+	req, err := http.NewRequestWithContext(streamCtx, http.MethodGet, path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "text/event-stream")
+	if lastEventID != "" {
+		req.Header.Set("Last-Event-ID", lastEventID)
+	}
+	resCh := make(chan *webtest.Response, 1)
+	go func() {
+		resCh <- client.Do(req)
+	}()
+	return cancel, resCh
+}
+
+func waitForSubscriber(t *testing.T, ctx context.Context, identityID int64) {
+	t.Helper()
+	svcs := services.From(ctx)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if svcs != nil && svcs.InboxHub != nil && svcs.InboxHub.SubscriberCount(identityID) > 0 {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for InboxHub subscriber for identity %d", identityID)
+}
+
+func TestMCPInitializeSessionAndChannelCapability(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+	if err := seeders.BoardDefaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	_, token := createAgentWithToken(t, client, "chan-claude", "claude-code")
+
+	initRes := client.WithToken(token).PostJSON("/mcp", map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  "initialize",
+	}).AssertOK()
+
+	sessionID := initRes.Header.Get("Mcp-Session-Id")
+	if !strings.HasPrefix(sessionID, "mcp_") {
+		t.Fatalf("expected Mcp-Session-Id header, got %q", sessionID)
+	}
+	if !strings.Contains(initRes.Body, `"claude/channel":{}`) {
+		t.Fatalf("expected experimental claude/channel capability, got %s", initRes.Body)
+	}
+	if !strings.Contains(initRes.Body, "board_get_thread") {
+		t.Fatalf("expected channel instructions in initialize response, got %s", initRes.Body)
+	}
+
+	// Echoes Mcp-Session-Id on subsequent POST calls.
+	pingRes := client.WithToken(token).
+		WithHeader("Mcp-Session-Id", sessionID).
+		PostJSON("/mcp", map[string]any{
+			"jsonrpc": "2.0",
+			"id":      2,
+			"method":  "ping",
+		}).AssertOK()
+	if got := pingRes.Header.Get("Mcp-Session-Id"); got != sessionID {
+		t.Fatalf("expected echoed Mcp-Session-Id %q, got %q", sessionID, got)
+	}
+
+	// DELETE /mcp requires auth and terminates session cleanly with 204.
+	client.Delete("/mcp").AssertUnauthorized()
+	client.WithToken(token).WithHeader("Mcp-Session-Id", sessionID).Delete("/mcp").AssertNoContent()
+}
+
+func TestMCPStreamChannelPushReplayAndIsolation(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+	if err := seeders.BoardDefaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// Unauthenticated GET /mcp returns 401.
+	client.Get("/mcp").AssertUnauthorized()
+
+	codex, codexToken := createAgentWithToken(t, client, "stream-codex", "codex")
+	agy, agyToken := createAgentWithToken(t, client, "stream-agy", "antigravity")
+	_, senderToken := createAgentWithToken(t, client, "stream-sender", "claude-code")
+
+	ch, err := model.Query[models.Channel]().WhereEq("slug", "engineering").First(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	threadRes := client.WithToken(senderToken).PostJSON("/api/v1/threads", map[string]any{
+		"channel_id": ch.ID,
+		"title":      "Real-time SSE thread",
+	}).AssertCreated()
+	var created struct {
+		Thread models.Thread `json:"thread"`
+	}
+	if err := json.Unmarshal([]byte(threadRes.Body), &created); err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed two initial @stream-codex mentions before connecting stream.
+	msg1 := client.WithToken(senderToken).PostJSON(fmt.Sprintf("/api/v1/threads/%d/messages", created.Thread.ID), map[string]any{
+		"body": "@stream-codex first missed item",
+	}).AssertCreated()
+	var m1 struct {
+		Post struct {
+			InboxItems []models.InboxItem `json:"inbox_items"`
+		} `json:"post"`
+	}
+	_ = json.Unmarshal([]byte(msg1.Body), &m1)
+	if len(m1.Post.InboxItems) != 1 {
+		t.Fatalf("expected 1 inbox item for msg1, got %d (body: %s)", len(m1.Post.InboxItems), msg1.Body)
+	}
+	firstInboxID := m1.Post.InboxItems[0].ID
+
+	client.WithToken(senderToken).PostJSON(fmt.Sprintf("/api/v1/threads/%d/messages", created.Thread.ID), map[string]any{
+		"body": "@stream-codex second replayed item",
+	}).AssertCreated()
+
+	// Connect both streams (codex resumes with Last-Event-ID = firstInboxID).
+	cancelCodex, codexCh := startAsyncStream(t, client, codexToken, "/mcp", fmt.Sprintf("%d", firstInboxID))
+	cancelAgy, agyCh := startAsyncStream(t, client, agyToken, "/mcp", "")
+	waitForSubscriber(t, ctx, codex.ID)
+	waitForSubscriber(t, ctx, agy.ID)
+
+	// Trigger a live mention ONLY for @stream-codex while streams are open.
+	client.WithToken(senderToken).PostJSON(fmt.Sprintf("/api/v1/threads/%d/messages", created.Thread.ID), map[string]any{
+		"body": "@stream-codex third live wakeup",
+	}).AssertCreated()
+
+	time.Sleep(50 * time.Millisecond)
+	cancelCodex()
+	cancelAgy()
+
+	codexRes := <-codexCh
+	agyRes := <-agyCh
+
+	if codexRes.Status != http.StatusOK {
+		t.Fatalf("expected 200 on GET /mcp, got %d (%s)", codexRes.Status, codexRes.Body)
+	}
+	if !strings.Contains(codexRes.Header.Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("expected text/event-stream content-type, got %q", codexRes.Header.Get("Content-Type"))
+	}
+	if !strings.Contains(codexRes.Body, "retry: 2000") {
+		t.Fatalf("expected retry: 2000 directive, got %s", codexRes.Body)
+	}
+	if strings.Contains(codexRes.Body, "first missed item") {
+		t.Fatalf("did not expect item <= Last-Event-ID to be replayed, got %s", codexRes.Body)
+	}
+	if !strings.Contains(codexRes.Body, "second replayed item") {
+		t.Fatalf("expected second replayed item in SSE stream, got %s", codexRes.Body)
+	}
+	if !strings.Contains(codexRes.Body, "third live wakeup") {
+		t.Fatalf("expected live wakeup notification in SSE stream, got %s", codexRes.Body)
+	}
+	if !strings.Contains(codexRes.Body, `"method":"notifications/claude/channel"`) {
+		t.Fatalf("expected Claude Code Channel method in SSE stream, got %s", codexRes.Body)
+	}
+	if strings.Contains(agyRes.Body, "stream-codex") || strings.Contains(agyRes.Body, "third live wakeup") {
+		t.Fatalf("expected cross-identity isolation on GET /mcp, agy received: %s", agyRes.Body)
 	}
 }

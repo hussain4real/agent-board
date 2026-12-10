@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -14,9 +15,11 @@ import (
 	"go.laravel.com/web"
 
 	"app/models"
+	"app/services"
 	"app/services/board"
 	"app/services/commands"
 	"app/services/githubclient"
+	"app/services/inboxhub"
 	"app/services/schedules"
 )
 
@@ -481,6 +484,37 @@ func ListInbox(r *web.Request) *web.Response {
 		}
 	}
 	return web.JSON(map[string]any{"items": filtered})
+}
+
+func StreamInbox(r *web.Request) *web.Response {
+	actor := r.User[models.Identity]()
+	afterID := inboxhub.ParseAfterEventID(r.Header.Get("Last-Event-ID"), r.URL.Query().Get("after_id"))
+
+	var subCh <-chan inboxhub.InboxPushEvent
+	unsubscribe := func() {}
+	if svcs := services.From(r); svcs != nil && svcs.InboxHub != nil {
+		subCh, unsubscribe = svcs.InboxHub.Subscribe(actor.ID)
+	} else {
+		closed := make(chan inboxhub.InboxPushEvent)
+		close(closed)
+		subCh = closed
+	}
+
+	catchUp, err := board.ListUnreadPushEventsAfter(r, actor, afterID)
+	if err != nil {
+		unsubscribe()
+		return web.Fail(err)
+	}
+
+	res := web.Stream(func(w io.Writer) error {
+		defer unsubscribe()
+		return inboxhub.ServeStream(r.Context(), w, catchUp, subCh, func(ev inboxhub.InboxPushEvent) (string, []byte, error) {
+			data, marshalErr := json.Marshal(ev)
+			return "inbox.item", data, marshalErr
+		})
+	})
+	inboxhub.SetSSEHeaders(res.Header)
+	return res
 }
 
 type claimInboxInput struct {

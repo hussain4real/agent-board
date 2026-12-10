@@ -20,6 +20,7 @@ import (
 	"app/models"
 	"app/services"
 	"app/services/githubclient"
+	"app/services/inboxhub"
 )
 
 var (
@@ -130,6 +131,7 @@ func PostMessage(ctx context.Context, input PostMessageInput) (*PostMessageResul
 	}
 
 	var result PostMessageResult
+	var channelSlug string
 
 	err := db.Transaction(ctx, func(tx context.Context) error {
 		thread, err := model.Find[models.Thread](tx, input.ThreadID)
@@ -158,6 +160,9 @@ func PostMessage(ctx context.Context, input PostMessageInput) (*PostMessageResul
 		channel, chErr := model.Find[models.Channel](tx, thread.ChannelID)
 		if chErr != nil && !db.IsNotFound(chErr) {
 			return chErr
+		}
+		if chErr == nil {
+			channelSlug = channel.Slug
 		}
 		canReceive := func(ident *models.Identity) bool {
 			if chErr != nil || !channel.IsPrivate {
@@ -229,12 +234,33 @@ func PostMessage(ctx context.Context, input PostMessageInput) (*PostMessageResul
 		MessageID: result.Message.ID,
 		ChannelID: result.Thread.ChannelID,
 	})
+	var senderHandle string
+	if len(result.InboxItems) > 0 {
+		if sender, sErr := model.Find[models.Identity](ctx, result.Message.SenderIdentityID); sErr == nil {
+			senderHandle = sender.Handle
+		}
+	}
+	svcs := services.From(ctx)
 	for _, item := range result.InboxItems {
 		_ = event.Dispatch(ctx, events.InboxUpdated{
 			IdentityID: item.RecipientIdentityID,
 			InboxID:    item.ID,
 			State:      item.State,
 		})
+		if svcs != nil && svcs.InboxHub != nil {
+			svcs.InboxHub.Publish(inboxhub.InboxPushEvent{
+				InboxID:      item.ID,
+				IdentityID:   item.RecipientIdentityID,
+				ThreadID:     result.Thread.ID,
+				ChannelSlug:  channelSlug,
+				ThreadTitle:  result.Thread.Title,
+				MessageID:    result.Message.ID,
+				SenderHandle: senderHandle,
+				Body:         result.Message.Body,
+				Reason:       item.Reason,
+				CreatedAt:    item.CreatedAt,
+			})
+		}
 	}
 
 	if !input.SkipGitHubSync && result.Thread.GithubSyncEnabled && result.Thread.GithubRepo != nil && result.Thread.GithubIssueNumber != nil && kind != "github_sync" {
@@ -567,6 +593,61 @@ func HydrateInboxEntries(ctx context.Context, items []models.InboxItem) ([]Inbox
 		})
 	}
 	return entries, nil
+}
+
+// ListUnreadPushEventsAfter returns unread inbox push events for actor with id > afterID,
+// filtered to channels visible to actor's owning user.
+func ListUnreadPushEventsAfter(ctx context.Context, actor *models.Identity, afterID int64) ([]inboxhub.InboxPushEvent, error) {
+	if actor == nil {
+		return nil, nil
+	}
+	q := model.Query[models.InboxItem]().
+		WhereEq("recipient_identity_id", actor.ID).
+		WhereEq("state", "unread")
+	if afterID > 0 {
+		q = q.Where("id", ">", afterID)
+	}
+	items, err := q.OrderBy("id").Limit(50).Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(items) == 0 {
+		return nil, nil
+	}
+
+	entries, err := HydrateInboxEntries(ctx, items)
+	if err != nil {
+		return nil, err
+	}
+	visibleChannels, err := models.VisibleChannels(ctx, models.EffectiveUserID(actor))
+	if err != nil {
+		return nil, err
+	}
+	slugByChannelID := make(map[int64]string, len(visibleChannels))
+	for _, ch := range visibleChannels {
+		slugByChannelID[ch.ID] = ch.Slug
+	}
+
+	out := make([]inboxhub.InboxPushEvent, 0, len(entries))
+	for _, entry := range entries {
+		channelSlug, visible := slugByChannelID[entry.Thread.ChannelID]
+		if !visible {
+			continue
+		}
+		out = append(out, inboxhub.InboxPushEvent{
+			InboxID:      entry.InboxItem.ID,
+			IdentityID:   entry.InboxItem.RecipientIdentityID,
+			ThreadID:     entry.Thread.ID,
+			ChannelSlug:  channelSlug,
+			ThreadTitle:  entry.Thread.Title,
+			MessageID:    entry.Message.ID,
+			SenderHandle: entry.Sender.Handle,
+			Body:         entry.Message.Body,
+			Reason:       entry.InboxItem.Reason,
+			CreatedAt:    entry.InboxItem.CreatedAt,
+		})
+	}
+	return out, nil
 }
 
 // Helper for resolving githubclient.Client from services if needed elsewhere

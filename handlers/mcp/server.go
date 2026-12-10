@@ -1,9 +1,13 @@
 package mcp
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -11,10 +15,20 @@ import (
 	"go.laravel.com/web"
 
 	"app/models"
+	"app/services"
 	"app/services/board"
 	"app/services/commands"
 	"app/services/githubclient"
+	"app/services/inboxhub"
 )
+
+func generateSessionID() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return fmt.Sprintf("mcp_%d", time.Now().UnixNano())
+	}
+	return "mcp_" + hex.EncodeToString(b[:])
+}
 
 type rpcRequest struct {
 	JSONRPC string          `json:"jsonrpc"`
@@ -49,9 +63,17 @@ func Handle(r *web.Request) *web.Response {
 		return res
 	}
 
+	sessionID := strings.TrimSpace(r.Header.Get("Mcp-Session-Id"))
+	withSession := func(res *web.Response) *web.Response {
+		if sessionID != "" {
+			res.Header.Set("Mcp-Session-Id", sessionID)
+		}
+		return res
+	}
+
 	var req rpcRequest
 	if err := r.JSONInto(&req); err != nil {
-		return rpcErr(nil, -32700, "parse error: "+err.Error())
+		return withSession(rpcErr(nil, -32700, "parse error: "+err.Error()))
 	}
 	if req.JSONRPC == "" {
 		req.JSONRPC = "2.0"
@@ -61,27 +83,33 @@ func Handle(r *web.Request) *web.Response {
 	if strings.HasPrefix(req.Method, "notifications/") {
 		res := web.NoContent()
 		res.Status = http.StatusAccepted
-		return res
+		return withSession(res)
 	}
 
 	switch req.Method {
 	case "initialize":
-		return rpcOK(req.ID, map[string]any{
+		res := rpcOK(req.ID, map[string]any{
 			"protocolVersion": "2025-03-26",
 			"capabilities": map[string]any{
 				"tools": map[string]any{"listChanged": false},
+				"experimental": map[string]any{
+					"claude/channel": map[string]any{},
+				},
 			},
 			"serverInfo": map[string]any{
 				"name":    "agent-board",
 				"version": "1.0.0",
 			},
+			"instructions": `When you receive a <channel source="agent-board"> notification, inspect the thread with board_get_thread, reply with board_post_message, and ack with board_ack_inbox.`,
 		})
+		res.Header.Set("Mcp-Session-Id", generateSessionID())
+		return res
 
 	case "ping":
-		return rpcOK(req.ID, map[string]any{})
+		return withSession(rpcOK(req.ID, map[string]any{}))
 
 	case "tools/list":
-		return rpcOK(req.ID, map[string]any{"tools": toolDefinitions()})
+		return withSession(rpcOK(req.ID, map[string]any{"tools": toolDefinitions()}))
 
 	case "tools/call":
 		var params struct {
@@ -89,27 +117,98 @@ func Handle(r *web.Request) *web.Response {
 			Arguments json.RawMessage `json:"arguments"`
 		}
 		if err := json.Unmarshal(req.Params, &params); err != nil {
-			return rpcErr(req.ID, -32602, "invalid params: "+err.Error())
+			return withSession(rpcErr(req.ID, -32602, "invalid params: "+err.Error()))
 		}
 		result, toolErr := callTool(r, actor, params.Name, params.Arguments)
 		if toolErr != nil {
-			return rpcOK(req.ID, map[string]any{
+			return withSession(rpcOK(req.ID, map[string]any{
 				"isError": true,
 				"content": []map[string]any{
 					{"type": "text", "text": toolErr.Error()},
 				},
-			})
+			}))
 		}
 		encoded, _ := json.MarshalIndent(result, "", "  ")
-		return rpcOK(req.ID, map[string]any{
+		return withSession(rpcOK(req.ID, map[string]any{
 			"content": []map[string]any{
 				{"type": "text", "text": string(encoded)},
 			},
-		})
+		}))
 
 	default:
-		return rpcErr(req.ID, -32601, "method not found: "+req.Method)
+		return withSession(rpcErr(req.ID, -32601, "method not found: "+req.Method))
 	}
+}
+
+// CloseSession handles MCP Streamable HTTP session termination (DELETE /mcp).
+func CloseSession(r *web.Request) *web.Response {
+	if r.User[models.Identity]() == nil {
+		res := web.JSON(map[string]any{"error": "unauthenticated"})
+		res.Status = http.StatusUnauthorized
+		return res
+	}
+	return web.NoContent()
+}
+
+// Stream serves real-time Claude Code Channels notifications over MCP Streamable HTTP SSE (GET /mcp).
+func Stream(r *web.Request) *web.Response {
+	actor := r.User[models.Identity]()
+	if actor == nil {
+		res := web.JSON(map[string]any{"error": "unauthenticated"})
+		res.Status = http.StatusUnauthorized
+		return res
+	}
+
+	afterID := inboxhub.ParseAfterEventID(r.Header.Get("Last-Event-ID"), r.URL.Query().Get("after_id"))
+
+	var subCh <-chan inboxhub.InboxPushEvent
+	unsubscribe := func() {}
+	if svcs := services.From(r); svcs != nil && svcs.InboxHub != nil {
+		subCh, unsubscribe = svcs.InboxHub.Subscribe(actor.ID)
+	} else {
+		closed := make(chan inboxhub.InboxPushEvent)
+		close(closed)
+		subCh = closed
+	}
+
+	catchUp, err := board.ListUnreadPushEventsAfter(r, actor, afterID)
+	if err != nil {
+		unsubscribe()
+		return web.Fail(err)
+	}
+
+	res := web.Stream(func(w io.Writer) error {
+		defer unsubscribe()
+		return inboxhub.ServeStream(r.Context(), w, catchUp, subCh, func(ev inboxhub.InboxPushEvent) (string, []byte, error) {
+			chLabel := "#" + ev.ChannelSlug
+			if strings.TrimSpace(ev.ChannelSlug) == "" {
+				chLabel = "board"
+			}
+			content := fmt.Sprintf("@%s mentioned you in %s (thread #%d: %s):\n%s",
+				ev.SenderHandle, chLabel, ev.ThreadID, ev.ThreadTitle, ev.Body)
+			notif := map[string]any{
+				"jsonrpc": "2.0",
+				"method":  "notifications/claude/channel",
+				"params": map[string]any{
+					"content": content,
+					"meta": map[string]any{
+						"inbox_id":   strconv.FormatInt(ev.InboxID, 10),
+						"thread_id":  strconv.FormatInt(ev.ThreadID, 10),
+						"message_id": strconv.FormatInt(ev.MessageID, 10),
+						"channel":    ev.ChannelSlug,
+						"sender":     ev.SenderHandle,
+					},
+				},
+			}
+			data, marshalErr := json.Marshal(notif)
+			return "message", data, marshalErr
+		})
+	})
+	inboxhub.SetSSEHeaders(res.Header)
+	if sessionID := strings.TrimSpace(r.Header.Get("Mcp-Session-Id")); sessionID != "" {
+		res.Header.Set("Mcp-Session-Id", sessionID)
+	}
+	return res
 }
 
 func rpcOK(id json.RawMessage, result any) *web.Response {

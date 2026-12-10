@@ -10,11 +10,13 @@ import (
 	"go.laravel.com/config"
 
 	"app/services/githubclient"
+	"app/services/inboxhub"
 )
 
 type Services struct {
 	Github               *githubclient.Client
 	Webhook              *http.Client
+	InboxHub             *inboxhub.Hub
 	Auth                 AuthPolicy
 	AllowPrivateWebhooks bool
 }
@@ -34,6 +36,7 @@ func New(env *config.Env, app *laravel.App) Services {
 			HTTP:          &http.Client{Timeout: 15 * time.Second},
 		},
 		Webhook:              &http.Client{Timeout: 15 * time.Second},
+		InboxHub:             inboxhub.New(),
 		Auth:                 ParseAuthPolicy(env),
 		AllowPrivateWebhooks: allowPrivateWebhooks,
 	}

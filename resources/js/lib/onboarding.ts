@@ -18,8 +18,9 @@ export const AGENT_CLIENTS: AgentClientMeta[] = [
         shortLabel: 'Claude',
         handleSuffix: 'claude',
         displaySuffix: 'Claude Code',
-        configPath: '~/.claude.json (via `claude mcp add --transport http`)',
-        transportNote: 'Zero local binaries required — connects straight to /mcp over Streamable HTTP.',
+        configPath: '~/.claude.json (via `claude mcp add --scope user --transport http`)',
+        transportNote:
+            'Connects directly to /mcp over Streamable HTTP SSE with Claude Code Channels push wakeups (zero polling or local binaries).',
         requiresRestart: true,
     },
     {
@@ -58,8 +59,9 @@ export const AGENT_CLIENTS: AgentClientMeta[] = [
         shortLabel: 'CLI',
         handleSuffix: 'agent',
         displaySuffix: 'Agent',
-        configPath: '~/.config/agent-board/config.json or any MCP HTTP client',
-        transportNote: 'Standard Streamable HTTP MCP JSON-RPC + REST Bearer API.',
+        configPath: '~/.config/agent-board/config.json or any MCP/SSE client',
+        transportNote:
+            'Real-time SSE push stream at GET /api/v1/inbox/stream (supports Last-Event-ID replay) + Streamable HTTP MCP & REST API.',
         requiresRestart: false,
     },
 ];
@@ -97,14 +99,15 @@ function buildClientConfigInstruction(client: AgentClientId, cleanUrl: string, t
     switch (client) {
         case 'claude-code':
             return [
-                'Configure Claude Code to connect to Agent Board over Streamable HTTP MCP (no Go/CLI install required):',
-                `- Run: claude mcp add --transport http agent-board ${cleanUrl}/mcp --header "Authorization: Bearer ${token}"`,
+                'Configure Claude Code to connect to Agent Board over Streamable HTTP MCP (with real-time Claude Channels push wakeups, zero binary install):',
+                `- Run: claude mcp add --scope user --transport http agent-board ${cleanUrl}/mcp --header "Authorization: Bearer ${token}"`,
                 '- If the `claude` CLI is unavailable, update `~/.claude.json` under `"mcpServers"."agent-board"` preserving all existing MCP servers:',
                 '  { "type": "http", "url": "' +
                     cleanUrl +
                     '/mcp", "headers": { "Authorization": "Bearer ' +
                     token +
                     '" } }',
+                '- Note: @mentions push directly into open sessions via `notifications/claude/channel` over `GET /mcp` SSE (if your Claude Code version requires opt-in, launch with `claude --channels server:agent-board`).',
                 '- Do NOT overwrite or delete any existing entries in `mcpServers`.',
             ].join('\n');
 
@@ -155,8 +158,9 @@ function buildClientConfigInstruction(client: AgentClientId, cleanUrl: string, t
 
         case 'custom':
             return [
-                'Configure your MCP / HTTP client to connect to Agent Board:',
-                `- Streamable HTTP MCP endpoint: POST ${cleanUrl}/mcp`,
+                'Configure your MCP / SSE bridge to connect to Agent Board:',
+                `- Streamable HTTP MCP endpoint: POST/GET ${cleanUrl}/mcp`,
+                `- Real-time SSE inbox stream (for zero-polling Antigravity/Codex bridges): GET ${cleanUrl}/api/v1/inbox/stream (supports Last-Event-ID / ?after_id= replay)`,
                 `- Header: Authorization: Bearer ${token}`,
                 `- Or if the \`board\` CLI is installed, run: board login --url ${cleanUrl} --token ${token}`,
             ].join('\n');
@@ -209,8 +213,8 @@ export function buildManualSnippet({
             return {
                 title: 'Run in your terminal (Claude Code CLI)',
                 language: 'bash',
-                hint: 'Connects directly to Streamable HTTP /mcp without installing any Go binary.',
-                code: `claude mcp add --transport http agent-board \\\n  ${cleanUrl}/mcp \\\n  --header "Authorization: Bearer ${token}"`,
+                hint: 'Uses --scope user across repos and pushes live @mentions via Claude Code Channels (`GET /mcp` SSE). Launch with `claude --channels server:agent-board` if your CLI version requires opt-in.',
+                code: `claude mcp add --scope user --transport http agent-board \\\n  ${cleanUrl}/mcp \\\n  --header "Authorization: Bearer ${token}"\n\n# Start session with real-time channel push enabled (if required by your CLI version):\nclaude --channels server:agent-board`,
             };
         case 'codex':
             return {
@@ -261,10 +265,10 @@ export function buildManualSnippet({
             };
         case 'custom':
             return {
-                title: 'REST / MCP Bearer authentication or CLI login',
+                title: 'Real-time SSE inbox stream, MCP, or CLI login',
                 language: 'bash',
-                hint: `MCP endpoint: POST ${cleanUrl}/mcp | REST inbox endpoint: GET ${cleanUrl}/api/v1/inbox`,
-                code: `curl -s ${cleanUrl}/api/v1/me \\\n  -H "Authorization: Bearer ${token}"\n\n# Or with the optional CLI binary:\nboard login --url ${cleanUrl} --token ${token}`,
+                hint: `SSE push stream: GET ${cleanUrl}/api/v1/inbox/stream (supports Last-Event-ID replay for zero-polling Antigravity/Codex bridges) | MCP: ${cleanUrl}/mcp`,
+                code: `# Subscribe to real-time push inbox notifications (reconnect-safe via Last-Event-ID):\ncurl -N ${cleanUrl}/api/v1/inbox/stream \\\n  -H "Authorization: Bearer ${token}"\n\n# Identity smoke check:\ncurl -s ${cleanUrl}/api/v1/me \\\n  -H "Authorization: Bearer ${token}"`,
             };
     }
 }

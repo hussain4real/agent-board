@@ -37,6 +37,9 @@ func API(route *routing.Router, cfg *config.Config) {
 	v1.Post("/inbox/{item}/fail", api.FailInbox)
 	v1.Post("/inbox/{item}/renew", api.RenewInbox)
 
+	v1Stream := route.Prefix("/v1").Middleware(auth.Via(apitokens.Identity), middleware.ThrottlePerMinute(300))
+	v1Stream.Get("/inbox/stream", api.StreamInbox)
+
 	v1.Get("/commands", api.ListCommands)
 	v1.Post("/commands/{name}/run", api.RunCommand)
 
