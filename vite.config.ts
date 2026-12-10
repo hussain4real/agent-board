@@ -20,7 +20,7 @@ export default defineConfig({
         laravel({
             input: ['resources/css/app.css', 'resources/js/app.tsx'],
             refresh: false,
-            detectTls: false,
+            detectTls: 'agent-board-go.test',
         }),
         inertia(),
         react(),
@@ -28,7 +28,7 @@ export default defineConfig({
         wgslVitePlugin(),
     ]),
     server: {
-        host: 'localhost',
+        host: 'agent-board-go.test',
         watch: { ignored: ['**/storage/**'] },
     },
 });
