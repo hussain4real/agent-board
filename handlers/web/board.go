@@ -850,13 +850,22 @@ func UpdateIdentityWake(r *web.Request) *web.Response {
 		return web.Redirect(safeIdentityRedirect(form.RedirectTo))
 	}
 
+	if identity.Kind == "human" {
+		return web.Invalid("format", "Only agent and workflow identities can be woken in the cloud")
+	}
 	target := strings.TrimSpace(form.URL)
-	if err := commands.ValidateWebhookURL(target, commands.AllowPrivateWebhooks(r)); err != nil {
+	if err := wake.ValidateURL(r, form.Format, target); err != nil {
 		return web.Invalid("url", err.Error())
 	}
+
+	// A saved token only stays valid for the endpoint it was issued for, so keep it only when
+	// neither the format nor the URL changed.
 	token := strings.TrimSpace(form.Token)
-	hasStoredToken := identity.WakeTokenEncrypted != nil && strings.TrimSpace(*identity.WakeTokenEncrypted) != ""
-	if form.Format == wake.FormatClaudeRoutine && token == "" && !hasStoredToken {
+	sameEndpoint := identity.WakeFormat != nil && *identity.WakeFormat == form.Format &&
+		identity.WakeURL != nil && *identity.WakeURL == target
+	keepToken := token == "" && sameEndpoint &&
+		identity.WakeTokenEncrypted != nil && strings.TrimSpace(*identity.WakeTokenEncrypted) != ""
+	if form.Format == wake.FormatClaudeRoutine && token == "" && !keepToken {
 		return web.Invalid("token", "Paste the API trigger token from the Claude routine")
 	}
 
@@ -865,12 +874,15 @@ func UpdateIdentityWake(r *web.Request) *web.Response {
 		"wake_url":        target,
 		"wake_last_error": nil,
 	}
-	if token != "" {
+	switch {
+	case token != "":
 		encrypted, err := crypt.EncryptString(r, token)
 		if err != nil {
 			return web.Fail(err)
 		}
 		updates["wake_token_encrypted"] = encrypted
+	case !keepToken:
+		updates["wake_token_encrypted"] = nil
 	}
 	if err := model.Update(r, &identity, updates); err != nil {
 		return web.Fail(err)

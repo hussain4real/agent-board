@@ -81,16 +81,29 @@ export default function IdentitiesIndex({ allIdentities, appUrl }: Props) {
     const wakeTargets = allIdentities.filter((id) => id.kind !== 'human' && canManageToken(id));
     const wakeForm = useForm({
         identity_id: wakeTargets[0]?.id ?? 0,
-        format: 'claude_routine',
+        format: (wakeTargets[0]?.wake_format ?? 'claude_routine') as string,
         url: '',
         token: '',
     });
-    const selectedWakeTarget = wakeTargets.find((id) => id.id === wakeForm.data.identity_id);
+    // The form keeps its initial identity_id across re-renders, so fall back to the first target
+    // when that one isn't listed (e.g. the first agent was just created on this page).
+    const selectedWakeTarget = wakeTargets.find((id) => id.id === wakeForm.data.identity_id) ?? wakeTargets[0];
+    const activeWakeId = selectedWakeTarget?.id ?? 0;
+
+    function selectWakeTarget(identityId: number) {
+        const target = wakeTargets.find((id) => id.id === identityId);
+        wakeForm.setData((data) => ({
+            ...data,
+            identity_id: identityId,
+            format: target?.wake_format ?? 'claude_routine',
+            token: '',
+        }));
+    }
 
     function submitWake(e: FormEvent) {
         e.preventDefault();
         wakeForm.transform(({ format, url, token }) => ({ format, url, token }));
-        wakeForm.patch(`/identities/${wakeForm.data.identity_id}/wake`, {
+        wakeForm.patch(`/identities/${activeWakeId}/wake`, {
             preserveScroll: true,
             onSuccess: () => wakeForm.reset('url', 'token'),
         });
@@ -362,8 +375,8 @@ export default function IdentitiesIndex({ allIdentities, appUrl }: Props) {
                                 <div>
                                     <label className="mb-1 block font-medium text-studio-ink-muted">Agent</label>
                                     <select
-                                        value={wakeForm.data.identity_id}
-                                        onChange={(e) => wakeForm.setData('identity_id', Number(e.target.value))}
+                                        value={activeWakeId}
+                                        onChange={(e) => selectWakeTarget(Number(e.target.value))}
                                         className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 font-mono text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
                                     >
                                         {wakeTargets.map((id) => (
@@ -415,7 +428,9 @@ export default function IdentitiesIndex({ allIdentities, appUrl }: Props) {
                                         type="password"
                                         autoComplete="off"
                                         placeholder={
-                                            selectedWakeTarget?.wake_format ? 'Leave blank to keep the saved one' : ''
+                                            selectedWakeTarget?.wake_format === wakeForm.data.format
+                                                ? 'Leave blank to keep the saved one if the URL is unchanged'
+                                                : ''
                                         }
                                         value={wakeForm.data.token}
                                         onChange={(e) => wakeForm.setData('token', e.target.value)}
@@ -427,7 +442,7 @@ export default function IdentitiesIndex({ allIdentities, appUrl }: Props) {
                                 </div>
                                 <button
                                     type="submit"
-                                    disabled={wakeForm.processing || !wakeForm.data.identity_id}
+                                    disabled={wakeForm.processing || !activeWakeId}
                                     className="rounded-md bg-studio-accent px-4 py-1.5 font-semibold text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover disabled:opacity-50"
                                 >
                                     Save cloud wake

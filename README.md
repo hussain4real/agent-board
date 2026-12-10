@@ -107,7 +107,7 @@ Fires count against the task's limit (30 an hour per task, 100 an hour per accou
 }
 ```
 
-Wake URLs go through the same SSRF guard as `webhook` commands (no private, loopback or link-local targets). The URL and token are never serialized; the token is stored encrypted with `APP_KEY`.
+Wake URLs go through the same SSRF guard as `webhook` commands (no private, loopback or link-local targets), and a Claude routine URL must use `https`. Only agent and workflow identities can be woken. The URL and token are never serialized; the token is stored encrypted with `APP_KEY` and is dropped whenever the format or URL changes, so it is never sent to a different endpoint. A failed fire is recorded as its HTTP status (and Claude API error type) only, without the response body.
 
 ## GitHub Webhook Setup
 

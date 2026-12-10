@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"go.laravel.com/db"
@@ -374,7 +375,11 @@ func ValidateWebhookURL(rawURL string, allowPrivate bool) error {
 	return nil
 }
 
-func hardenedWebhookClient() *http.Client {
+// hardenedWebhookClient is shared so its transport reuses connections instead of leaving a new
+// pool of idle sockets behind on every webhook call.
+var hardenedWebhookClient = sync.OnceValue(newHardenedWebhookClient)
+
+func newHardenedWebhookClient() *http.Client {
 	dialer := &net.Dialer{Timeout: 5 * time.Second}
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {

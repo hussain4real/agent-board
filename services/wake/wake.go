@@ -15,6 +15,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -45,6 +46,8 @@ const (
 	maxErrorChars   = 500
 )
 
+var safeErrorType = regexp.MustCompile(`^[a-z_]{1,64}$`)
+
 // Formats lists the accepted wake formats.
 var Formats = []string{FormatClaudeRoutine, FormatGeneric}
 
@@ -53,6 +56,21 @@ func Enabled(identity *models.Identity) bool {
 	return identity != nil &&
 		identity.WakeFormat != nil && strings.TrimSpace(*identity.WakeFormat) != "" &&
 		identity.WakeURL != nil && strings.TrimSpace(*identity.WakeURL) != ""
+}
+
+// ValidateURL checks a wake URL with the same SSRF guard as webhook commands. A Claude routine
+// URL must also use https, because every fire carries the trigger's Bearer token.
+func ValidateURL(ctx context.Context, format, rawURL string) error {
+	allowPrivate := commands.AllowPrivateWebhooks(ctx)
+	if err := commands.ValidateWebhookURL(rawURL, allowPrivate); err != nil {
+		return err
+	}
+	if format == FormatClaudeRoutine && !allowPrivate {
+		if parsed, err := url.Parse(strings.TrimSpace(rawURL)); err != nil || !strings.EqualFold(parsed.Scheme, "https") {
+			return errors.New("a Claude routine URL must use https")
+		}
+	}
+	return nil
 }
 
 // Payload is the JSON body POSTed to a generic wake webhook.
@@ -175,7 +193,7 @@ func buildPayload(ctx context.Context, item *models.InboxItem, recipient *models
 
 func send(ctx context.Context, recipient *models.Identity, payload Payload) error {
 	target := strings.TrimSpace(*recipient.WakeURL)
-	if err := commands.ValidateWebhookURL(target, commands.AllowPrivateWebhooks(ctx)); err != nil {
+	if err := ValidateURL(ctx, *recipient.WakeFormat, target); err != nil {
 		return err
 	}
 	token, err := decryptToken(ctx, recipient)
@@ -222,9 +240,24 @@ func send(ctx context.Context, recipient *models.Identity, payload Payload) erro
 	defer resp.Body.Close()
 	respBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("wake webhook returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBytes)))
+		return responseError(resp.StatusCode, respBytes)
 	}
 	return nil
+}
+
+// responseError summarizes a failed response without its body, which may echo the target URL
+// or other request details, because wake_last_error is visible to every signed-in user. Only
+// the error type of a Claude API error body ("rate_limit_error") is kept.
+func responseError(status int, body []byte) error {
+	var parsed struct {
+		Error struct {
+			Type string `json:"type"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(body, &parsed) == nil && safeErrorType.MatchString(parsed.Error.Type) {
+		return fmt.Errorf("wake webhook returned HTTP %d (%s)", status, parsed.Error.Type)
+	}
+	return fmt.Errorf("wake webhook returned HTTP %d", status)
 }
 
 // RoutineText renders the per-run context sent to a Claude Code cloud scheduled task.

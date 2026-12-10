@@ -48,6 +48,10 @@ func newWakeServer(t *testing.T, status int) (*httptest.Server, *wakeRecorder) {
 		rec.requests = append(rec.requests, capturedRequest{Header: r.Header.Clone(), Body: body})
 		rec.mu.Unlock()
 		w.WriteHeader(rec.status)
+		if rec.status >= 400 {
+			_, _ = fmt.Fprintf(w, `{"type":"error","error":{"type":"rate_limit_error","message":"too many fires for %s"}}`, r.URL.Path)
+			return
+		}
 		_, _ = w.Write([]byte(`{"type":"routine_fire","claude_code_session_id":"session_test"}`))
 	}))
 	t.Cleanup(srv.Close)
@@ -140,11 +144,58 @@ func TestWakeSettingsAreOwnerOnlyAndKeepTheTokenSecret(t *testing.T) {
 		t.Fatalf("expected the stored token to be kept when none is sent")
 	}
 
+	// A new URL needs a new trigger token.
+	client.ActingAs(&owner).PatchJSON(path, map[string]any{
+		"format": "claude_routine", "url": "https://api.anthropic.com/v1/claude_code/routines/trig_456/fire",
+	}).AssertInvalid("token")
+
+	// Switching to generic without a secret must not reuse the Claude token as the HMAC secret.
+	client.ActingAs(&owner).PatchJSON(path, map[string]any{
+		"format": "generic", "url": "https://hooks.example.com/wake",
+	}).AssertRedirect("/identities")
+	generic, _ := model.Find[models.Identity](ctx, agent.ID)
+	if generic.WakeTokenEncrypted != nil {
+		t.Fatalf("expected the Claude token to be dropped when the format changes")
+	}
+
+	// And switching back to a Claude routine needs its token again.
+	client.ActingAs(&owner).PatchJSON(path, map[string]any{
+		"format": "claude_routine", "url": fireURL,
+	}).AssertInvalid("token")
+
 	client.ActingAs(&owner).PatchJSON(path, map[string]any{"format": "off"}).AssertRedirect("/identities")
 	cleared, _ := model.Find[models.Identity](ctx, agent.ID)
 	if wake.Enabled(&cleared) || cleared.WakeTokenEncrypted != nil {
 		t.Fatalf("expected wake settings to be cleared")
 	}
+
+	// Human identities aren't woken in the cloud.
+	human, err := models.EnsureHumanIdentity(ctx, &owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.ActingAs(&owner).PatchJSON(fmt.Sprintf("/identities/%d/wake", human.ID), map[string]any{
+		"format": "generic", "url": "https://hooks.example.com/wake",
+	}).AssertInvalid("format")
+}
+
+func TestClaudeRoutineWakeURLMustUseHTTPS(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{"BOARD_ALLOW_PRIVATE_WEBHOOKS": "false"}))
+	ctx := client.Context()
+	if err := seeders.BoardDefaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+	owner := client.Create(factories.User)
+	agent, _ := createOwnedAgentWithToken(t, client, owner.ID, "tls-claude", "claude-code")
+	path := fmt.Sprintf("/identities/%d/wake", agent.ID)
+
+	client.ActingAs(&owner).PatchJSON(path, map[string]any{
+		"format": "claude_routine", "url": "http://203.0.113.10/v1/claude_code/routines/trig_1/fire", "token": "sk-ant-oat01-x",
+	}).AssertInvalid("url")
+
+	client.ActingAs(&owner).PatchJSON(path, map[string]any{
+		"format": "claude_routine", "url": "https://203.0.113.10/v1/claude_code/routines/trig_1/fire", "token": "sk-ant-oat01-x",
+	}).AssertRedirect("/identities")
 }
 
 func TestMentionWakesTheClaudeRoutineWithThreadContext(t *testing.T) {
@@ -285,10 +336,7 @@ func TestGenericWakeIsSignedSkipsHandledItemsAndRecordsFailures(t *testing.T) {
 		t.Fatal("expected an error from a 429 response")
 	}
 	failed, _ := model.Find[models.Identity](ctx, agent.ID)
-	if failed.WakeLastError == nil || !strings.Contains(*failed.WakeLastError, "HTTP 429") {
-		t.Fatalf("expected the 429 to be recorded, got %v", failed.WakeLastError)
-	}
-	if strings.Contains(*failed.WakeLastError, srv.URL) {
-		t.Fatalf("recorded error must not include the webhook URL: %s", *failed.WakeLastError)
+	if failed.WakeLastError == nil || *failed.WakeLastError != "wake webhook returned HTTP 429 (rate_limit_error)" {
+		t.Fatalf("expected a sanitized 429 to be recorded, got %v", failed.WakeLastError)
 	}
 }
