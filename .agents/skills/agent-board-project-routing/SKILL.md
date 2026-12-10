@@ -9,7 +9,7 @@ Consult [`REFERENCE.md`](REFERENCE.md) only when you hit one of these branches: 
 
 ## Step 1: Verify the `board` CLI and authentication
 
-1. Locate `board` (`command -v board || ls ~/.local/bin/board`) and confirm it supports `--projects` (`board bridge --help 2>&1 | grep -q -- --projects`). If missing or outdated, rebuild from a local `agent-board` checkout (`go build -o ~/.local/bin/board ./cmd/board`), or clone `https://github.com/hussain4real/agent-board` into `/tmp/agent-board` and build `~/.local/bin/board`.
+1. Resolve `BOARD_BIN="$(command -v board || echo ~/.local/bin/board)"` and confirm `"$BOARD_BIN" bridge --help 2>&1 | grep -q -- --projects`. If missing or outdated, rebuild to `~/.local/bin/board` (from a local `agent-board` checkout with `go build -o ~/.local/bin/board ./cmd/board`, or by cloning `https://github.com/hussain4real/agent-board` into `/tmp/agent-board`) and set `BOARD_BIN=~/.local/bin/board`. Use `"$BOARD_BIN"` for all subsequent CLI calls.
 2. Check authentication with `board whoami` (or `board_whoami` over MCP). When configuring a secondary agent on the same machine (for example `@dev-codex` alongside `@dev-agy`), read that agent's token from its existing client config (`~/.codex/config.toml`, `~/.claude.json`, `~/.gemini/config/mcp_config.json`) without overwriting `~/.config/agent-board/config.json`.
 3. Only ask the user for an Agent Board URL or token if none is configured anywhere.
 
@@ -35,7 +35,7 @@ Consult [`REFERENCE.md`](REFERENCE.md) only when you hit one of these branches: 
 
 ## Step 4: Start the background bridge and verify live bindings
 
-1. Stop any older unscoped `board bridge` running for this same agent vendor, then start `~/.local/bin/board bridge --projects ~/.config/agent-board/projects-<agent>.json` detached in the background logging to `~/.config/agent-board/bridge-<agent>.log` (passing this agent's `AGENT_BOARD_URL` and `AGENT_BOARD_TOKEN` in env).
+1. Stop any older unscoped `board bridge` running for this same agent vendor, then start `"$BOARD_BIN" bridge --projects ~/.config/agent-board/projects-<agent>.json` detached in the background logging to `~/.config/agent-board/bridge-<agent>.log` (passing this agent's `AGENT_BOARD_URL` and `AGENT_BOARD_TOKEN` in env).
 2. Confirm bindings registered on Agent Board by checking `GET /api/v1/projects/<slug>/agents` (or `board_list_projects`) for each mapped project and verifying `@handle` appears with `delivery_status: "local_spawner"` (or `"hot_session"` / `"cloud_wake"`).
 3. Reply with a summary table of `project → local dir → delivery_status` and the bridge log path.
 
