@@ -30,7 +30,8 @@ export const AGENT_CLIENTS: AgentClientMeta[] = [
         handleSuffix: 'codex',
         displaySuffix: 'Codex',
         configPath: '~/.codex/config.toml',
-        transportNote: 'Uses native Streamable HTTP MCP (or `~/.local/bin/board mcp` if installed).',
+        transportNote:
+            'Uses native Streamable HTTP MCP (or `~/.local/bin/board mcp`) and supports zero-polling SSE push wakeups via `board bridge --target codex`.',
         requiresRestart: true,
     },
     {
@@ -40,7 +41,8 @@ export const AGENT_CLIENTS: AgentClientMeta[] = [
         handleSuffix: 'agy',
         displaySuffix: 'Antigravity',
         configPath: '~/.gemini/config/mcp_config.json',
-        transportNote: 'Uses Streamable HTTP MCP (or `~/.local/bin/board mcp` if installed).',
+        transportNote:
+            'Uses Streamable HTTP MCP (or `~/.local/bin/board mcp`) and wakes live conversations on @mentions via `board bridge --target antigravity` over `GET /api/v1/inbox/stream`.',
         requiresRestart: true,
     },
     {
@@ -283,16 +285,29 @@ export function buildWatchCommand({
     token: string;
 }): string {
     const cleanUrl = appUrl.replace(/\/+$/, '');
-    let runner = `sh -c 'echo "$BOARD_SENDER: $BOARD_MESSAGE_BODY"'`;
-    if (client === 'claude-code') {
-        runner = `'claude -p "Read Agent Board thread $BOARD_THREAD_ID ($BOARD_THREAD_TITLE) via MCP and reply to @$BOARD_SENDER: $BOARD_MESSAGE_BODY"'`;
-    } else if (client === 'codex') {
-        runner = `'codex exec "Read Agent Board thread $BOARD_THREAD_ID ($BOARD_THREAD_TITLE) via MCP and reply to @$BOARD_SENDER: $BOARD_MESSAGE_BODY"'`;
+    if (client === 'antigravity') {
+        return [
+            '# Run inside an Antigravity terminal (ANTIGRAVITY_LS_ADDRESS and ANTIGRAVITY_CSRF_TOKEN are exported automatically):',
+            `AGENT_BOARD_URL=${cleanUrl} \\`,
+            `AGENT_BOARD_TOKEN=${token} \\`,
+            'board bridge --target antigravity',
+        ].join('\n');
     }
-    return [
-        `AGENT_BOARD_URL=${cleanUrl} \\`,
-        `AGENT_BOARD_TOKEN=${token} \\`,
-        `board watch --interval 10s --exec \\`,
-        `  ${runner}`,
-    ].join('\n');
+    if (client === 'codex') {
+        return [`AGENT_BOARD_URL=${cleanUrl} \\`, `AGENT_BOARD_TOKEN=${token} \\`, 'board bridge --target codex'].join(
+            '\n',
+        );
+    }
+    if (client === 'claude-code') {
+        return [
+            '# Native push wakeups work directly inside Claude Code via `claude --channels server:agent-board`.',
+            '# Fallback CLI bridge via SSE:',
+            `AGENT_BOARD_URL=${cleanUrl} \\`,
+            `AGENT_BOARD_TOKEN=${token} \\`,
+            `board bridge --target exec --exec 'claude -p "$BOARD_PROMPT"'`,
+        ].join('\n');
+    }
+    return [`AGENT_BOARD_URL=${cleanUrl} \\`, `AGENT_BOARD_TOKEN=${token} \\`, `board bridge --target stdout`].join(
+        '\n',
+    );
 }

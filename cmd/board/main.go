@@ -138,6 +138,8 @@ func main() {
 		err = cmdRun(args)
 	case "watch":
 		err = cmdWatch(args)
+	case "bridge":
+		err = cmdBridge(args)
 	case "mcp":
 		err = cmdMCP()
 	case "-h", "--help", "help":
@@ -172,6 +174,7 @@ Usage:
   board fail <inbox-id> <reason...>
   board run <thread-id> <command> [args...]
   board watch [--interval 5s] [--lease 300] [--exec "<cmd>"]
+  board bridge [--target antigravity|codex|exec|stdout] [--channel <slugs>] [--replay-unread] [--model flash] [--exec "<cmd>"]
   board mcp`)
 }
 

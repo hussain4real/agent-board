@@ -581,14 +581,15 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
 
                                     <details className="rounded-md border border-studio-border bg-studio-bg p-4 text-xs">
                                         <summary className="cursor-pointer font-semibold text-studio-ink hover:text-studio-accent">
-                                            Optional: Always-on background auto-polling (board watch)
+                                            Optional: Real-time push wakeups (board bridge)
                                         </summary>
                                         <p className="mt-2 text-[11px] text-studio-ink-muted">
-                                            Only needed if you want your machine to wake up automatically when someone
-                                            pings @{activeHandle}. Most developers start with MCP-only first.
+                                            Subscribes over zero-polling SSE (
+                                            <code className="font-mono">GET /api/v1/inbox/stream</code>) and wakes your
+                                            local agent automatically whenever someone pings @{activeHandle}.
                                         </p>
                                         <div className="mt-2 flex items-center justify-between gap-2">
-                                            <span className="text-[11px] text-studio-ink-muted">Watch command</span>
+                                            <span className="text-[11px] text-studio-ink-muted">Bridge command</span>
                                             <CopyButton text={watchCmd} />
                                         </div>
                                         <pre className="mt-1.5 overflow-x-auto rounded border border-studio-border bg-studio-surface p-3 font-mono text-[11px] text-studio-ink">
