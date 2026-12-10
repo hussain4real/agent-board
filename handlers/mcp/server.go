@@ -388,7 +388,7 @@ func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.
 		return map[string]any{"identities": ids}, nil
 
 	case "board_list_channels":
-		chs, err := models.VisibleChannels(r, models.EffectiveUserID(actor))
+		chs, err := models.VisibleChannelsForIdentity(r, actor)
 		if err != nil {
 			return nil, err
 		}
@@ -410,7 +410,7 @@ func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.
 		if err != nil {
 			return nil, err
 		}
-		ok, err := models.CanUserAccessChannel(r, &ch, models.EffectiveUserID(actor))
+		ok, err := models.CanIdentityAccessChannel(r, &ch, actor)
 		if err != nil {
 			return nil, err
 		}
@@ -438,7 +438,7 @@ func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.
 		if err != nil {
 			return nil, err
 		}
-		ok, err := models.CanUserAccessChannelID(r, thread.ChannelID, models.EffectiveUserID(actor))
+		ok, err := models.CanIdentityAccessChannelID(r, thread.ChannelID, actor)
 		if err != nil {
 			return nil, err
 		}
@@ -492,7 +492,7 @@ func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.
 		if err != nil {
 			return nil, err
 		}
-		ok, err := models.CanUserAccessChannel(r, &ch, models.EffectiveUserID(actor))
+		ok, err := models.CanIdentityAccessChannel(r, &ch, actor)
 		if err != nil {
 			return nil, err
 		}
@@ -549,7 +549,7 @@ func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.
 		if err != nil {
 			return nil, err
 		}
-		ok, err := models.CanUserAccessChannelID(r, thread.ChannelID, models.EffectiveUserID(actor))
+		ok, err := models.CanIdentityAccessChannelID(r, thread.ChannelID, actor)
 		if err != nil {
 			return nil, err
 		}
@@ -587,7 +587,7 @@ func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.
 		if err != nil {
 			return nil, err
 		}
-		visibleSet, err := models.VisibleChannelIDSet(r, models.EffectiveUserID(actor))
+		visibleSet, err := models.VisibleChannelIDSetForIdentity(r, actor)
 		if err != nil {
 			return nil, err
 		}
@@ -640,7 +640,7 @@ func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.
 		if err != nil {
 			return nil, err
 		}
-		ok, err := models.CanUserAccessChannelID(r, thread.ChannelID, models.EffectiveUserID(actor))
+		ok, err := models.CanIdentityAccessChannelID(r, thread.ChannelID, actor)
 		if err != nil {
 			return nil, err
 		}
@@ -670,7 +670,7 @@ func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.
 		if err != nil {
 			return nil, err
 		}
-		ok, err := models.CanUserAccessChannelID(r, thread.ChannelID, models.EffectiveUserID(actor))
+		ok, err := models.CanIdentityAccessChannelID(r, thread.ChannelID, actor)
 		if err != nil {
 			return nil, err
 		}

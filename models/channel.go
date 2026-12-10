@@ -45,6 +45,21 @@ func (ChannelMember) TableName() string {
 	return "channel_members"
 }
 
+type ChannelIdentity struct {
+	ID            int64     `json:"id"`
+	ChannelID     int64     `json:"channel_id"`
+	IdentityID    int64     `json:"identity_id"`
+	AddedByUserID *int64    `json:"added_by_user_id"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
+
+	Identity *Identity `json:"identity,omitzero" model:"belongs_to"`
+}
+
+func (ChannelIdentity) TableName() string {
+	return "channel_identities"
+}
+
 // EffectiveUserID resolves the owning user ID for a human or agent identity.
 func EffectiveUserID(id *Identity) *int64 {
 	if id == nil {
@@ -97,6 +112,107 @@ func VisibleChannels(ctx context.Context, userID *int64) ([]Channel, error) {
 		}
 	}
 	return visible, nil
+}
+
+// VisibleChannelsForIdentity returns all non-archived channels accessible to ident directly
+// (via channel_identities) or via its owning user (created_by_user_id or channel_members).
+func VisibleChannelsForIdentity(ctx context.Context, ident *Identity) ([]Channel, error) {
+	userID := EffectiveUserID(ident)
+	all, err := model.Query[Channel]().
+		WhereEq("is_archived", false).
+		OrderBy("slug").
+		Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	userMemberSet := make(map[int64]bool)
+	if userID != nil && *userID > 0 {
+		memberships, err := model.Query[ChannelMember]().
+			WhereEq("user_id", *userID).
+			Get(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range memberships {
+			userMemberSet[m.ChannelID] = true
+		}
+	}
+
+	identGrantSet := make(map[int64]bool)
+	if ident != nil && ident.ID > 0 {
+		grants, err := model.Query[ChannelIdentity]().
+			WhereEq("identity_id", ident.ID).
+			Get(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, g := range grants {
+			identGrantSet[g.ChannelID] = true
+		}
+	}
+
+	visible := make([]Channel, 0, len(all))
+	for _, ch := range all {
+		if !ch.IsPrivate {
+			visible = append(visible, ch)
+			continue
+		}
+		if identGrantSet[ch.ID] {
+			visible = append(visible, ch)
+			continue
+		}
+		if userID != nil && *userID > 0 && ((ch.CreatedByUserID != nil && *ch.CreatedByUserID == *userID) || userMemberSet[ch.ID]) {
+			visible = append(visible, ch)
+		}
+	}
+	return visible, nil
+}
+
+// VisibleChannelIDSetForIdentity returns a lookup map of channel IDs accessible to ident.
+func VisibleChannelIDSetForIdentity(ctx context.Context, ident *Identity) (map[int64]bool, error) {
+	visible, err := VisibleChannelsForIdentity(ctx, ident)
+	if err != nil {
+		return nil, err
+	}
+	set := make(map[int64]bool, len(visible))
+	for _, ch := range visible {
+		set[ch.ID] = true
+	}
+	return set, nil
+}
+
+// CanIdentityAccessChannel reports whether ident may access ch directly or via its owning user.
+func CanIdentityAccessChannel(ctx context.Context, ch *Channel, ident *Identity) (bool, error) {
+	if ch == nil {
+		return false, nil
+	}
+	if !ch.IsPrivate {
+		return true, nil
+	}
+	if ident == nil || ident.ID <= 0 {
+		return false, nil
+	}
+	_, err := model.Query[ChannelIdentity]().
+		WhereEq("channel_id", ch.ID).
+		WhereEq("identity_id", ident.ID).
+		First(ctx)
+	if err == nil {
+		return true, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+	return CanUserAccessChannel(ctx, ch, EffectiveUserID(ident))
+}
+
+// CanIdentityAccessChannelID reports whether ident may access channelID.
+func CanIdentityAccessChannelID(ctx context.Context, channelID int64, ident *Identity) (bool, error) {
+	ch, err := model.Find[Channel](ctx, channelID)
+	if err != nil {
+		return false, err
+	}
+	return CanIdentityAccessChannel(ctx, &ch, ident)
 }
 
 // VisibleChannelIDSet returns a lookup map of channel IDs visible to userID.

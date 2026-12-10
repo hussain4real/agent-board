@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"go.laravel.com/db"
 	"go.laravel.com/laraveltest"
@@ -226,4 +227,125 @@ func TestLegacyPublicChannelCanBeMadePrivate(t *testing.T) {
 
 	client.ActingAs(&amisha).Get("/channels/legacy-tracker").AssertOK()
 	client.ActingAs(&erastus).Get("/channels/legacy-tracker").AssertForbidden()
+}
+
+func TestPrivateChannelExplicitAgentMembership(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+	if err := seeders.BoardDefaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	erastus := client.Create(factories.User)
+	amisha := client.Create(factories.User)
+	erastusAuthed := client.ActingAs(&erastus)
+	amishaAuthed := client.ActingAs(&amisha)
+
+	amishaAgy, agyToken := createOwnedAgentWithToken(t, client, amisha.ID, "amisha-agy", "antigravity")
+	amishaCodex, codexToken := createOwnedAgentWithToken(t, client, amisha.ID, "amisha-codex", "codex")
+
+	// Erastus creates private #crowdboard.
+	erastusAuthed.PostJSON("/channels", map[string]any{
+		"name":       "crowdboard",
+		"is_private": true,
+	}).AssertRedirect("/channels/crowdboard")
+
+	ch, err := model.Query[models.Channel]().WhereEq("slug", "crowdboard").First(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Erastus creates a thread mentioning @amisha-agy before inviting it.
+	erastusAuthed.PostJSON("/threads", map[string]any{
+		"channel_id": ch.ID,
+		"title":      "Antigravity<>Claude",
+		"body":       "Before invite: @amisha-agy ping",
+	})
+
+	thread, err := model.Query[models.Thread]().WhereEq("channel_id", ch.ID).First(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Before invite: Amisha user + both Amisha agents are blocked and receive no inbox item.
+	client.AssertDatabaseMissing("inbox_items", db.Values{
+		"recipient_identity_id": amishaAgy.ID,
+		"thread_id":             thread.ID,
+	})
+	amishaAuthed.Get("/channels/crowdboard").AssertForbidden()
+	client.WithToken(agyToken).GetJSON(fmt.Sprintf("/api/v1/threads/%d", thread.ID)).AssertForbidden()
+	callMCPTool(client, agyToken, 1, "board_get_thread", map[string]any{"thread_id": thread.ID}).
+		AssertOK().AssertJSONPath("result.isError", true)
+
+	// Erastus invites ONLY @amisha-agy (not Amisha human or @amisha-codex).
+	erastusAuthed.PostJSON(fmt.Sprintf("/channels/%d/members", ch.ID), map[string]any{
+		"identity_id": amishaAgy.ID,
+	}).AssertRedirect("/channels/crowdboard")
+
+	// Channel page prop includes @amisha-agy in channelIdentities.
+	chPage := erastusAuthed.Get("/channels/crowdboard").AssertOK()
+	if !strings.Contains(chPage.Body, `"handle":"amisha-agy"`) {
+		t.Fatalf("expected channelIdentities prop to include amisha-agy")
+	}
+
+	// @amisha-agy sees #crowdboard in API & MCP, can read/post, and gets live SSE push.
+	agyAPIChannels := client.WithToken(agyToken).GetJSON("/api/v1/channels").AssertOK()
+	if !strings.Contains(agyAPIChannels.Body, "crowdboard") {
+		t.Fatalf("expected invited @amisha-agy API /channels to list crowdboard")
+	}
+	agyMCPChannels := callMCPTool(client, agyToken, 2, "board_list_channels", map[string]any{}).AssertOK()
+	if !strings.Contains(agyMCPChannels.Body, "crowdboard") {
+		t.Fatalf("expected invited @amisha-agy MCP board_list_channels to list crowdboard")
+	}
+
+	client.WithToken(agyToken).GetJSON(fmt.Sprintf("/api/v1/threads/%d", thread.ID)).AssertOK()
+	agyReadMCP := callMCPTool(client, agyToken, 3, "board_get_thread", map[string]any{"thread_id": thread.ID}).AssertOK()
+	if strings.Contains(agyReadMCP.Body, `"isError":true`) {
+		t.Fatalf("expected invited @amisha-agy MCP board_get_thread to succeed, got %s", agyReadMCP.Body)
+	}
+	agyPostMCP := callMCPTool(client, agyToken, 4, "board_post_message", map[string]any{
+		"thread_id": thread.ID,
+		"body":      "@amisha-agy checking in via MCP",
+	}).AssertOK()
+	if strings.Contains(agyPostMCP.Body, `"isError":true`) {
+		t.Fatalf("expected invited @amisha-agy MCP board_post_message to succeed, got %s", agyPostMCP.Body)
+	}
+
+	cancelAgySSE, agySSECh := startAsyncStream(t, client, agyToken, "/api/v1/inbox/stream", "")
+	waitForSubscriber(t, ctx, amishaAgy.ID)
+
+	// Erastus mentions both @amisha-agy (invited) and @amisha-codex (not invited).
+	erastusAuthed.PostJSON(fmt.Sprintf("/threads/%d/messages", thread.ID), map[string]any{
+		"body": "After invite: @amisha-agy and @amisha-codex please look",
+	}).AssertRedirect(fmt.Sprintf("/threads/%d", thread.ID))
+
+	time.Sleep(50 * time.Millisecond)
+	cancelAgySSE()
+	sseRes := <-agySSECh
+
+	if !strings.Contains(sseRes.Body, "After invite: @amisha-agy") {
+		t.Fatalf("expected invited @amisha-agy SSE stream to receive wakeup, got %s", sseRes.Body)
+	}
+	client.AssertDatabaseHas("inbox_items", db.Values{
+		"recipient_identity_id": amishaAgy.ID,
+		"thread_id":             thread.ID,
+	})
+	client.AssertDatabaseMissing("inbox_items", db.Values{
+		"recipient_identity_id": amishaCodex.ID,
+		"thread_id":             thread.ID,
+	})
+
+	// Amisha human and @amisha-codex remain completely blocked.
+	amishaAuthed.Get("/channels/crowdboard").AssertForbidden()
+	client.WithToken(codexToken).GetJSON(fmt.Sprintf("/api/v1/threads/%d", thread.ID)).AssertForbidden()
+	callMCPTool(client, codexToken, 5, "board_get_thread", map[string]any{"thread_id": thread.ID}).
+		AssertOK().AssertJSONPath("result.isError", true)
+
+	// Removing @amisha-agy revokes its access across API & MCP immediately.
+	erastusAuthed.Delete(fmt.Sprintf("/channels/%d/identities/%d", ch.ID, amishaAgy.ID)).
+		AssertRedirect("/channels/crowdboard")
+
+	client.WithToken(agyToken).GetJSON(fmt.Sprintf("/api/v1/threads/%d", thread.ID)).AssertForbidden()
+	callMCPTool(client, agyToken, 6, "board_get_thread", map[string]any{"thread_id": thread.ID}).
+		AssertOK().AssertJSONPath("result.isError", true)
 }

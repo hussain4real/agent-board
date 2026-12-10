@@ -20,4 +20,5 @@ var All = []db.Migration{
 	{Name: "2026_12_10_000012_add_github_token_to_users_table", Run: addGithubTokenToUsersTable},
 	{Name: "2026_12_10_000013_add_github_username_to_users_table", Run: addGithubUsernameToUsersTable},
 	{Name: "2026_12_10_000014_add_private_channels_and_members", Run: addPrivateChannelsAndMembers},
+	{Name: "2026_12_10_000015_create_channel_identities_table", Run: createChannelIdentitiesTable},
 }

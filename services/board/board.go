@@ -168,7 +168,7 @@ func PostMessage(ctx context.Context, input PostMessageInput) (*PostMessageResul
 			if chErr != nil || !channel.IsPrivate {
 				return true
 			}
-			ok, accessErr := models.CanUserAccessChannel(tx, &channel, models.EffectiveUserID(ident))
+			ok, accessErr := models.CanIdentityAccessChannel(tx, &channel, ident)
 			return accessErr == nil && ok
 		}
 
@@ -619,7 +619,7 @@ func ListUnreadPushEventsAfter(ctx context.Context, actor *models.Identity, afte
 	if err != nil {
 		return nil, err
 	}
-	visibleChannels, err := models.VisibleChannels(ctx, models.EffectiveUserID(actor))
+	visibleChannels, err := models.VisibleChannelsForIdentity(ctx, actor)
 	if err != nil {
 		return nil, err
 	}

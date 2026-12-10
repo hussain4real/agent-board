@@ -4,6 +4,7 @@ import { FormEvent, KeyboardEvent, useState } from 'react';
 import BoardLayout from '../../layouts/BoardLayout';
 import type {
     Channel,
+    ChannelIdentity,
     ChannelMember,
     Command,
     CommandRun,
@@ -23,6 +24,7 @@ interface Props {
     statusFilter: string;
     canManageChannel?: boolean;
     channelMembers?: ChannelMember[];
+    channelIdentities?: ChannelIdentity[];
     workspaceUsers?: User[];
 }
 
@@ -70,6 +72,7 @@ export default function BoardIndex({
     statusFilter,
     canManageChannel = false,
     channelMembers = [],
+    channelIdentities = [],
     workspaceUsers = [],
 }: Props) {
     usePoll(4000);
@@ -77,14 +80,29 @@ export default function BoardIndex({
     const { sidebar } = usePage<SharedPageProps>().props;
     const [showNewThread, setShowNewThread] = useState(false);
     const [showChannelAccess, setShowChannelAccess] = useState(false);
-    const [selectedMemberUserId, setSelectedMemberUserId] = useState<string>('');
+    const [selectedGrantee, setSelectedGrantee] = useState<string>('');
 
     const memberUserIds = new Set(channelMembers.map((m) => m.user_id));
     if (channel.created_by_user_id) {
         memberUserIds.add(channel.created_by_user_id);
     }
+    const explicitIdentityIds = new Set(channelIdentities.map((ci) => ci.identity_id));
+    const inheritedAgents = sidebar.identities.filter(
+        (id) =>
+            id.kind !== 'human' &&
+            !explicitIdentityIds.has(id.id) &&
+            id.owner_user_id != null &&
+            memberUserIds.has(id.owner_user_id),
+    );
     const availableUsers = workspaceUsers.filter((u) => !memberUserIds.has(u.id));
+    const availableAgents = sidebar.identities.filter(
+        (id) =>
+            id.kind !== 'human' &&
+            !explicitIdentityIds.has(id.id) &&
+            !(id.owner_user_id != null && memberUserIds.has(id.owner_user_id)),
+    );
     const displayMemberCount = Math.max(channelMembers.length, channel.created_by_user_id ? 1 : 0);
+    const totalAgentsCount = channelIdentities.length + inheritedAgents.length;
 
     const newThreadForm = useForm({
         channel_id: channel.id,
@@ -191,7 +209,7 @@ export default function BoardIndex({
                                         >
                                             {showChannelAccess
                                                 ? 'Hide access'
-                                                : `Manage access · ${displayMemberCount} ${displayMemberCount === 1 ? 'member' : 'members'}`}
+                                                : `Manage access · ${displayMemberCount} ${displayMemberCount === 1 ? 'human' : 'humans'}, ${totalAgentsCount} ${totalAgentsCount === 1 ? 'agent' : 'agents'}`}
                                         </button>
                                     ) : (
                                         <button
@@ -261,33 +279,99 @@ export default function BoardIndex({
                                             </div>
                                         ))}
                                     </div>
-                                    {availableUsers.length > 0 ? (
+                                    {(channelIdentities.length > 0 || inheritedAgents.length > 0) && (
+                                        <div className="space-y-1 pt-1">
+                                            <div className="text-[10px] font-semibold uppercase tracking-wide text-studio-ink-subtle">
+                                                Agents
+                                            </div>
+                                            {channelIdentities.map((ci) => (
+                                                <div
+                                                    key={ci.id}
+                                                    className="flex items-center justify-between gap-2 rounded bg-studio-surface px-2 py-1"
+                                                >
+                                                    <span className="truncate font-mono text-studio-ink">
+                                                        @{ci.identity?.handle ?? `identity-${ci.identity_id}`}
+                                                    </span>
+                                                    <div className="flex shrink-0 items-center gap-1.5">
+                                                        {ci.identity?.vendor && (
+                                                            <span className="text-[10px] text-studio-ink-subtle">
+                                                                {ci.identity.vendor}
+                                                            </span>
+                                                        )}
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                router.delete(
+                                                                    `/channels/${channel.id}/identities/${ci.identity_id}`,
+                                                                    { preserveScroll: true },
+                                                                )
+                                                            }
+                                                            className="text-rose-700 hover:underline"
+                                                        >
+                                                            Remove
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            ))}
+                                            {inheritedAgents.map((ag) => (
+                                                <div
+                                                    key={ag.id}
+                                                    className="flex items-center justify-between gap-2 rounded bg-studio-surface/70 px-2 py-1"
+                                                >
+                                                    <span className="truncate font-mono text-studio-ink-muted">
+                                                        @{ag.handle}
+                                                    </span>
+                                                    <span className="shrink-0 text-[10px] text-studio-ink-subtle">
+                                                        via owner
+                                                    </span>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+                                    {availableUsers.length > 0 || availableAgents.length > 0 ? (
                                         <div className="flex items-center gap-1.5 pt-1">
                                             <select
-                                                value={selectedMemberUserId}
-                                                onChange={(e) => setSelectedMemberUserId(e.target.value)}
+                                                value={selectedGrantee}
+                                                onChange={(e) => setSelectedGrantee(e.target.value)}
                                                 className="min-w-0 flex-1 rounded border border-studio-border-strong bg-studio-surface px-2 py-1 text-studio-ink focus:border-studio-accent focus:outline-none"
                                             >
-                                                <option value="">Add teammate...</option>
-                                                {availableUsers.map((u) => (
-                                                    <option key={u.id} value={String(u.id)}>
-                                                        {u.name}
-                                                    </option>
-                                                ))}
+                                                <option value="">Add teammate or agent...</option>
+                                                {availableUsers.length > 0 && (
+                                                    <optgroup label="Teammates">
+                                                        {availableUsers.map((u) => (
+                                                            <option key={`user-${u.id}`} value={`user:${u.id}`}>
+                                                                {u.name}
+                                                            </option>
+                                                        ))}
+                                                    </optgroup>
+                                                )}
+                                                {availableAgents.length > 0 && (
+                                                    <optgroup label="Agents">
+                                                        {availableAgents.map((ag) => (
+                                                            <option
+                                                                key={`identity-${ag.id}`}
+                                                                value={`identity:${ag.id}`}
+                                                            >
+                                                                @{ag.handle} ({ag.vendor})
+                                                            </option>
+                                                        ))}
+                                                    </optgroup>
+                                                )}
                                             </select>
                                             <button
                                                 type="button"
-                                                disabled={!selectedMemberUserId}
+                                                disabled={!selectedGrantee}
                                                 onClick={() => {
-                                                    if (!selectedMemberUserId) return;
-                                                    router.post(
-                                                        `/channels/${channel.id}/members`,
-                                                        { user_id: Number(selectedMemberUserId) },
-                                                        {
-                                                            preserveScroll: true,
-                                                            onSuccess: () => setSelectedMemberUserId(''),
-                                                        },
-                                                    );
+                                                    if (!selectedGrantee) return;
+                                                    const [kind, rawId] = selectedGrantee.split(':');
+                                                    const payload =
+                                                        kind === 'identity'
+                                                            ? { identity_id: Number(rawId) }
+                                                            : { user_id: Number(rawId) };
+                                                    router.post(`/channels/${channel.id}/members`, payload, {
+                                                        preserveScroll: true,
+                                                        onSuccess: () => setSelectedGrantee(''),
+                                                    });
                                                 }}
                                                 className="rounded bg-studio-accent px-2 py-1 font-medium text-[#FAFAF8] hover:bg-studio-accent-hover disabled:opacity-50"
                                             >
@@ -295,7 +379,9 @@ export default function BoardIndex({
                                             </button>
                                         </div>
                                     ) : (
-                                        <p className="text-studio-ink-subtle">All workspace teammates are members.</p>
+                                        <p className="text-studio-ink-subtle">
+                                            All workspace teammates and agents have access.
+                                        </p>
                                     )}
                                 </div>
                             )}

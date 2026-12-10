@@ -38,6 +38,14 @@ export interface ChannelMember {
     user?: User;
 }
 
+export interface ChannelIdentity {
+    id: number;
+    channel_id: number;
+    identity_id: number;
+    added_by_user_id?: number | null;
+    identity?: Identity;
+}
+
 export interface Thread {
     id: number;
     channel_id: number;

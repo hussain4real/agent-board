@@ -185,11 +185,20 @@ func renderBoard(r *web.Request, slug string, explicitThreadID int64) *web.Respo
 		return web.Fail(err)
 	}
 	channelMembers := make([]models.ChannelMember, 0)
+	channelIdentities := make([]models.ChannelIdentity, 0)
 	if ch.IsPrivate || canManageChannel {
 		channelMembers, err = model.Query[models.ChannelMember]().
 			WhereEq("channel_id", ch.ID).
 			OrderBy("id").
 			With("user").
+			Get(r)
+		if err != nil {
+			return web.Fail(err)
+		}
+		channelIdentities, err = model.Query[models.ChannelIdentity]().
+			WhereEq("channel_id", ch.ID).
+			OrderBy("id").
+			With("identity").
 			Get(r)
 		if err != nil {
 			return web.Fail(err)
@@ -206,16 +215,17 @@ func renderBoard(r *web.Request, slug string, explicitThreadID int64) *web.Respo
 	}
 
 	return inertia.Render("Board/Index", inertia.Props{
-		"channel":          ch,
-		"threads":          threads,
-		"activeThread":     activeThread,
-		"messages":         messages,
-		"commandRuns":      commandRuns,
-		"commands":         cmds,
-		"statusFilter":     statusFilter,
-		"canManageChannel": canManageChannel,
-		"channelMembers":   channelMembers,
-		"workspaceUsers":   workspaceUsers,
+		"channel":           ch,
+		"threads":           threads,
+		"activeThread":      activeThread,
+		"messages":          messages,
+		"commandRuns":       commandRuns,
+		"commands":          cmds,
+		"statusFilter":      statusFilter,
+		"canManageChannel":  canManageChannel,
+		"channelMembers":    channelMembers,
+		"channelIdentities": channelIdentities,
+		"workspaceUsers":    workspaceUsers,
 	})
 }
 
@@ -315,13 +325,12 @@ func UpdateChannel(r *web.Request) *web.Response {
 }
 
 type addChannelMemberForm struct {
-	UserID int64 `json:"user_id"`
+	UserID     int64 `json:"user_id"`
+	IdentityID int64 `json:"identity_id"`
 }
 
 func (f *addChannelMemberForm) Rules() validation.Rules {
-	return validation.For(f,
-		rule.Field(&f.UserID, rule.Required, rule.Min(1)),
-	)
+	return validation.For(f)
 }
 
 func AddChannelMember(r *web.Request) *web.Response {
@@ -337,18 +346,39 @@ func AddChannelMember(r *web.Request) *web.Response {
 	if !ok {
 		return web.Abort(http.StatusForbidden)
 	}
-	form, err := r.Validate[addChannelMemberForm]()
-	if err != nil {
+	var form addChannelMemberForm
+	if err := r.BindInto(&form); err != nil {
 		return web.Fail(err)
 	}
-	targetUser, err := model.Find[models.User](r, form.UserID)
-	if err != nil {
-		return web.Invalid("user_id", "User not found")
+	if form.UserID <= 0 && form.IdentityID <= 0 {
+		return web.Invalid("user_id", "Select a teammate or agent")
 	}
 	if ch.CreatedByUserID != nil {
 		_ = models.EnsureChannelOwner(r, ch.ID, *ch.CreatedByUserID)
 	} else if uid != nil {
 		_ = models.EnsureChannelOwner(r, ch.ID, *uid)
+	}
+
+	if form.IdentityID > 0 {
+		ident, findErr := model.Find[models.Identity](r, form.IdentityID)
+		if findErr != nil {
+			return web.Invalid("identity_id", "Agent not found")
+		}
+		grant := models.ChannelIdentity{
+			ChannelID:     ch.ID,
+			IdentityID:    ident.ID,
+			AddedByUserID: uid,
+		}
+		if err := model.Create(r, &grant); err != nil && !db.IsUniqueViolation(err) {
+			return web.Fail(err)
+		}
+		inertia.Flash(r, "success", fmt.Sprintf("Added @%s to #%s", ident.Handle, ch.Slug))
+		return web.Back()
+	}
+
+	targetUser, err := model.Find[models.User](r, form.UserID)
+	if err != nil {
+		return web.Invalid("user_id", "User not found")
 	}
 	member := models.ChannelMember{
 		ChannelID: ch.ID,
@@ -359,6 +389,33 @@ func AddChannelMember(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	inertia.Flash(r, "success", fmt.Sprintf("Added %s to #%s", targetUser.Name, ch.Slug))
+	return web.Back()
+}
+
+func RemoveChannelIdentity(r *web.Request) *web.Response {
+	ch, err := model.FromRoute[models.Channel](r, "channel")
+	if err != nil {
+		return web.Fail(err)
+	}
+	uid := currentUserID(r)
+	ok, err := models.CanUserManageChannel(r, &ch, uid)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if !ok {
+		return web.Abort(http.StatusForbidden)
+	}
+	targetIdentityID, err := r.PathInt("identity")
+	if err != nil {
+		return web.Fail(err)
+	}
+	if _, err := db.Table("channel_identities").
+		WhereEq("channel_id", ch.ID).
+		WhereEq("identity_id", targetIdentityID).
+		Delete(r); err != nil {
+		return web.Fail(err)
+	}
+	inertia.Flash(r, "success", fmt.Sprintf("Removed agent from #%s", ch.Slug))
 	return web.Back()
 }
 

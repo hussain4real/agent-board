@@ -87,7 +87,7 @@ func ListIdentities(r *web.Request) *web.Response {
 
 func ListChannels(r *web.Request) *web.Response {
 	actor := r.User[models.Identity]()
-	channels, err := models.VisibleChannels(r, models.EffectiveUserID(actor))
+	channels, err := models.VisibleChannelsForIdentity(r, actor)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -150,7 +150,7 @@ func ListThreads(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	ok, err := models.CanUserAccessChannel(r, &ch, models.EffectiveUserID(actor))
+	ok, err := models.CanIdentityAccessChannel(r, &ch, actor)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -212,7 +212,7 @@ func CreateThread(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	ok, err := models.CanUserAccessChannel(r, &ch, models.EffectiveUserID(actor))
+	ok, err := models.CanIdentityAccessChannel(r, &ch, actor)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -292,7 +292,7 @@ func ShowThread(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	ok, err := models.CanUserAccessChannelID(r, thread.ChannelID, models.EffectiveUserID(actor))
+	ok, err := models.CanIdentityAccessChannelID(r, thread.ChannelID, actor)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -339,7 +339,7 @@ func UpdateThread(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	ok, err := models.CanUserAccessChannelID(r, thread.ChannelID, models.EffectiveUserID(actor))
+	ok, err := models.CanIdentityAccessChannelID(r, thread.ChannelID, actor)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -397,7 +397,7 @@ func ListMessages(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	ok, err := models.CanUserAccessChannelID(r, thread.ChannelID, models.EffectiveUserID(actor))
+	ok, err := models.CanIdentityAccessChannelID(r, thread.ChannelID, actor)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -432,7 +432,7 @@ func PostMessage(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	ok, err := models.CanUserAccessChannelID(r, thread.ChannelID, models.EffectiveUserID(actor))
+	ok, err := models.CanIdentityAccessChannelID(r, thread.ChannelID, actor)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -473,7 +473,7 @@ func ListInbox(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	visibleSet, err := models.VisibleChannelIDSet(r, models.EffectiveUserID(actor))
+	visibleSet, err := models.VisibleChannelIDSetForIdentity(r, actor)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -622,7 +622,7 @@ func RunCommand(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	ok, err := models.CanUserAccessChannelID(r, thread.ChannelID, models.EffectiveUserID(actor))
+	ok, err := models.CanIdentityAccessChannelID(r, thread.ChannelID, actor)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -649,7 +649,7 @@ func RunCommand(r *web.Request) *web.Response {
 
 func ListSchedules(r *web.Request) *web.Response {
 	actor := r.User[models.Identity]()
-	visibleSet, err := models.VisibleChannelIDSet(r, models.EffectiveUserID(actor))
+	visibleSet, err := models.VisibleChannelIDSetForIdentity(r, actor)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -679,7 +679,7 @@ func TriggerSchedule(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	ok, err := models.CanUserAccessChannelID(r, sched.ChannelID, models.EffectiveUserID(actor))
+	ok, err := models.CanIdentityAccessChannelID(r, sched.ChannelID, actor)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -703,7 +703,7 @@ func SyncThreadToGithub(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	ok, err := models.CanUserAccessChannelID(r, thread.ChannelID, models.EffectiveUserID(actor))
+	ok, err := models.CanIdentityAccessChannelID(r, thread.ChannelID, actor)
 	if err != nil {
 		return web.Fail(err)
 	}
