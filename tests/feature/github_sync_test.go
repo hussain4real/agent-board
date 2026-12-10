@@ -275,10 +275,28 @@ func TestGithubRepoDropdownAuthConnectAndListing(t *testing.T) {
 		t.Fatalf("expected encrypted OAuth token to decrypt cleanly, err=%v", err)
 	}
 
+	if updatedUser.GithubUsername == nil || *updatedUser.GithubUsername != "erastus" {
+		t.Fatalf("expected github_username=erastus, got %v", updatedUser.GithubUsername)
+	}
+	if updatedUser.Provider == nil || *updatedUser.Provider != social.GitHub || updatedUser.ProviderID == nil || *updatedUser.ProviderID != "gh-erastus-99" {
+		t.Fatalf("expected provider/provider_id to link existing user, got provider=%v id=%v", updatedUser.Provider, updatedUser.ProviderID)
+	}
+
 	authed.Get("/integrations/github").
 		AssertOK().
 		AssertInertia("Integrations/GitHub").
-		AssertProp("githubReposConnected", true)
+		AssertProp("githubReposConnected", true).
+		AssertProp("github.oauthEnabled", true).
+		AssertProp("github.connected", true).
+		AssertProp("github.username", "erastus")
+
+	// Shared github props appear on /channels/general too (for sidebar + New Channel combobox).
+	authed.Get("/channels/general").
+		AssertOK().
+		AssertInertia("Board/Index").
+		AssertProp("github.oauthEnabled", true).
+		AssertProp("github.connected", true).
+		AssertProp("github.username", "erastus")
 
 	// GET /integrations/github/repos now lists repos using the user's decrypted OAuth token.
 	authed.Get("/integrations/github/repos").
@@ -286,4 +304,90 @@ func TestGithubRepoDropdownAuthConnectAndListing(t *testing.T) {
 		AssertJSONPath("source", "oauth").
 		AssertJSONPath("repos.0.full_name", "erastus/billing-api").
 		AssertJSONPath("repos.1.full_name", "rozine-rw/rozine")
+
+	// Safe return_to redirects back to originating workspace page after OAuth connect.
+	authed.FakeSocial(social.GitHub, &social.Profile{
+		ID:            "gh-erastus-99",
+		Name:          "Erastus",
+		Nickname:      "erastus",
+		Email:         user.Email,
+		EmailVerified: true,
+		Token:         social.Token{Access: "gh_user_oauth_token", Scopes: []string{"repo"}},
+	}).Get("/integrations/github/connect?return_to=/channels/general").AssertRedirect("https://social.fake/github/authorize")
+	authed.FakeSocial(social.GitHub, &social.Profile{
+		ID:            "gh-erastus-99",
+		Name:          "Erastus",
+		Nickname:      "erastus",
+		Email:         user.Email,
+		EmailVerified: true,
+		Token:         social.Token{Access: "gh_user_oauth_token", Scopes: []string{"repo"}},
+	}).Get("/auth/github/callback").AssertRedirect("/channels/general")
+
+	// Unsafe external return_to is ignored and falls back to /integrations/github.
+	authed.FakeSocial(social.GitHub, &social.Profile{
+		ID:            "gh-erastus-99",
+		Name:          "Erastus",
+		Nickname:      "erastus",
+		Email:         user.Email,
+		EmailVerified: true,
+		Token:         social.Token{Access: "gh_user_oauth_token", Scopes: []string{"repo"}},
+	}).Get("/integrations/github/connect?return_to=https://evil.example/steal").AssertRedirect("https://social.fake/github/authorize")
+	authed.FakeSocial(social.GitHub, &social.Profile{
+		ID:            "gh-erastus-99",
+		Name:          "Erastus",
+		Nickname:      "erastus",
+		Email:         user.Email,
+		EmailVerified: true,
+		Token:         social.Token{Access: "gh_user_oauth_token", Scopes: []string{"repo"}},
+	}).Get("/auth/github/callback").AssertRedirect("/integrations/github")
+
+	// Disconnecting clears encrypted token, scopes, and github_username.
+	authed.Post("/integrations/github/disconnect?return_to=/channels/general", nil).
+		AssertRedirect("/channels/general")
+
+	disconnectedUser, err := model.Find[models.User](ctx, user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if disconnectedUser.HasGithubRepoAccess() || disconnectedUser.GithubTokenEncrypted != nil || disconnectedUser.GithubUsername != nil {
+		t.Fatalf("expected disconnect to clear github credentials, got connected=%v username=%v", disconnectedUser.HasGithubRepoAccess(), disconnectedUser.GithubUsername)
+	}
+
+	authed.Get("/channels/general").
+		AssertOK().
+		AssertProp("github.connected", false).
+		AssertProp("github.username", nil)
+}
+
+func TestGuestGithubSocialLoginPersistsUsernameAndRepoAccess(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{
+		"APP_ENV":              "local",
+		"GITHUB_CLIENT_ID":     "gh_client",
+		"GITHUB_CLIENT_SECRET": "gh_secret",
+	}))
+	ctx := client.Context()
+
+	guest := client.FakeSocial(social.GitHub, &social.Profile{
+		ID:            "gh-social-101",
+		Name:          "Erastus Kirui",
+		Nickname:      "engineeristic",
+		Email:         "erastuskirui01@gmail.com",
+		EmailVerified: true,
+		Token: social.Token{
+			Access: "gh_social_oauth_token",
+			Scopes: []string{"repo", "user:email"},
+		},
+	})
+	guest.Get("/auth/github/callback").AssertRedirect("/")
+
+	user, err := model.Query[models.User]().WhereEq("email", "erastuskirui01@gmail.com").First(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !user.HasGithubRepoAccess() {
+		t.Fatalf("expected social login to persist repo access, scopes=%v", user.GithubTokenScopes)
+	}
+	if user.GithubUsername == nil || *user.GithubUsername != "engineeristic" {
+		t.Fatalf("expected github_username=engineeristic, got %v", user.GithubUsername)
+	}
 }

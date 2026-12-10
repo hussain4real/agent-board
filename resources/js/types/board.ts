@@ -2,6 +2,7 @@ export interface User {
     id: number;
     name: string;
     email: string;
+    github_username?: string | null;
 }
 
 export interface Identity {
@@ -153,6 +154,11 @@ export interface SharedPageProps {
     auth: {
         user: User | null;
         identity: Identity | null;
+    };
+    github: {
+        oauthEnabled: boolean;
+        connected: boolean;
+        username: string | null;
     };
     sidebar: {
         channels: Channel[];

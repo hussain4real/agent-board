@@ -1,7 +1,9 @@
 import { Link, router, useForm, usePage } from '@inertiajs/react';
-import { FormEvent, ReactNode, useState } from 'react';
+import { FormEvent, ReactNode, useEffect, useState } from 'react';
 
 import { AgentBoardMark } from '../components/AgentBoardLogo';
+import { GithubRepoCombobox } from '../components/GithubRepoCombobox';
+import { useGithubRepos } from '../hooks/useGithubRepos';
 import type { FlashData, Identity, SharedPageProps } from '../types/board';
 
 interface Props {
@@ -35,9 +37,22 @@ function vendorLabel(vendor: string): string {
 
 export default function BoardLayout({ activeChannelSlug, activeNav = 'board', children }: Props) {
     const page = usePage<SharedPageProps>();
-    const { auth, sidebar } = page.props;
+    const { auth, github, sidebar } = page.props;
     const flash = (page.flash ?? {}) as FlashData;
     const [showNewChannel, setShowNewChannel] = useState(false);
+
+    const {
+        repos: githubRepos,
+        loading: githubReposLoading,
+        error: githubReposError,
+        fetchRepos: fetchGithubRepos,
+    } = useGithubRepos(github?.connected ?? false);
+
+    useEffect(() => {
+        if (showNewChannel && github?.connected) {
+            void fetchGithubRepos();
+        }
+    }, [showNewChannel, github?.connected, fetchGithubRepos]);
 
     const channelForm = useForm({
         name: '',
@@ -175,12 +190,26 @@ export default function BoardLayout({ activeChannelSlug, activeNav = 'board', ch
                                 {channelForm.errors.name && (
                                     <p className="text-[11px] text-rose-700">{channelForm.errors.name}</p>
                                 )}
-                                <input
-                                    type="text"
-                                    placeholder="owner/repo (optional)"
+                                <GithubRepoCombobox
+                                    compact
                                     value={channelForm.data.github_repo}
-                                    onChange={(e) => channelForm.setData('github_repo', e.target.value)}
-                                    className="w-full rounded border border-studio-border-strong bg-studio-surface px-2 py-1 text-xs text-studio-ink focus:border-studio-accent focus:outline-none"
+                                    onChange={(repo) => {
+                                        channelForm.setData('github_repo', repo);
+                                        if (repo && channelForm.data.name.trim() === '') {
+                                            const shortName = repo.split('/')[1] ?? '';
+                                            if (shortName) {
+                                                channelForm.setData('name', shortName);
+                                            }
+                                        }
+                                    }}
+                                    repos={githubRepos}
+                                    loading={githubReposLoading}
+                                    error={githubReposError}
+                                    githubConnected={github?.connected ?? false}
+                                    githubOAuthEnabled={github?.oauthEnabled ?? false}
+                                    returnTo={page.url || '/'}
+                                    onRefresh={() => void fetchGithubRepos(undefined, true)}
+                                    placeholder="owner/repo (optional)"
                                 />
                                 <div className="flex justify-end gap-1.5">
                                     <button
@@ -263,6 +292,24 @@ export default function BoardLayout({ activeChannelSlug, activeNav = 'board', ch
                     <div className="min-w-0 pr-2">
                         <div className="truncate font-medium text-studio-ink">{auth.user?.name}</div>
                         <div className="truncate text-studio-ink-subtle">{auth.user?.email}</div>
+                        {github?.connected ? (
+                            <Link
+                                href="/integrations/github"
+                                className="mt-0.5 flex items-center gap-1.5 text-[11px] text-studio-ink-muted transition-colors hover:text-studio-ink"
+                            >
+                                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-600" />
+                                <span className="truncate font-mono">GitHub: @{github.username ?? 'connected'}</span>
+                            </Link>
+                        ) : (
+                            github?.oauthEnabled && (
+                                <a
+                                    href={`/integrations/github/connect?return_to=${encodeURIComponent(page.url || '/')}`}
+                                    className="mt-0.5 inline-block text-[11px] font-medium text-studio-accent hover:underline"
+                                >
+                                    Connect GitHub
+                                </a>
+                            )
+                        )}
                     </div>
                     <button
                         type="button"

@@ -58,6 +58,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 
 		app.Get("/integrations/github", webhandlers.GithubIndex).Name("integrations.github")
 		app.Get("/integrations/github/connect", webhandlers.GithubConnectRepos).Name("integrations.github.connect")
+		app.Post("/integrations/github/disconnect", webhandlers.GithubDisconnect).Name("integrations.github.disconnect")
 		app.Get("/integrations/github/repos", webhandlers.ListGithubRepos).Middleware(middleware.ThrottlePerMinute(60))
 		app.Post("/integrations/github/repos", webhandlers.ListGithubRepos).Middleware(middleware.ThrottlePerMinute(60))
 		app.Post("/integrations/github", webhandlers.CreateGithubIntegration)

@@ -28,9 +28,17 @@ import (
 	"app/services/githubclient"
 )
 
+func safeReturnTo(raw, fallback string) string {
+	trimmed := strings.TrimSpace(raw)
+	if strings.HasPrefix(trimmed, "/") && !strings.HasPrefix(trimmed, "//") {
+		return trimmed
+	}
+	return fallback
+}
+
 func GithubRedirect(r *web.Request) *web.Response {
 	policy := authPolicy(r)
-	scopes := []string{"user:email"}
+	scopes := []string{"repo", "user:email"}
 	if policy.GithubAllowedOrg != "" {
 		scopes = append(scopes, "read:org")
 	}
@@ -39,11 +47,13 @@ func GithubRedirect(r *web.Request) *web.Response {
 
 func GithubConnectRepos(r *web.Request) *web.Response {
 	policy := authPolicy(r)
+	returnTo := safeReturnTo(r.URL.Query().Get("return_to"), "/integrations/github")
 	if !policy.GithubOAuthEnabled {
 		inertia.Flash(r, "error", "GitHub OAuth is not configured on this workspace.")
-		return web.Redirect("/integrations/github")
+		return web.Redirect(returnTo)
 	}
 	r.Session().Put("github_oauth_connect", true)
+	r.Session().Put("github_oauth_return_to", returnTo)
 	scopes := []string{"repo", "user:email"}
 	if policy.GithubAllowedOrg != "" {
 		scopes = append(scopes, "read:org")
@@ -51,13 +61,37 @@ func GithubConnectRepos(r *web.Request) *web.Response {
 	return social.RedirectWith(r, social.GitHub, social.Options{Scopes: scopes})
 }
 
+func GithubDisconnect(r *web.Request) *web.Response {
+	returnTo := safeReturnTo(r.URL.Query().Get("return_to"), "/integrations/github")
+	currentUser := models.CurrentUser(r)
+	if currentUser == nil {
+		return web.Redirect("/login")
+	}
+	freshUser := currentUser
+	if loaded, loadErr := model.Find[models.User](r, currentUser.ID); loadErr == nil {
+		freshUser = &loaded
+	}
+	if err := model.Update(r, freshUser, db.Values{
+		"github_token_encrypted": nil,
+		"github_token_scopes":    nil,
+		"github_username":        nil,
+	}); err != nil {
+		return web.Fail(err)
+	}
+	inertia.Flash(r, "success", "Disconnected GitHub repository access.")
+	return web.Redirect(returnTo)
+}
+
 func GithubCallback(r *web.Request) *web.Response {
 	if currentUser := models.CurrentUser(r); currentUser != nil {
+		rawReturn, _ := r.Session().Get("github_oauth_return_to").(string)
+		returnTo := safeReturnTo(rawReturn, "/integrations/github")
+		r.Session().Forget("github_oauth_connect", "github_oauth_return_to")
+
 		profile, err := social.User(r, social.GitHub)
-		r.Session().Forget("github_oauth_connect")
 		if errors.Is(err, social.ErrDenied) {
 			inertia.Flash(r, "error", "GitHub repository access was cancelled.")
-			return web.Redirect("/integrations/github")
+			return web.Redirect(returnTo)
 		}
 		if err != nil {
 			return web.Fail(err)
@@ -65,7 +99,7 @@ func GithubCallback(r *web.Request) *web.Response {
 		cleanToken := strings.TrimSpace(profile.Token.Access)
 		if cleanToken == "" {
 			inertia.Flash(r, "error", "GitHub did not return an access token.")
-			return web.Redirect("/integrations/github")
+			return web.Redirect(returnTo)
 		}
 		enc, err := crypt.EncryptString(r, cleanToken)
 		if err != nil {
@@ -75,14 +109,36 @@ func GithubCallback(r *web.Request) *web.Response {
 		if strings.TrimSpace(scopes) == "" {
 			scopes = "repo"
 		}
-		if err := model.Update(r, currentUser, db.Values{
+
+		freshUser := currentUser
+		if loaded, loadErr := model.Find[models.User](r, currentUser.ID); loadErr == nil {
+			freshUser = &loaded
+		}
+
+		updates := db.Values{
 			"github_token_encrypted": enc,
 			"github_token_scopes":    scopes,
-		}); err != nil {
+		}
+		if nick := strings.TrimSpace(profile.Nickname); nick != "" {
+			updates["github_username"] = nick
+		}
+		if freshUser.ProviderID == nil && strings.TrimSpace(profile.ID) != "" {
+			pid := strings.TrimSpace(profile.ID)
+			_, findErr := model.Query[models.User]().
+				Where("provider", "=", social.GitHub).
+				Where("provider_id", "=", pid).
+				First(r)
+			if errors.Is(findErr, sql.ErrNoRows) {
+				updates["provider"] = social.GitHub
+				updates["provider_id"] = pid
+			}
+		}
+
+		if err := model.Update(r, freshUser, updates); err != nil {
 			return web.Fail(err)
 		}
-		inertia.Flash(r, "success", "Connected GitHub account — your repositories are now available in the dropdown.")
-		return web.Redirect("/integrations/github")
+		inertia.Flash(r, "success", "Connected GitHub account — your repositories are now available.")
+		return web.Redirect(returnTo)
 	}
 
 	profile, err := social.User(r, social.GitHub)
@@ -113,17 +169,22 @@ func GithubCallback(r *web.Request) *web.Response {
 		return web.Redirect("/login")
 	}
 
+	updates := db.Values{}
+	if nick := strings.TrimSpace(profile.Nickname); nick != "" && (user.GithubUsername == nil || *user.GithubUsername != nick) {
+		updates["github_username"] = nick
+	}
 	if cleanToken := strings.TrimSpace(profile.Token.Access); cleanToken != "" {
 		scopes := strings.Join(profile.Token.Scopes, ",")
 		hasNewRepoScope := models.HasGithubRepoScope(scopes)
 		if user.GithubTokenEncrypted == nil || (len(profile.Token.Scopes) > 0 && (hasNewRepoScope || !user.HasGithubRepoAccess())) {
 			if enc, encErr := crypt.EncryptString(r, cleanToken); encErr == nil {
-				_ = model.Update(r, user, db.Values{
-					"github_token_encrypted": enc,
-					"github_token_scopes":    scopes,
-				})
+				updates["github_token_encrypted"] = enc
+				updates["github_token_scopes"] = scopes
 			}
 		}
+	}
+	if len(updates) > 0 {
+		_ = model.Update(r, user, updates)
 	}
 
 	if err := seeders.BoardDefaults(r); err != nil {

@@ -73,6 +73,9 @@ func Options() laravel.Options {
 }
 
 func share(r *web.Request) (inertia.Props, error) {
+	svcs := services.From(r)
+	oauthEnabled := svcs != nil && svcs.Auth.GithubOAuthEnabled
+
 	props := inertia.Props{
 		"name":   config.From(r).App.Name,
 		"status": r.Session().Get("status"),
@@ -81,6 +84,11 @@ func share(r *web.Request) (inertia.Props, error) {
 	user := models.CurrentUser(r)
 	if user == nil {
 		props["auth"] = map[string]any{"user": nil, "identity": nil}
+		props["github"] = map[string]any{
+			"oauthEnabled": oauthEnabled,
+			"connected":    false,
+			"username":     nil,
+		}
 		props["sidebar"] = map[string]any{
 			"channels":     []models.Channel{},
 			"identities":   []models.Identity{},
@@ -89,7 +97,12 @@ func share(r *web.Request) (inertia.Props, error) {
 		return props, nil
 	}
 
-	identity, err := models.EnsureHumanIdentity(r, user)
+	freshUser := user
+	if loaded, loadErr := model.Find[models.User](r, user.ID); loadErr == nil {
+		freshUser = &loaded
+	}
+
+	identity, err := models.EnsureHumanIdentity(r, freshUser)
 	if err != nil {
 		return nil, err
 	}
@@ -121,8 +134,13 @@ func share(r *web.Request) (inertia.Props, error) {
 	}
 
 	props["auth"] = map[string]any{
-		"user":     user,
+		"user":     freshUser,
 		"identity": identity,
+	}
+	props["github"] = map[string]any{
+		"oauthEnabled": oauthEnabled,
+		"connected":    freshUser.HasGithubRepoAccess(),
+		"username":     freshUser.GithubUsername,
 	}
 	props["sidebar"] = map[string]any{
 		"channels":     channels,

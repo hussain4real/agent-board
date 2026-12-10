@@ -1,8 +1,10 @@
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
-import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
 
+import { GithubRepoCombobox } from '../../components/GithubRepoCombobox';
+import { clearGithubReposCache, useGithubRepos } from '../../hooks/useGithubRepos';
 import BoardLayout from '../../layouts/BoardLayout';
-import type { GithubIntegration, GithubRepoOption, SharedPageProps, Thread } from '../../types/board';
+import type { GithubIntegration, SharedPageProps, Thread } from '../../types/board';
 
 interface Props {
     integrations: GithubIntegration[];
@@ -12,11 +14,6 @@ interface Props {
     githubReposConnected: boolean;
 }
 
-function readXsrfToken(): string {
-    const match = document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]+)/);
-    return match ? decodeURIComponent(match[1]) : '';
-}
-
 export default function GithubIntegrations({
     integrations,
     linkedThreads,
@@ -24,7 +21,9 @@ export default function GithubIntegrations({
     githubOAuthEnabled,
     githubReposConnected,
 }: Props) {
-    const { sidebar } = usePage<SharedPageProps>().props;
+    const { github, sidebar } = usePage<SharedPageProps>().props;
+    const isOAuthEnabled = Boolean(github?.oauthEnabled ?? githubOAuthEnabled);
+    const isGithubConnected = Boolean(github?.connected || githubReposConnected);
 
     const form = useForm({
         repo: '',
@@ -38,68 +37,22 @@ export default function GithubIntegrations({
 
     const [editingTokenId, setEditingTokenId] = useState<number | null>(null);
     const [tokenInput, setTokenInput] = useState('');
-    const [repos, setRepos] = useState<GithubRepoOption[]>([]);
-    const [reposLoading, setReposLoading] = useState(false);
-    const [reposError, setReposError] = useState<string | null>(null);
-    const [reposSource, setReposSource] = useState<'oauth' | 'pat' | null>(null);
-    const [needsConnect, setNeedsConnect] = useState(!githubReposConnected);
-    const [manualRepoMode, setManualRepoMode] = useState(false);
+
+    const {
+        repos,
+        loading: reposLoading,
+        error: reposError,
+        source: reposSource,
+        fetchRepos,
+    } = useGithubRepos(isGithubConnected);
 
     const connectedSet = useMemo(() => new Set(integrations.map((intg) => intg.repo.toLowerCase())), [integrations]);
 
-    const reposByOwner = useMemo(() => {
-        const groups = new Map<string, GithubRepoOption[]>();
-        for (const repo of repos) {
-            const owner = repo.owner || repo.full_name.split('/')[0] || 'Other';
-            const list = groups.get(owner);
-            if (list) {
-                list.push(repo);
-            } else {
-                groups.set(owner, [repo]);
-            }
-        }
-        return Array.from(groups.entries());
-    }, [repos]);
-
-    const fetchRepos = useCallback(async (pat?: string) => {
-        const cleanPat = pat?.trim() ?? '';
-        setReposLoading(true);
-        setReposError(null);
-        try {
-            const xsrf = readXsrfToken();
-            const response = await fetch('/integrations/github/repos', {
-                method: cleanPat ? 'POST' : 'GET',
-                credentials: 'same-origin',
-                headers: {
-                    Accept: 'application/json',
-                    ...(cleanPat ? { 'Content-Type': 'application/json' } : {}),
-                    ...(cleanPat && xsrf ? { 'X-XSRF-TOKEN': xsrf } : {}),
-                },
-                ...(cleanPat ? { body: JSON.stringify({ access_token: cleanPat }) } : {}),
-            });
-            const data = (await response.json()) as {
-                repos?: GithubRepoOption[];
-                source?: 'oauth' | 'pat';
-                needs_connect?: boolean;
-                error?: string;
-            };
-            setRepos(data.repos ?? []);
-            setReposSource(data.source ?? null);
-            setNeedsConnect(Boolean(data.needs_connect));
-            setReposError(data.error ?? (!response.ok ? 'Could not load repositories from GitHub right now.' : null));
-        } catch {
-            setReposError('Could not load repositories from GitHub right now.');
-        } finally {
-            setReposLoading(false);
-        }
-    }, []);
-
     useEffect(() => {
-        setNeedsConnect(!githubReposConnected);
-        if (githubReposConnected) {
+        if (isGithubConnected) {
             void fetchRepos();
         }
-    }, [githubReposConnected, fetchRepos]);
+    }, [isGithubConnected, fetchRepos]);
 
     function submit(e: FormEvent) {
         e.preventDefault();
@@ -146,18 +99,60 @@ export default function GithubIntegrations({
             <Head title="GitHub Sync - Agent Board" />
             <BoardLayout activeNav="github">
                 <div className="flex-1 space-y-6 overflow-y-auto p-6">
-                    <div>
-                        <h1 className="text-lg font-semibold tracking-tight text-studio-ink">
-                            GitHub issues &amp; pull requests sync
-                        </h1>
-                        <p className="mt-0.5 text-xs text-studio-ink-muted">
-                            Link GitHub repositories so issues, PRs, and{' '}
-                            <code className="rounded bg-studio-subtle px-1 py-0.5 font-mono text-studio-ink">
-                                @agent
-                            </code>{' '}
-                            issue comments flow straight into threads and local agent inboxes, while keeping noisy
-                            back-and-forth off GitHub until handoff.
-                        </p>
+                    <div className="flex flex-wrap items-start justify-between gap-4">
+                        <div>
+                            <h1 className="text-lg font-semibold tracking-tight text-studio-ink">
+                                GitHub issues &amp; pull requests sync
+                            </h1>
+                            <p className="mt-0.5 text-xs text-studio-ink-muted">
+                                Link GitHub repositories so issues, PRs, and{' '}
+                                <code className="rounded bg-studio-subtle px-1 py-0.5 font-mono text-studio-ink">
+                                    @agent
+                                </code>{' '}
+                                issue comments flow straight into threads and local agent inboxes, while keeping noisy
+                                back-and-forth off GitHub until handoff.
+                            </p>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-2 text-xs">
+                            {isGithubConnected ? (
+                                <div className="flex items-center gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-emerald-900">
+                                    <span className="h-2 w-2 rounded-full bg-emerald-600" />
+                                    <span className="font-medium">
+                                        {github?.username
+                                            ? `Connected as @${github.username}`
+                                            : 'GitHub account connected'}
+                                    </span>
+                                    {isOAuthEnabled && (
+                                        <a
+                                            href="/integrations/github/connect?return_to=/integrations/github"
+                                            className="ml-1 rounded border border-emerald-300 bg-white/80 px-2 py-0.5 text-[11px] font-medium text-emerald-900 transition-colors hover:bg-white"
+                                        >
+                                            Reconnect
+                                        </a>
+                                    )}
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            clearGithubReposCache();
+                                            router.post(
+                                                '/integrations/github/disconnect?return_to=/integrations/github',
+                                            );
+                                        }}
+                                        className="rounded px-1.5 py-0.5 text-[11px] font-medium text-rose-700 transition-colors hover:bg-rose-100/70"
+                                    >
+                                        Disconnect
+                                    </button>
+                                </div>
+                            ) : isOAuthEnabled ? (
+                                <a
+                                    href="/integrations/github/connect?return_to=/integrations/github"
+                                    className="inline-flex items-center gap-1.5 rounded-md border border-studio-border-strong bg-studio-surface px-3 py-1.5 font-medium text-studio-ink transition-colors hover:bg-studio-subtle"
+                                >
+                                    Connect GitHub account
+                                </a>
+                            ) : null}
+                        </div>
                     </div>
 
                     <div className="rounded-lg border border-studio-border bg-studio-surface p-4 text-xs">
@@ -192,107 +187,39 @@ export default function GithubIntegrations({
                     >
                         <div>
                             <div className="mb-1 flex items-center justify-between gap-2">
-                                <label className="font-medium text-studio-ink-muted">
-                                    {manualRepoMode ? 'Repository (owner/repo)' : 'Repository'}
-                                </label>
-                                <div className="flex items-center gap-2 text-[11px]">
-                                    {(githubReposConnected || repos.length > 0) && !manualRepoMode && (
-                                        <button
-                                            type="button"
-                                            disabled={reposLoading}
-                                            onClick={() => void fetchRepos(form.data.access_token.trim() || undefined)}
-                                            className="font-medium text-studio-ink-muted transition-colors hover:text-studio-ink disabled:opacity-50"
-                                        >
-                                            {reposLoading ? 'Loading…' : 'Refresh'}
-                                        </button>
-                                    )}
+                                <label className="font-medium text-studio-ink-muted">Repository</label>
+                                {(isGithubConnected || repos.length > 0) && (
                                     <button
                                         type="button"
-                                        onClick={() => setManualRepoMode((prev) => !prev)}
-                                        className="font-medium text-studio-accent hover:underline"
+                                        disabled={reposLoading}
+                                        onClick={() =>
+                                            void fetchRepos(form.data.access_token.trim() || undefined, true)
+                                        }
+                                        className="text-[11px] font-medium text-studio-ink-muted transition-colors hover:text-studio-ink disabled:opacity-50"
                                     >
-                                        {manualRepoMode ? 'Choose from list' : 'Enter manually'}
+                                        {reposLoading ? 'Loading…' : 'Refresh'}
                                     </button>
-                                </div>
+                                )}
                             </div>
-                            {manualRepoMode ? (
-                                <input
-                                    type="text"
-                                    required
-                                    placeholder="owner/repo"
-                                    value={form.data.repo}
-                                    onChange={(e) => form.setData('repo', e.target.value)}
-                                    className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 font-mono text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
-                                />
-                            ) : (
-                                <>
-                                    <select
-                                        required
-                                        value={form.data.repo}
-                                        onChange={(e) => form.setData('repo', e.target.value)}
-                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 font-mono text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
-                                    >
-                                        <option value="">
-                                            {reposLoading
-                                                ? 'Loading GitHub repositories...'
-                                                : repos.length > 0
-                                                  ? 'Select a repository...'
-                                                  : 'No repositories loaded yet'}
-                                        </option>
-                                        {reposByOwner.map(([owner, ownerRepos]) => (
-                                            <optgroup key={owner} label={owner}>
-                                                {ownerRepos.map((repo) => {
-                                                    const isConnected = connectedSet.has(repo.full_name.toLowerCase());
-                                                    return (
-                                                        <option
-                                                            key={repo.full_name}
-                                                            value={repo.full_name}
-                                                            disabled={isConnected}
-                                                        >
-                                                            {repo.full_name}
-                                                            {repo.private ? ' (private)' : ''}
-                                                            {isConnected ? ' (connected)' : ''}
-                                                        </option>
-                                                    );
-                                                })}
-                                            </optgroup>
-                                        ))}
-                                    </select>
-                                    {reposError && <p className="mt-1 text-rose-700">{reposError}</p>}
-                                    {(needsConnect || repos.length === 0) && !reposLoading ? (
-                                        <p className="mt-1 text-[11px] text-studio-ink-muted">
-                                            {githubOAuthEnabled ? (
-                                                <>
-                                                    <a
-                                                        href="/integrations/github/connect"
-                                                        className="font-medium text-studio-accent underline decoration-studio-accent/40 underline-offset-2 hover:text-studio-accent-hover"
-                                                    >
-                                                        Connect GitHub to load repos
-                                                    </a>{' '}
-                                                    or paste a PAT and click Load repos.
-                                                </>
-                                            ) : (
-                                                'Paste a PAT and click Load repos, or switch to Enter manually.'
-                                            )}
-                                        </p>
-                                    ) : reposSource ? (
-                                        <p className="mt-1 text-[11px] text-studio-ink-muted">
-                                            Loaded {repos.length} repositories (
-                                            {reposSource === 'pat' ? 'from PAT' : 'from GitHub account'})
-                                            {githubOAuthEnabled && reposSource === 'oauth' && (
-                                                <>
-                                                    {' · '}
-                                                    <a
-                                                        href="/integrations/github/connect"
-                                                        className="text-studio-accent hover:underline"
-                                                    >
-                                                        Reconnect
-                                                    </a>
-                                                </>
-                                            )}
-                                        </p>
-                                    ) : null}
-                                </>
+                            <GithubRepoCombobox
+                                required
+                                value={form.data.repo}
+                                onChange={(repo) => form.setData('repo', repo)}
+                                repos={repos}
+                                loading={reposLoading}
+                                error={reposError}
+                                disabledRepos={connectedSet}
+                                githubConnected={isGithubConnected}
+                                githubOAuthEnabled={isOAuthEnabled}
+                                returnTo="/integrations/github"
+                                onRefresh={() => void fetchRepos(form.data.access_token.trim() || undefined, true)}
+                                placeholder="Search or type owner/repo..."
+                            />
+                            {reposSource && (
+                                <p className="mt-1 text-[11px] text-studio-ink-muted">
+                                    Loaded {repos.length} repositories (
+                                    {reposSource === 'pat' ? 'from PAT' : 'from GitHub account'})
+                                </p>
                             )}
                             {form.errors.repo && <p className="mt-1 text-rose-700">{form.errors.repo}</p>}
                         </div>
@@ -327,10 +254,7 @@ export default function GithubIntegrations({
                                     <button
                                         type="button"
                                         disabled={reposLoading}
-                                        onClick={() => {
-                                            setManualRepoMode(false);
-                                            void fetchRepos(form.data.access_token.trim());
-                                        }}
+                                        onClick={() => void fetchRepos(form.data.access_token.trim(), true)}
                                         className="text-[11px] font-medium text-studio-accent hover:underline disabled:opacity-50"
                                     >
                                         {reposLoading ? 'Loading…' : 'Load repos'}

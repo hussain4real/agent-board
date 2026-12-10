@@ -19,6 +19,7 @@ type User struct {
 	RememberToken        *string          `json:"-"`
 	Provider             *social.Provider `json:"provider"`
 	ProviderID           *string          `json:"-"`
+	GithubUsername       *string          `json:"github_username"`
 	GithubTokenEncrypted *string          `json:"-"`
 	GithubTokenScopes    *string          `json:"-"`
 	CreatedAt            time.Time        `json:"created_at"`

@@ -18,4 +18,5 @@ var All = []db.Migration{
 	{Name: "2026_12_08_000010_add_owner_user_id_to_identities_table", Run: addOwnerUserIDToIdentitiesTable},
 	{Name: "2026_12_08_000011_add_access_token_to_github_integrations_table", Run: addAccessTokenToGithubIntegrationsTable},
 	{Name: "2026_12_10_000012_add_github_token_to_users_table", Run: addGithubTokenToUsersTable},
+	{Name: "2026_12_10_000013_add_github_username_to_users_table", Run: addGithubUsernameToUsersTable},
 }
