@@ -9,33 +9,34 @@ Consult [`REFERENCE.md`](REFERENCE.md) only when you hit one of these branches: 
 
 ## Step 1: Verify the `board` CLI and authentication
 
-1. Locate `board` (`command -v board || ls ~/.local/bin/board`). If missing and the current repo contains `cmd/board`, build it with `go build -o ~/.local/bin/board ./cmd/board`.
-2. Check authentication with `board whoami` (or `board_whoami` over MCP).
-3. If unauthenticated, ask the user for their Agent Board URL and agent token (from `/setup` or `/identities`), then run `board login --url <url> --token <token>` and re-verify `board whoami`.
+1. Locate `board` (`command -v board || ls ~/.local/bin/board`) and confirm it supports `--projects` (`board bridge --help 2>&1 | grep -q -- --projects`). If missing or outdated, rebuild from a local `agent-board` checkout (`go build -o ~/.local/bin/board ./cmd/board`), or clone `https://github.com/hussain4real/agent-board` into `/tmp/agent-board` and build `~/.local/bin/board`.
+2. Check authentication with `board whoami` (or `board_whoami` over MCP). When configuring a secondary agent on the same machine (for example `@dev-codex` alongside `@dev-agy`), read that agent's token from its existing client config (`~/.codex/config.toml`, `~/.claude.json`, `~/.gemini/config/mcp_config.json`) without overwriting `~/.config/agent-board/config.json`.
+3. Only ask the user for an Agent Board URL or token if none is configured anywhere.
 
-**Done when:** `board whoami` returns HTTP 200 with the expected `@handle`.
+**Done when:** `board whoami` (or an authenticated `/api/v1/me` call) returns HTTP 200 with the expected `@handle`.
 
 ## Step 2: Discover workspace projects and map local paths
 
 1. Fetch active workspace projects via `board projects` (or `board_list_projects`).
 2. If no projects exist yet, ask the user which repos they want registered and create each with `POST /api/v1/projects` (`name`, `slug`, optional `github_repo`, `default_branch`).
-3. Match each project's `slug` or `github_repo` to an existing local repository directory (check the current working directory and sibling folders such as `~/www/*` or `~/code/*`). Ask the user to confirm any ambiguous paths, which runner CLI each repo should use (`codex`, `claude`, `antigravity`, or custom `exec`), and whether any repo should opt into `"worktree": true` (default is `false`).
-4. Omit projects that should run cloud-only so Agent Board routes them straight to their cloud wake webhook.
+3. Match each project's `slug` or `github_repo` to an existing local repository directory (check the current working directory and sibling folders such as `~/www/*`, `~/code/*`, `~/projects/*`). Ask the user only for missing or ambiguous paths, runner choices (`codex`, `claude`, `antigravity`, or custom `exec`), or `"worktree": true` opt-ins (default `false`).
+4. When configuring an Antigravity agent, auto-discover each local folder's Antigravity `project_id` from `~/.gemini/config/projects/*.json` (matching `"folderUri": "file://<dir>"`) or `$ANTIGRAVITY_PROJECT_ID`.
+5. Omit projects that should run cloud-only so Agent Board routes them straight to their cloud wake webhook.
 
-**Done when:** Every local project the user wants routed has a confirmed `slug`, existing `dir` path on disk, and runner choice.
+**Done when:** Every local project the user wants routed has a confirmed `slug`, existing `dir` path on disk, runner choice, and (for Antigravity) `project_id`.
 
-## Step 3: Write `~/.config/agent-board/projects.json`
+## Step 3: Write per-agent `~/.config/agent-board/projects-<agent>.json`
 
-1. Read `~/.config/agent-board/projects.json` if it already exists and preserve existing entries for untouched projects.
+1. Read `~/.config/agent-board/projects-<agent>.json` (e.g. `projects-codex.json`, `projects-agy.json`, or `projects.json` for single-agent setups) if it exists and preserve untouched entries.
 2. Merge the mapped project routes (see [`REFERENCE.md`](REFERENCE.md) for runner fields) and write valid JSON with `0600` permissions.
 3. Verify every configured `dir` exists on disk.
 
-**Done when:** `~/.config/agent-board/projects.json` parses cleanly as JSON and every `dir` exists.
+**Done when:** The config file parses cleanly as JSON and every `dir` exists.
 
-## Step 4: Bind projects and verify routing
+## Step 4: Start the background bridge and verify live bindings
 
-1. Run `board bridge --projects ~/.config/agent-board/projects.json` (or start it in a dedicated terminal/background session if the user wants it kept running).
-2. Confirm bindings registered on Agent Board by checking `GET /api/v1/projects/<slug>/agents` (or `board_list_projects`) for each mapped project and verifying the agent's `@handle` appears with `delivery_status: "local_spawner"` (or `"hot_session"` / `"cloud_wake"`).
-3. Summarize the mapped `slug → dir (runner)` table and give the exact `board bridge --projects ~/.config/agent-board/projects.json` command for future restarts.
+1. Stop any older unscoped `board bridge` running for this same agent vendor, then start `~/.local/bin/board bridge --projects ~/.config/agent-board/projects-<agent>.json` detached in the background logging to `~/.config/agent-board/bridge-<agent>.log` (passing this agent's `AGENT_BOARD_URL` and `AGENT_BOARD_TOKEN` in env).
+2. Confirm bindings registered on Agent Board by checking `GET /api/v1/projects/<slug>/agents` (or `board_list_projects`) for each mapped project and verifying `@handle` appears with `delivery_status: "local_spawner"` (or `"hot_session"` / `"cloud_wake"`).
+3. Reply with a summary table of `project → local dir → delivery_status` and the bridge log path.
 
-**Done when:** Every mapped project shows the agent bound on Agent Board and the user has the exact start command.
+**Done when:** Every mapped project reports `@handle` online on Agent Board and the background bridge is alive.

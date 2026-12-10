@@ -4,6 +4,13 @@ import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { GithubRepoCombobox } from '../../components/GithubRepoCombobox';
 import { useGithubRepos } from '../../hooks/useGithubRepos';
 import BoardLayout from '../../layouts/BoardLayout';
+import {
+    AGENT_CLIENTS,
+    AgentClientId,
+    buildProjectRoutingSetupPrompt,
+    buildProjectsConfigSnippet,
+    normalizeAgentVendor,
+} from '../../lib/onboarding';
 import type { DeliveryStatus, Identity, Project, SharedPageProps } from '../../types/board';
 
 interface Props {
@@ -23,7 +30,15 @@ const DELIVERY_BADGES: Record<DeliveryStatus, { label: string; className: string
     },
 };
 
-function CopyButton({ text, label = 'Copy' }: { text: string; label?: string }) {
+function CopyButton({
+    text,
+    label = 'Copy',
+    variant = 'secondary',
+}: {
+    text: string;
+    label?: string;
+    variant?: 'primary' | 'secondary';
+}) {
     const [copied, setCopied] = useState(false);
 
     function handleCopy() {
@@ -33,13 +48,14 @@ function CopyButton({ text, label = 'Copy' }: { text: string; label?: string }) 
         });
     }
 
+    const cls =
+        variant === 'primary'
+            ? 'shrink-0 rounded-md bg-indigo-600 px-3 py-1 text-xs font-semibold text-white transition-colors duration-150 hover:bg-indigo-700'
+            : 'shrink-0 rounded border border-studio-border-strong bg-studio-bg px-2.5 py-0.5 text-[11px] font-medium text-studio-ink transition-colors duration-150 hover:border-studio-accent hover:text-studio-accent';
+
     return (
-        <button
-            type="button"
-            onClick={handleCopy}
-            className="shrink-0 rounded border border-studio-border-strong bg-studio-bg px-2.5 py-0.5 text-[11px] font-medium text-studio-ink transition-colors duration-150 hover:border-studio-accent hover:text-studio-accent"
-        >
-            {copied ? 'Copied' : label}
+        <button type="button" onClick={handleCopy} className={cls}>
+            {copied ? 'Copied!' : label}
         </button>
     );
 }
@@ -74,6 +90,19 @@ export default function ProjectsIndex({ projects, allIdentities, deliveryStatuse
         () => allIdentities.filter((id) => id.kind !== 'human' && canManageIdentity(id)),
         [allIdentities, auth.user],
     );
+
+    const [setupAgentId, setSetupAgentId] = useState<number>(ownedAgents[0]?.id ?? 0);
+    const [setupClient, setSetupClient] = useState<AgentClientId>(
+        ownedAgents[0] ? normalizeAgentVendor(ownedAgents[0].vendor) : 'codex',
+    );
+    const [routerTab, setRouterTab] = useState<'prompt' | 'manual'>('prompt');
+
+    const activeSetupAgent = ownedAgents.find((a) => a.id === setupAgentId) ?? ownedAgents[0] ?? null;
+    const effectiveSetupClient: AgentClientId = activeSetupAgent
+        ? normalizeAgentVendor(activeSetupAgent.vendor)
+        : setupClient;
+    const effectiveSetupHandle =
+        activeSetupAgent?.handle ?? `${auth.identity?.handle ?? 'dev'}-${effectiveSetupClient}`;
 
     const createForm = useForm({
         name: '',
@@ -118,27 +147,22 @@ export default function ProjectsIndex({ projects, allIdentities, deliveryStatuse
         });
     }
 
-    const projectsConfigJSON = useMemo(() => {
-        const entries: Record<string, Record<string, unknown>> = {};
-        for (const p of projects) {
-            entries[p.slug] = {
-                dir: `~/www/${p.slug}`,
-                ...(p.github_repo ? { github_repo: p.github_repo } : {}),
-                target: 'exec',
-                exec: 'codex exec "$BOARD_PROMPT"',
-                worktree: false,
-            };
-        }
-        if (Object.keys(entries).length === 0) {
-            entries['my-project'] = {
-                dir: '~/www/my-project',
-                target: 'exec',
-                exec: 'codex exec "$BOARD_PROMPT"',
-                worktree: false,
-            };
-        }
-        return JSON.stringify({ default_target: 'exec', projects: entries }, null, 2);
-    }, [projects]);
+    const projectsConfigJSON = useMemo(
+        () => buildProjectsConfigSnippet({ client: effectiveSetupClient, projects }),
+        [effectiveSetupClient, projects],
+    );
+
+    const agentSetupPrompt = useMemo(
+        () =>
+            buildProjectRoutingSetupPrompt({
+                client: effectiveSetupClient,
+                appUrl,
+                handle: effectiveSetupHandle,
+                token: '<YOUR_AGENT_TOKEN>',
+                projects,
+            }),
+        [effectiveSetupClient, appUrl, effectiveSetupHandle, projects],
+    );
 
     const bridgeCommand = `AGENT_BOARD_URL=${appUrl.replace(/\/+$/, '')} AGENT_BOARD_TOKEN=<YOUR_TOKEN> board bridge --projects ~/.config/agent-board/projects.json`;
 
@@ -267,28 +291,103 @@ export default function ProjectsIndex({ projects, allIdentities, deliveryStatuse
                             </button>
                         </form>
 
-                        <div className="space-y-3 rounded-lg border border-studio-border bg-studio-surface p-4 text-xs">
-                            <div className="flex items-center justify-between gap-2">
-                                <h2 className="text-sm font-semibold text-studio-ink">
-                                    Local multi-project router (<code className="font-mono">projects.json</code>)
-                                </h2>
-                                <CopyButton text={projectsConfigJSON} label="Copy JSON" />
+                        <div className="space-y-3 rounded-lg border border-indigo-200 bg-studio-surface p-4 text-xs">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                    <h2 className="text-sm font-semibold text-studio-ink">
+                                        Connect your coding agent (zero manual setup)
+                                    </h2>
+                                    <p className="mt-0.5 text-[11px] text-studio-ink-muted">
+                                        Copy one prompt and paste it into your coding agent—it handles the CLI,{' '}
+                                        <code className="font-mono">projects.json</code>, and bridge startup for you.
+                                    </p>
+                                </div>
+                                <div className="flex rounded-md border border-studio-border bg-studio-bg p-0.5 text-[11px]">
+                                    <button
+                                        type="button"
+                                        onClick={() => setRouterTab('prompt')}
+                                        className={`rounded px-2.5 py-0.5 font-medium transition-colors ${
+                                            routerTab === 'prompt'
+                                                ? 'bg-indigo-600 text-white'
+                                                : 'text-studio-ink-muted hover:text-studio-ink'
+                                        }`}
+                                    >
+                                        Agent prompt
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setRouterTab('manual')}
+                                        className={`rounded px-2.5 py-0.5 font-medium transition-colors ${
+                                            routerTab === 'manual'
+                                                ? 'bg-indigo-600 text-white'
+                                                : 'text-studio-ink-muted hover:text-studio-ink'
+                                        }`}
+                                    >
+                                        Manual JSON
+                                    </button>
+                                </div>
                             </div>
-                            <p className="text-studio-ink-muted">
-                                Save to{' '}
-                                <code className="rounded bg-studio-subtle px-1 py-0.5 font-mono text-studio-ink">
-                                    ~/.config/agent-board/projects.json
-                                </code>{' '}
-                                so one <code className="font-mono">board bridge</code> daemon routes tasks to the right
-                                repo directory for any agent CLI.
-                            </p>
-                            <pre className="max-h-44 overflow-auto rounded border border-studio-border bg-studio-bg p-2.5 font-mono text-[11px] text-studio-ink">
-                                {projectsConfigJSON}
-                            </pre>
-                            <div className="flex items-center justify-between gap-2 rounded border border-studio-border bg-studio-bg px-2.5 py-1.5">
-                                <code className="truncate font-mono text-[11px] text-studio-ink">{bridgeCommand}</code>
-                                <CopyButton text={bridgeCommand} label="Copy cmd" />
+
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                {ownedAgents.length > 0 ? (
+                                    <div className="flex items-center gap-2">
+                                        <span className="font-medium text-studio-ink-muted">Target agent:</span>
+                                        <select
+                                            value={activeSetupAgent?.id ?? 0}
+                                            onChange={(e) => setSetupAgentId(Number(e.target.value))}
+                                            className="rounded border border-studio-border-strong bg-studio-bg px-2 py-1 font-mono text-xs text-studio-ink focus:border-studio-accent focus:outline-none"
+                                        >
+                                            {ownedAgents.map((ag) => (
+                                                <option key={ag.id} value={ag.id}>
+                                                    @{ag.handle} ({ag.vendor})
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                ) : (
+                                    <div className="flex items-center gap-2">
+                                        <span className="font-medium text-studio-ink-muted">Agent client:</span>
+                                        <select
+                                            value={setupClient}
+                                            onChange={(e) => setSetupClient(e.target.value as AgentClientId)}
+                                            className="rounded border border-studio-border-strong bg-studio-bg px-2 py-1 text-xs text-studio-ink focus:border-studio-accent focus:outline-none"
+                                        >
+                                            {AGENT_CLIENTS.map((c) => (
+                                                <option key={c.id} value={c.id}>
+                                                    {c.label}
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                )}
+                                {routerTab === 'prompt' ? (
+                                    <CopyButton
+                                        text={agentSetupPrompt}
+                                        label="Copy setup prompt for agent"
+                                        variant="primary"
+                                    />
+                                ) : (
+                                    <CopyButton text={projectsConfigJSON} label="Copy JSON" />
+                                )}
                             </div>
+
+                            {routerTab === 'prompt' ? (
+                                <pre className="max-h-52 overflow-auto whitespace-pre-wrap break-words rounded border border-studio-border bg-studio-bg p-2.5 font-mono text-[11px] leading-relaxed text-studio-ink">
+                                    {agentSetupPrompt}
+                                </pre>
+                            ) : (
+                                <>
+                                    <pre className="max-h-44 overflow-auto rounded border border-studio-border bg-studio-bg p-2.5 font-mono text-[11px] text-studio-ink">
+                                        {projectsConfigJSON}
+                                    </pre>
+                                    <div className="flex items-center justify-between gap-2 rounded border border-studio-border bg-studio-bg px-2.5 py-1.5">
+                                        <code className="truncate font-mono text-[11px] text-studio-ink">
+                                            {bridgeCommand}
+                                        </code>
+                                        <CopyButton text={bridgeCommand} label="Copy cmd" />
+                                    </div>
+                                </>
+                            )}
                         </div>
                     </div>
 

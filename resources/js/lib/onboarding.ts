@@ -383,31 +383,47 @@ export function buildProjectRoutingSetupPrompt({
     const cleanUrl = appUrl.replace(/\/+$/, '');
     const cleanHandle = handle.replace(/^@/, '') || 'your-agent';
     const meta = getAgentClient(client);
+    const configFile = `~/.config/agent-board/projects-${meta.handleSuffix}.json`;
+    const logFile = `~/.config/agent-board/bridge-${meta.handleSuffix}.log`;
     const projectSlugs =
         projects.length > 0
-            ? projects.map((p) => p.slug).join(', ')
+            ? projects.map((p) => `${p.slug}${p.github_repo ? ` (${p.github_repo})` : ''}`).join(', ')
             : '(discover via `board projects` or `board_list_projects`)';
     const routeDefaults = defaultProjectRouteForClient(client);
 
+    const antigravityStep =
+        client === 'antigravity'
+            ? [
+                  '- For each mapped local directory, auto-discover its Antigravity `project_id` from `~/.gemini/config/projects/*.json` (matching `"folderUri": "file://<dir>"`) or `$ANTIGRAVITY_PROJECT_ID`, and include `"project_id"` on each route so conversations open in the exact workspace.',
+              ]
+            : [];
+
+    const tokenStep =
+        token && !token.includes('<YOUR_AGENT_TOKEN>')
+            ? `- Authenticate with \`board login --url ${cleanUrl} --token ${token}\` (or pass \`AGENT_BOARD_URL\` / \`AGENT_BOARD_TOKEN\` directly to the bridge without overwriting another agent's config). Never print the raw token in chat.`
+            : `- Reuse the existing Agent Board token already stored for \`@${cleanHandle}\` (for example in \`~/.config/agent-board/config.json\`, \`~/.codex/config.toml\`, \`~/.claude.json\`, or \`~/.gemini/config/mcp_config.json\`). Only ask me for a token if none is configured. Never print any raw token in chat.`;
+
     return [
-        `Set up project-scoped routing for my ${meta.label} agent (@${cleanHandle}) on Agent Board (${cleanUrl}).`,
+        `Set up project-scoped routing end-to-end for my ${meta.label} agent (@${cleanHandle}) on Agent Board (${cleanUrl}) so I don't have to configure anything manually.`,
         '',
-        '1. Check the `board` CLI & auth (never print any raw Bearer token in chat):',
-        '- Check if `board` (or `~/.local/bin/board`) is installed. If missing and this repo has `./cmd/board`, build it with `go build -o ~/.local/bin/board ./cmd/board`.',
-        `- Run \`board login --url ${cleanUrl} --token ${token}\` if ~/.config/agent-board/config.json is missing, then verify with \`board whoami\` (confirm @${cleanHandle}).`,
+        '1. Ensure the `board` CLI is installed and up to date:',
+        '- Check `command -v board || ls ~/.local/bin/board` and verify `board bridge --help 2>&1 | grep -q -- --projects`.',
+        '- If missing or outdated, rebuild it from a local `agent-board` checkout (`go build -o ~/.local/bin/board ./cmd/board`), or clone `https://github.com/hussain4real/agent-board` into `/tmp/agent-board` and build `~/.local/bin/board`.',
+        tokenStep,
+        '- Verify authentication with `board whoami` (or `board_whoami`).',
         '',
-        '2. Discover workspace projects and map local folders:',
+        '2. Discover Agent Board projects and map my local folders:',
         `- Known workspace projects: ${projectSlugs}. Also run \`board projects\` (or \`board_list_projects\`) for the latest list.`,
-        '- Match each project slug (or github_repo) to its local repository path on my machine. Ask me to confirm any ambiguous paths.',
+        '- Search my workspace folders (current directory, `~/www/*`, `~/code/*`, `~/projects/*`) to match each project slug or `github_repo` to its local path. Only ask me if a repo path is missing or ambiguous.',
+        ...antigravityStep,
         '',
-        '3. Write ~/.config/agent-board/projects.json (preserving any existing entries):',
-        `- Configure each mapped project with its absolute \`dir\`, optional \`github_repo\`, and runner defaults: ${JSON.stringify(routeDefaults)}.`,
-        '- Keep `"worktree": false` by default unless I ask for isolated git worktrees on a specific repo.',
+        `3. Write ${configFile} (preserving any existing entries):`,
+        `- Add each mapped project with its absolute \`dir\`, optional \`github_repo\`, and runner config: ${JSON.stringify(routeDefaults)}.`,
+        '- Keep `"worktree": false` by default unless I ask for git worktrees on a specific repo.',
         '',
-        '4. Verify end-to-end:',
-        '- Confirm every configured `dir` exists on disk.',
-        '- Start (or show me the exact command to run) `board bridge --projects ~/.config/agent-board/projects.json` and verify `/api/v1/projects/<slug>/agents` shows `@' +
-            cleanHandle +
-            '` bound.',
+        '4. Start the local multi-project bridge in the background & verify:',
+        `- Stop any older unscoped \`board bridge\` process running for ${meta.label}, then start \`~/.local/bin/board bridge --projects ${configFile}\` detached in the background logging to \`${logFile}\` (passing this agent's \`AGENT_BOARD_URL\` and \`AGENT_BOARD_TOKEN\` in env).`,
+        `- Confirm the bridge is running and verify \`GET ${cleanUrl}/api/v1/projects/<slug>/agents\` shows \`@${cleanHandle}\` online with \`delivery_status: "local_spawner"\`.`,
+        '- Reply with a short summary table of `project → local dir → status` and the log path.',
     ].join('\n');
 }
