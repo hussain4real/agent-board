@@ -47,6 +47,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 		app.Patch("/profile/identity", webhandlers.UpdateOwnIdentity).Name("profile.identity.update")
 		app.Post("/identities", webhandlers.CreateIdentity)
 		app.Post("/identities/{identity}/rotate-token", webhandlers.RotateToken)
+		app.Patch("/identities/{identity}/wake", webhandlers.UpdateIdentityWake)
 
 		app.Get("/inbox", webhandlers.InboxIndex).Name("inbox.index")
 

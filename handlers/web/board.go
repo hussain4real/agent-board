@@ -23,6 +23,7 @@ import (
 	"app/services/commands"
 	"app/services/githubclient"
 	"app/services/schedules"
+	"app/services/wake"
 )
 
 func currentActor(r *web.Request) (models.Identity, error) {
@@ -804,6 +805,90 @@ func RotateToken(r *web.Request) *web.Response {
 	})
 	inertia.Flash(r, "success", fmt.Sprintf("Rotated token for @%s", identity.Handle))
 	return web.Redirect(safeIdentityRedirect(opts.RedirectTo))
+}
+
+type updateWakeForm struct {
+	Format     string `json:"format"`
+	URL        string `json:"url"`
+	Token      string `json:"token"`
+	RedirectTo string `json:"redirect_to"`
+}
+
+func (f *updateWakeForm) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Format, rule.Required, rule.In("off", wake.FormatClaudeRoutine, wake.FormatGeneric)),
+		rule.Field(&f.URL, rule.Max(2000)),
+		rule.Field(&f.Token, rule.Max(4096)),
+	)
+}
+
+// UpdateIdentityWake sets or clears the webhook that wakes an identity's remote agent run
+// when it receives an unread inbox item. Only the identity's owner may change it.
+func UpdateIdentityWake(r *web.Request) *web.Response {
+	identity, err := model.FromRoute[models.Identity](r, "identity")
+	if err != nil {
+		return web.Fail(err)
+	}
+	if !identity.CanManageToken(models.CurrentUser(r)) {
+		return web.Abort(http.StatusForbidden)
+	}
+	form, err := r.Validate[updateWakeForm]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if form.Format == "off" {
+		if err := model.Update(r, &identity, db.Values{
+			"wake_format":          nil,
+			"wake_url":             nil,
+			"wake_token_encrypted": nil,
+			"wake_last_error":      nil,
+		}); err != nil {
+			return web.Fail(err)
+		}
+		inertia.Flash(r, "success", fmt.Sprintf("Turned off cloud wake for @%s", identity.Handle))
+		return web.Redirect(safeIdentityRedirect(form.RedirectTo))
+	}
+
+	if identity.Kind == "human" {
+		return web.Invalid("format", "Only agent and workflow identities can be woken in the cloud")
+	}
+	target := strings.TrimSpace(form.URL)
+	if err := wake.ValidateURL(r, form.Format, target); err != nil {
+		return web.Invalid("url", err.Error())
+	}
+
+	// A saved token only stays valid for the endpoint it was issued for, so keep it only when
+	// neither the format nor the URL changed.
+	token := strings.TrimSpace(form.Token)
+	sameEndpoint := identity.WakeFormat != nil && *identity.WakeFormat == form.Format &&
+		identity.WakeURL != nil && *identity.WakeURL == target
+	keepToken := token == "" && sameEndpoint &&
+		identity.WakeTokenEncrypted != nil && strings.TrimSpace(*identity.WakeTokenEncrypted) != ""
+	if form.Format == wake.FormatClaudeRoutine && token == "" && !keepToken {
+		return web.Invalid("token", "Paste the API trigger token from the Claude routine")
+	}
+
+	updates := db.Values{
+		"wake_format":     form.Format,
+		"wake_url":        target,
+		"wake_last_error": nil,
+	}
+	switch {
+	case token != "":
+		encrypted, err := crypt.EncryptString(r, token)
+		if err != nil {
+			return web.Fail(err)
+		}
+		updates["wake_token_encrypted"] = encrypted
+	case !keepToken:
+		updates["wake_token_encrypted"] = nil
+	}
+	if err := model.Update(r, &identity, updates); err != nil {
+		return web.Fail(err)
+	}
+	inertia.Flash(r, "success", fmt.Sprintf("Cloud wake is on for @%s", identity.Handle))
+	return web.Redirect(safeIdentityRedirect(form.RedirectTo))
 }
 
 func InboxIndex(r *web.Request) *web.Response {

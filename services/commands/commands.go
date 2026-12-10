@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"go.laravel.com/db"
@@ -374,7 +375,11 @@ func ValidateWebhookURL(rawURL string, allowPrivate bool) error {
 	return nil
 }
 
-func hardenedWebhookClient() *http.Client {
+// hardenedWebhookClient is shared so its transport reuses connections instead of leaving a new
+// pool of idle sockets behind on every webhook call.
+var hardenedWebhookClient = sync.OnceValue(newHardenedWebhookClient)
+
+func newHardenedWebhookClient() *http.Client {
 	dialer := &net.Dialer{Timeout: 5 * time.Second}
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -406,13 +411,26 @@ func hardenedWebhookClient() *http.Client {
 	}
 }
 
+// WebhookClient returns the HTTP client for user-configured webhook URLs: the SSRF-hardened
+// client, or the plain services client when private targets are allowed (tests only).
+func WebhookClient(ctx context.Context) *http.Client {
+	if svcs := services.From(ctx); svcs != nil && svcs.AllowPrivateWebhooks && svcs.Webhook != nil {
+		return svcs.Webhook
+	}
+	return hardenedWebhookClient()
+}
+
+// AllowPrivateWebhooks reports whether webhook URLs may target private or loopback hosts.
+func AllowPrivateWebhooks(ctx context.Context) bool {
+	svcs := services.From(ctx)
+	return svcs != nil && svcs.AllowPrivateWebhooks
+}
+
 func runWebhook(ctx context.Context, cmd *models.Command, thread *models.Thread, triggeredBy *models.Identity, args string) (string, error) {
 	if cmd.WebhookURL == nil || strings.TrimSpace(*cmd.WebhookURL) == "" {
 		return "", errors.New("webhook_url is not configured")
 	}
-	svcs := services.From(ctx)
-	allowPrivate := svcs != nil && svcs.AllowPrivateWebhooks
-	if err := ValidateWebhookURL(*cmd.WebhookURL, allowPrivate); err != nil {
+	if err := ValidateWebhookURL(*cmd.WebhookURL, AllowPrivateWebhooks(ctx)); err != nil {
 		return "", err
 	}
 
@@ -441,14 +459,7 @@ func runWebhook(ctx context.Context, cmd *models.Command, thread *models.Thread,
 		req.Header.Set("X-Agent-Board-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
 	}
 
-	var httpClient *http.Client
-	if allowPrivate && svcs != nil && svcs.Webhook != nil {
-		httpClient = svcs.Webhook
-	} else {
-		httpClient = hardenedWebhookClient()
-	}
-
-	resp, err := httpClient.Do(req)
+	resp, err := WebhookClient(ctx).Do(req)
 	if err != nil {
 		return "", err
 	}

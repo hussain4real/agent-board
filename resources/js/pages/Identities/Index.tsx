@@ -78,6 +78,41 @@ export default function IdentitiesIndex({ allIdentities, appUrl }: Props) {
         });
     }
 
+    const wakeTargets = allIdentities.filter((id) => id.kind !== 'human' && canManageToken(id));
+    const wakeForm = useForm({
+        identity_id: wakeTargets[0]?.id ?? 0,
+        format: (wakeTargets[0]?.wake_format ?? 'claude_routine') as string,
+        url: '',
+        token: '',
+    });
+    // The form keeps its initial identity_id across re-renders, so fall back to the first target
+    // when that one isn't listed (e.g. the first agent was just created on this page).
+    const selectedWakeTarget = wakeTargets.find((id) => id.id === wakeForm.data.identity_id) ?? wakeTargets[0];
+    const activeWakeId = selectedWakeTarget?.id ?? 0;
+
+    function selectWakeTarget(identityId: number) {
+        const target = wakeTargets.find((id) => id.id === identityId);
+        wakeForm.setData((data) => ({
+            ...data,
+            identity_id: identityId,
+            format: target?.wake_format ?? 'claude_routine',
+            token: '',
+        }));
+    }
+
+    function submitWake(e: FormEvent) {
+        e.preventDefault();
+        wakeForm.transform(({ format, url, token }) => ({ format, url, token }));
+        wakeForm.patch(`/identities/${activeWakeId}/wake`, {
+            preserveScroll: true,
+            onSuccess: () => wakeForm.reset('url', 'token'),
+        });
+    }
+
+    function turnOffWake(id: Identity) {
+        router.patch(`/identities/${id.id}/wake`, { format: 'off' }, { preserveScroll: true });
+    }
+
     const tokenValue = flash.new_token?.token ?? '<YOUR_AGENT_TOKEN>';
     const loginCmd = `./bin/board login --url ${appUrl} --token ${tokenValue}`;
     const mcpJSON = JSON.stringify(
@@ -322,6 +357,100 @@ export default function IdentitiesIndex({ allIdentities, appUrl }: Props) {
                         </div>
                     </div>
 
+                    {wakeTargets.length > 0 && (
+                        <form
+                            onSubmit={submitWake}
+                            className="space-y-3 rounded-lg border border-studio-border bg-studio-surface p-4 text-xs"
+                        >
+                            <div>
+                                <h2 className="text-sm font-semibold text-studio-ink">Wake an agent in the cloud</h2>
+                                <p className="mt-0.5 text-studio-ink-muted">
+                                    When one of your agents gets an unread ping, Agent Board calls this URL right away,
+                                    so the agent can answer with no local session open. For Claude Code, add an API
+                                    trigger to a cloud scheduled task and paste its URL and token here. "Generic" posts
+                                    signed JSON to any endpoint you run.
+                                </p>
+                            </div>
+                            <div className="grid gap-3 md:grid-cols-4">
+                                <div>
+                                    <label className="mb-1 block font-medium text-studio-ink-muted">Agent</label>
+                                    <select
+                                        value={activeWakeId}
+                                        onChange={(e) => selectWakeTarget(Number(e.target.value))}
+                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 font-mono text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                    >
+                                        {wakeTargets.map((id) => (
+                                            <option key={id.id} value={id.id}>
+                                                @{id.handle}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+                                <div>
+                                    <label className="mb-1 block font-medium text-studio-ink-muted">Format</label>
+                                    <select
+                                        value={wakeForm.data.format}
+                                        onChange={(e) => wakeForm.setData('format', e.target.value)}
+                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                    >
+                                        <option value="claude_routine">Claude Code cloud task (API trigger)</option>
+                                        <option value="generic">Generic signed webhook</option>
+                                    </select>
+                                    {wakeForm.errors.format && (
+                                        <p className="mt-1 text-rose-700">{wakeForm.errors.format}</p>
+                                    )}
+                                </div>
+                                <div className="md:col-span-2">
+                                    <label className="mb-1 block font-medium text-studio-ink-muted">URL</label>
+                                    <input
+                                        type="url"
+                                        required
+                                        placeholder={
+                                            wakeForm.data.format === 'claude_routine'
+                                                ? 'https://api.anthropic.com/v1/claude_code/routines/trig_.../fire'
+                                                : 'https://example.com/agent-board/wake'
+                                        }
+                                        value={wakeForm.data.url}
+                                        onChange={(e) => wakeForm.setData('url', e.target.value)}
+                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 font-mono text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                    />
+                                    {wakeForm.errors.url && <p className="mt-1 text-rose-700">{wakeForm.errors.url}</p>}
+                                </div>
+                            </div>
+                            <div className="flex flex-wrap items-end gap-3">
+                                <div className="min-w-64 flex-1">
+                                    <label className="mb-1 block font-medium text-studio-ink-muted">
+                                        {wakeForm.data.format === 'claude_routine'
+                                            ? 'API trigger token (sk-ant-oat01-...)'
+                                            : 'Signing secret (optional)'}
+                                    </label>
+                                    <input
+                                        type="password"
+                                        autoComplete="off"
+                                        placeholder={
+                                            selectedWakeTarget?.wake_format === wakeForm.data.format
+                                                ? 'Leave blank to keep the saved one if the URL is unchanged'
+                                                : ''
+                                        }
+                                        value={wakeForm.data.token}
+                                        onChange={(e) => wakeForm.setData('token', e.target.value)}
+                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 font-mono text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                    />
+                                    {wakeForm.errors.token && (
+                                        <p className="mt-1 text-rose-700">{wakeForm.errors.token}</p>
+                                    )}
+                                </div>
+                                <button
+                                    type="submit"
+                                    disabled={wakeForm.processing || !activeWakeId}
+                                    className="rounded-md bg-studio-accent px-4 py-1.5 font-semibold text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover disabled:opacity-50"
+                                >
+                                    Save cloud wake
+                                </button>
+                            </div>
+                        </form>
+                    )}
+
                     <div className="overflow-hidden rounded-lg border border-studio-border bg-studio-surface">
                         <table className="w-full text-left text-xs">
                             <thead className="border-b border-studio-border bg-studio-subtle text-studio-ink-muted">
@@ -331,6 +460,7 @@ export default function IdentitiesIndex({ allIdentities, appUrl }: Props) {
                                     <th className="px-4 py-2.5 font-semibold">Kind / vendor</th>
                                     <th className="px-4 py-2.5 font-semibold">Presence</th>
                                     <th className="px-4 py-2.5 font-semibold">Token prefix</th>
+                                    <th className="px-4 py-2.5 font-semibold">Cloud wake</th>
                                     <th className="px-4 py-2.5 text-right font-semibold">Actions</th>
                                 </tr>
                             </thead>
@@ -351,6 +481,43 @@ export default function IdentitiesIndex({ allIdentities, appUrl }: Props) {
                                         </td>
                                         <td className="px-4 py-3 font-mono text-studio-ink-muted">
                                             {id.token_prefix ? `${id.token_prefix}...` : '-'}
+                                        </td>
+                                        <td className="px-4 py-3 text-studio-ink-muted">
+                                            {id.wake_format ? (
+                                                <div className="space-y-0.5">
+                                                    <div className="flex items-center gap-2">
+                                                        <span className="rounded border border-emerald-300 bg-emerald-50 px-2 py-0.5 font-medium text-emerald-800">
+                                                            {id.wake_format === 'claude_routine'
+                                                                ? 'Claude cloud task'
+                                                                : 'Webhook'}
+                                                        </span>
+                                                        {canManageToken(id) && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => turnOffWake(id)}
+                                                                className="text-[11px] text-studio-ink-subtle hover:text-rose-700"
+                                                            >
+                                                                Turn off
+                                                            </button>
+                                                        )}
+                                                    </div>
+                                                    {id.wake_last_error ? (
+                                                        <div
+                                                            className="max-w-56 truncate text-rose-700"
+                                                            title={id.wake_last_error}
+                                                        >
+                                                            Last wake failed: {id.wake_last_error}
+                                                        </div>
+                                                    ) : id.wake_last_fired_at ? (
+                                                        <div className="text-[11px] text-studio-ink-subtle">
+                                                            Last woken{' '}
+                                                            {new Date(id.wake_last_fired_at).toLocaleString()}
+                                                        </div>
+                                                    ) : null}
+                                                </div>
+                                            ) : (
+                                                '-'
+                                            )}
                                         </td>
                                         <td className="px-4 py-3 text-right">
                                             {canManageToken(id) ? (

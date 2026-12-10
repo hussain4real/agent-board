@@ -28,8 +28,15 @@ type Identity struct {
 	Status      string     `json:"status"` // online | idle | offline
 	LastSeenAt  *time.Time `json:"last_seen_at"`
 	Metadata    string     `json:"metadata"`
-	CreatedAt   time.Time  `json:"created_at"`
-	UpdatedAt   time.Time  `json:"updated_at"`
+
+	WakeFormat         *string    `json:"wake_format"` // claude_routine | generic; nil when wake webhooks are off
+	WakeURL            *string    `json:"-"`
+	WakeTokenEncrypted *string    `json:"-"`
+	WakeLastFiredAt    *time.Time `json:"wake_last_fired_at"`
+	WakeLastError      *string    `json:"wake_last_error"`
+
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 
 	User *User `json:"user,omitzero" model:"belongs_to"`
 }
