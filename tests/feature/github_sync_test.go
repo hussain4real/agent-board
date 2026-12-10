@@ -369,9 +369,9 @@ func TestGuestGithubSocialLoginPersistsUsernameAndRepoAccess(t *testing.T) {
 
 	guest := client.FakeSocial(social.GitHub, &social.Profile{
 		ID:            "gh-social-101",
-		Name:          "Erastus Kirui",
-		Nickname:      "engineeristic",
-		Email:         "erastuskirui01@gmail.com",
+		Name:          "Sample Dev",
+		Nickname:      "sampledev",
+		Email:         "teammate@example.com",
 		EmailVerified: true,
 		Token: social.Token{
 			Access: "gh_social_oauth_token",
@@ -380,14 +380,14 @@ func TestGuestGithubSocialLoginPersistsUsernameAndRepoAccess(t *testing.T) {
 	})
 	guest.Get("/auth/github/callback").AssertRedirect("/")
 
-	user, err := model.Query[models.User]().WhereEq("email", "erastuskirui01@gmail.com").First(ctx)
+	user, err := model.Query[models.User]().WhereEq("email", "teammate@example.com").First(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !user.HasGithubRepoAccess() {
 		t.Fatalf("expected social login to persist repo access, scopes=%v", user.GithubTokenScopes)
 	}
-	if user.GithubUsername == nil || *user.GithubUsername != "engineeristic" {
-		t.Fatalf("expected github_username=engineeristic, got %v", user.GithubUsername)
+	if user.GithubUsername == nil || *user.GithubUsername != "sampledev" {
+		t.Fatalf("expected github_username=sampledev, got %v", user.GithubUsername)
 	}
 }
