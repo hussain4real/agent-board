@@ -289,7 +289,7 @@ func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.
 		return map[string]any{"identities": ids}, nil
 
 	case "board_list_channels":
-		chs, err := model.Query[models.Channel]().WhereEq("is_archived", false).OrderBy("slug").Get(r)
+		chs, err := models.VisibleChannels(r, models.EffectiveUserID(actor))
 		if err != nil {
 			return nil, err
 		}
@@ -311,6 +311,13 @@ func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.
 		if err != nil {
 			return nil, err
 		}
+		ok, err := models.CanUserAccessChannel(r, &ch, models.EffectiveUserID(actor))
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, fmt.Errorf("access denied: private channel")
+		}
 		q := model.Query[models.Thread]().WhereEq("channel_id", ch.ID).OrderByDesc("last_activity_at").With("created_by", "assignee")
 		if strings.TrimSpace(args.Status) != "" {
 			q = q.WhereEq("status", strings.TrimSpace(args.Status))
@@ -331,6 +338,13 @@ func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.
 		thread, err := model.Find[models.Thread](r, args.ThreadID)
 		if err != nil {
 			return nil, err
+		}
+		ok, err := models.CanUserAccessChannelID(r, thread.ChannelID, models.EffectiveUserID(actor))
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, fmt.Errorf("access denied: private channel")
 		}
 		_ = model.Load(r, &thread, "channel", "created_by", "assignee")
 		msgs, err := model.Query[models.Message]().WhereEq("thread_id", thread.ID).OrderBy("id").With("sender").Get(r)
@@ -379,6 +393,13 @@ func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.
 		if err != nil {
 			return nil, err
 		}
+		ok, err := models.CanUserAccessChannel(r, &ch, models.EffectiveUserID(actor))
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, fmt.Errorf("access denied: private channel")
+		}
 		var assigneeID *int64
 		if strings.TrimSpace(args.AssigneeHandle) != "" {
 			a, err := model.Query[models.Identity]().WhereEq("handle", models.SanitizeHandle(args.AssigneeHandle)).First(r)
@@ -425,6 +446,17 @@ func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.
 		if err != nil {
 			return nil, err
 		}
+		thread, err := model.Find[models.Thread](r, args.ThreadID)
+		if err != nil {
+			return nil, err
+		}
+		ok, err := models.CanUserAccessChannelID(r, thread.ChannelID, models.EffectiveUserID(actor))
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, fmt.Errorf("access denied: private channel")
+		}
 		return commands.PostMessageAndRun(r, board.PostMessageInput{
 			ThreadID:         args.ThreadID,
 			SenderIdentityID: actor.ID,
@@ -456,7 +488,17 @@ func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"items": entries}, nil
+		visibleSet, err := models.VisibleChannelIDSet(r, models.EffectiveUserID(actor))
+		if err != nil {
+			return nil, err
+		}
+		filtered := make([]board.InboxEntry, 0, len(entries))
+		for _, entry := range entries {
+			if entry.Thread.ID == 0 || visibleSet[entry.Thread.ChannelID] {
+				filtered = append(filtered, entry)
+			}
+		}
+		return map[string]any{"items": filtered}, nil
 
 	case "board_claim_inbox":
 		args, err := decodeArgs[struct {
@@ -495,6 +537,17 @@ func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.
 		if err != nil {
 			return nil, err
 		}
+		thread, err := model.Find[models.Thread](r, args.ThreadID)
+		if err != nil {
+			return nil, err
+		}
+		ok, err := models.CanUserAccessChannelID(r, thread.ChannelID, models.EffectiveUserID(actor))
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, fmt.Errorf("access denied: private channel")
+		}
 		run, err := commands.Execute(r, commands.ExecuteInput{
 			CommandName:           args.Command,
 			ThreadID:              args.ThreadID,
@@ -517,6 +570,13 @@ func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.
 		thread, err := model.Find[models.Thread](r, args.ThreadID)
 		if err != nil {
 			return nil, err
+		}
+		ok, err := models.CanUserAccessChannelID(r, thread.ChannelID, models.EffectiveUserID(actor))
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, fmt.Errorf("access denied: private channel")
 		}
 		var msg models.Message
 		if args.MessageID != nil && *args.MessageID > 0 {

@@ -58,6 +58,7 @@ export default function BoardLayout({ activeChannelSlug, activeNav = 'board', ch
         name: '',
         description: '',
         github_repo: '',
+        is_private: false,
     });
 
     function submitChannel(e: FormEvent) {
@@ -211,6 +212,15 @@ export default function BoardLayout({ activeChannelSlug, activeNav = 'board', ch
                                     onRefresh={() => void fetchGithubRepos(undefined, true)}
                                     placeholder="owner/repo (optional)"
                                 />
+                                <label className="flex items-center gap-1.5 text-[11px] text-studio-ink-muted">
+                                    <input
+                                        type="checkbox"
+                                        checked={channelForm.data.is_private}
+                                        onChange={(e) => channelForm.setData('is_private', e.target.checked)}
+                                        className="accent-studio-accent"
+                                    />
+                                    <span>Private channel (only invited members)</span>
+                                </label>
                                 <div className="flex justify-end gap-1.5">
                                     <button
                                         type="button"
@@ -241,7 +251,25 @@ export default function BoardLayout({ activeChannelSlug, activeNav = 'board', ch
                                             : 'text-studio-ink-muted hover:bg-studio-subtle hover:text-studio-ink'
                                     }`}
                                 >
-                                    <span className="truncate"># {ch.slug}</span>
+                                    <span className="flex min-w-0 items-center gap-1.5 truncate">
+                                        {ch.is_private ? (
+                                            <svg
+                                                viewBox="0 0 16 16"
+                                                fill="currentColor"
+                                                aria-label="Private channel"
+                                                className="h-3 w-3 shrink-0 text-studio-ink-subtle"
+                                            >
+                                                <path
+                                                    fillRule="evenodd"
+                                                    d="M8 1a3.5 3.5 0 0 0-3.5 3.5V7A1.5 1.5 0 0 0 3 8.5v4A1.5 1.5 0 0 0 4.5 14h7a1.5 1.5 0 0 0 1.5-1.5v-4A1.5 1.5 0 0 0 11.5 7V4.5A3.5 3.5 0 0 0 8 1Zm2 6V4.5a2 2 0 1 0-4 0V7h4Z"
+                                                    clipRule="evenodd"
+                                                />
+                                            </svg>
+                                        ) : (
+                                            <span className="shrink-0">#</span>
+                                        )}
+                                        <span className="truncate">{ch.slug}</span>
+                                    </span>
                                     {ch.github_repo && (
                                         <span className="ml-1.5 shrink-0 font-mono text-[10px] text-studio-ink-subtle">
                                             GH

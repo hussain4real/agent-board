@@ -25,7 +25,17 @@ export interface Channel {
     name: string;
     description: string;
     github_repo: string | null;
+    is_private: boolean;
+    created_by_user_id?: number | null;
     is_archived: boolean;
+}
+
+export interface ChannelMember {
+    id: number;
+    channel_id: number;
+    user_id: number;
+    role: string;
+    user?: User;
 }
 
 export interface Thread {

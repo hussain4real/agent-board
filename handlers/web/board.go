@@ -49,9 +49,31 @@ func Index(r *web.Request) *web.Response {
 	return renderBoard(r, r.PathValue("slug"), 0)
 }
 
+func currentUserID(r *web.Request) *int64 {
+	if u := models.CurrentUser(r); u != nil && u.ID > 0 {
+		v := u.ID
+		return &v
+	}
+	return nil
+}
+
+func ensureChannelAccess(r *web.Request, channelID int64) error {
+	ok, err := models.CanUserAccessChannelID(r, channelID, currentUserID(r))
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return web.Abort(http.StatusForbidden).Cause()
+	}
+	return nil
+}
+
 func ShowThread(r *web.Request) *web.Response {
 	thread, err := model.FromRoute[models.Thread](r, "thread")
 	if err != nil {
+		return web.Fail(err)
+	}
+	if err := ensureChannelAccess(r, thread.ChannelID); err != nil {
 		return web.Fail(err)
 	}
 	ch, err := model.Find[models.Channel](r, thread.ChannelID)
@@ -85,6 +107,15 @@ func renderBoard(r *web.Request, slug string, explicitThreadID int64) *web.Respo
 		return web.Fail(err)
 	}
 
+	uid := currentUserID(r)
+	allowed, err := models.CanUserAccessChannel(r, &ch, uid)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if !allowed {
+		return web.Abort(http.StatusForbidden)
+	}
+
 	statusFilter := strings.TrimSpace(r.URL.Query().Get("status"))
 	tq := model.Query[models.Thread]().
 		WhereEq("channel_id", ch.ID).
@@ -116,6 +147,7 @@ func renderBoard(r *web.Request, slug string, explicitThreadID int64) *web.Respo
 	if selectedID > 0 {
 		t, err := model.Query[models.Thread]().
 			WhereEq("id", selectedID).
+			WhereEq("channel_id", ch.ID).
 			With("channel", "created_by", "assignee").
 			First(r)
 		if err == nil {
@@ -148,14 +180,42 @@ func renderBoard(r *web.Request, slug string, explicitThreadID int64) *web.Respo
 		return web.Fail(err)
 	}
 
+	canManageChannel, err := models.CanUserManageChannel(r, &ch, uid)
+	if err != nil {
+		return web.Fail(err)
+	}
+	channelMembers := make([]models.ChannelMember, 0)
+	if ch.IsPrivate || canManageChannel {
+		channelMembers, err = model.Query[models.ChannelMember]().
+			WhereEq("channel_id", ch.ID).
+			OrderBy("id").
+			With("user").
+			Get(r)
+		if err != nil {
+			return web.Fail(err)
+		}
+	}
+	workspaceUsers := make([]models.User, 0)
+	if canManageChannel {
+		workspaceUsers, err = model.Query[models.User]().
+			OrderBy("name").
+			Get(r)
+		if err != nil {
+			return web.Fail(err)
+		}
+	}
+
 	return inertia.Render("Board/Index", inertia.Props{
-		"channel":      ch,
-		"threads":      threads,
-		"activeThread": activeThread,
-		"messages":     messages,
-		"commandRuns":  commandRuns,
-		"commands":     cmds,
-		"statusFilter": statusFilter,
+		"channel":          ch,
+		"threads":          threads,
+		"activeThread":     activeThread,
+		"messages":         messages,
+		"commandRuns":      commandRuns,
+		"commands":         cmds,
+		"statusFilter":     statusFilter,
+		"canManageChannel": canManageChannel,
+		"channelMembers":   channelMembers,
+		"workspaceUsers":   workspaceUsers,
 	})
 }
 
@@ -163,6 +223,7 @@ type createChannelForm struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	GithubRepo  string `json:"github_repo"`
+	IsPrivate   bool   `json:"is_private"`
 }
 
 func (f *createChannelForm) Rules() validation.Rules {
@@ -182,12 +243,15 @@ func CreateChannel(r *web.Request) *web.Response {
 		v := strings.TrimSpace(form.GithubRepo)
 		repo = &v
 	}
+	uid := currentUserID(r)
 	ch := models.Channel{
-		Slug:        slug,
-		Name:        strings.TrimSpace(form.Name),
-		Description: strings.TrimSpace(form.Description),
-		GithubRepo:  repo,
-		IsArchived:  false,
+		Slug:            slug,
+		Name:            strings.TrimSpace(form.Name),
+		Description:     strings.TrimSpace(form.Description),
+		GithubRepo:      repo,
+		IsPrivate:       form.IsPrivate,
+		CreatedByUserID: uid,
+		IsArchived:      false,
 	}
 	if err := model.Create(r, &ch); err != nil {
 		if db.IsUniqueViolation(err) {
@@ -195,8 +259,137 @@ func CreateChannel(r *web.Request) *web.Response {
 		}
 		return web.Fail(err)
 	}
+	if ch.IsPrivate && uid != nil {
+		if err := models.EnsureChannelOwner(r, ch.ID, *uid); err != nil {
+			return web.Fail(err)
+		}
+	}
 	inertia.Flash(r, "success", fmt.Sprintf("Created #%s", ch.Slug))
 	return web.Redirect("/channels/" + ch.Slug)
+}
+
+type updateChannelForm struct {
+	IsPrivate *bool `json:"is_private"`
+}
+
+func UpdateChannel(r *web.Request) *web.Response {
+	ch, err := model.FromRoute[models.Channel](r, "channel")
+	if err != nil {
+		return web.Fail(err)
+	}
+	uid := currentUserID(r)
+	ok, err := models.CanUserManageChannel(r, &ch, uid)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if !ok {
+		return web.Abort(http.StatusForbidden)
+	}
+	var form updateChannelForm
+	if err := r.BindInto(&form); err != nil {
+		return web.Fail(err)
+	}
+	if form.IsPrivate != nil {
+		updates := db.Values{"is_private": *form.IsPrivate}
+		if *form.IsPrivate && ch.CreatedByUserID == nil && uid != nil {
+			updates["created_by_user_id"] = *uid
+		}
+		if err := model.Update(r, &ch, updates); err != nil {
+			return web.Fail(err)
+		}
+		if *form.IsPrivate && uid != nil {
+			if err := models.EnsureChannelOwner(r, ch.ID, *uid); err != nil {
+				return web.Fail(err)
+			}
+			if ch.CreatedByUserID != nil && *ch.CreatedByUserID != *uid {
+				_ = models.EnsureChannelOwner(r, ch.ID, *ch.CreatedByUserID)
+			}
+		}
+		if *form.IsPrivate {
+			inertia.Flash(r, "success", fmt.Sprintf("Made #%s private", ch.Slug))
+		} else {
+			inertia.Flash(r, "success", fmt.Sprintf("Made #%s public", ch.Slug))
+		}
+	}
+	return web.Redirect("/channels/" + ch.Slug)
+}
+
+type addChannelMemberForm struct {
+	UserID int64 `json:"user_id"`
+}
+
+func (f *addChannelMemberForm) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.UserID, rule.Required, rule.Min(1)),
+	)
+}
+
+func AddChannelMember(r *web.Request) *web.Response {
+	ch, err := model.FromRoute[models.Channel](r, "channel")
+	if err != nil {
+		return web.Fail(err)
+	}
+	uid := currentUserID(r)
+	ok, err := models.CanUserManageChannel(r, &ch, uid)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if !ok {
+		return web.Abort(http.StatusForbidden)
+	}
+	form, err := r.Validate[addChannelMemberForm]()
+	if err != nil {
+		return web.Fail(err)
+	}
+	targetUser, err := model.Find[models.User](r, form.UserID)
+	if err != nil {
+		return web.Invalid("user_id", "User not found")
+	}
+	if ch.CreatedByUserID != nil {
+		_ = models.EnsureChannelOwner(r, ch.ID, *ch.CreatedByUserID)
+	} else if uid != nil {
+		_ = models.EnsureChannelOwner(r, ch.ID, *uid)
+	}
+	member := models.ChannelMember{
+		ChannelID: ch.ID,
+		UserID:    targetUser.ID,
+		Role:      "member",
+	}
+	if err := model.Create(r, &member); err != nil && !db.IsUniqueViolation(err) {
+		return web.Fail(err)
+	}
+	inertia.Flash(r, "success", fmt.Sprintf("Added %s to #%s", targetUser.Name, ch.Slug))
+	return web.Back()
+}
+
+func RemoveChannelMember(r *web.Request) *web.Response {
+	ch, err := model.FromRoute[models.Channel](r, "channel")
+	if err != nil {
+		return web.Fail(err)
+	}
+	uid := currentUserID(r)
+	ok, err := models.CanUserManageChannel(r, &ch, uid)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if !ok {
+		return web.Abort(http.StatusForbidden)
+	}
+	targetUserID, err := r.PathInt("user")
+	if err != nil {
+		return web.Fail(err)
+	}
+	if ch.CreatedByUserID != nil && *ch.CreatedByUserID == targetUserID {
+		return web.Invalid("user", "Cannot remove channel owner")
+	}
+	if _, err := db.Table("channel_members").
+		WhereEq("channel_id", ch.ID).
+		WhereEq("user_id", targetUserID).
+		Delete(r); err != nil {
+		return web.Fail(err)
+	}
+	inertia.Flash(r, "success", fmt.Sprintf("Removed member from #%s", ch.Slug))
+	return web.Back()
 }
 
 type createThreadForm struct {
@@ -228,6 +421,9 @@ func CreateThread(r *web.Request) *web.Response {
 	}
 	ch, err := model.Find[models.Channel](r, form.ChannelID)
 	if err != nil {
+		return web.Fail(err)
+	}
+	if err := ensureChannelAccess(r, ch.ID); err != nil {
 		return web.Fail(err)
 	}
 
@@ -292,6 +488,9 @@ func UpdateThread(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	if err := ensureChannelAccess(r, thread.ChannelID); err != nil {
+		return web.Fail(err)
+	}
 	form, err := r.Bind[updateThreadForm]()
 	if err != nil {
 		return web.Fail(err)
@@ -344,6 +543,9 @@ func PostMessage(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	if err := ensureChannelAccess(r, thread.ChannelID); err != nil {
+		return web.Fail(err)
+	}
 	form, err := r.Validate[postMessageForm]()
 	if err != nil {
 		return web.Fail(err)
@@ -362,6 +564,9 @@ func PostMessage(r *web.Request) *web.Response {
 func SyncThreadToGithub(r *web.Request) *web.Response {
 	thread, err := model.FromRoute[models.Thread](r, "thread")
 	if err != nil {
+		return web.Fail(err)
+	}
+	if err := ensureChannelAccess(r, thread.ChannelID); err != nil {
 		return web.Fail(err)
 	}
 	msg, err := model.Query[models.Message]().
@@ -422,10 +627,7 @@ func SetupGuide(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	channels, err := model.Query[models.Channel]().
-		WhereEq("is_archived", false).
-		OrderBy("slug").
-		Get(r)
+	channels, err := models.VisibleChannels(r, currentUserID(r))
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -567,16 +769,25 @@ func InboxIndex(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	visibleSet, err := models.VisibleChannelIDSet(r, currentUserID(r))
+	if err != nil {
+		return web.Fail(err)
+	}
+	filteredItems := make([]models.InboxItem, 0, len(items))
 	for i := range items {
+		if items[i].Thread != nil && !visibleSet[items[i].Thread.ChannelID] {
+			continue
+		}
 		if items[i].Message != nil {
 			if sender, err := model.Find[models.Identity](r, items[i].Message.SenderIdentityID); err == nil {
 				items[i].Message.Sender = &sender
 			}
 		}
+		filteredItems = append(filteredItems, items[i])
 	}
 
 	return inertia.Render("Inbox/Index", inertia.Props{
-		"items":          items,
+		"items":          filteredItems,
 		"stateFilter":    stateFilter,
 		"identityFilter": identityFilter,
 	})
@@ -591,9 +802,19 @@ func CommandsIndex(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	visibleSet, err := models.VisibleChannelIDSet(r, currentUserID(r))
+	if err != nil {
+		return web.Fail(err)
+	}
+	filteredRuns := make([]models.CommandRun, 0, len(runs))
+	for _, run := range runs {
+		if run.Thread == nil || visibleSet[run.Thread.ChannelID] {
+			filteredRuns = append(filteredRuns, run)
+		}
+	}
 	return inertia.Render("Commands/Index", inertia.Props{
 		"commands": cmds,
-		"runs":     runs,
+		"runs":     filteredRuns,
 	})
 }
 
@@ -689,8 +910,18 @@ func SchedulesIndex(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	visibleSet, err := models.VisibleChannelIDSet(r, currentUserID(r))
+	if err != nil {
+		return web.Fail(err)
+	}
+	filtered := make([]models.Schedule, 0, len(list))
+	for _, s := range list {
+		if visibleSet[s.ChannelID] {
+			filtered = append(filtered, s)
+		}
+	}
 	return inertia.Render("Schedules/Index", inertia.Props{
-		"schedules": list,
+		"schedules": filtered,
 	})
 }
 
@@ -719,6 +950,9 @@ func CreateSchedule(r *web.Request) *web.Response {
 	}
 	form, err := r.Validate[createScheduleForm]()
 	if err != nil {
+		return web.Fail(err)
+	}
+	if err := ensureChannelAccess(r, form.ChannelID); err != nil {
 		return web.Fail(err)
 	}
 	tz := strings.TrimSpace(form.Timezone)
@@ -774,6 +1008,9 @@ func UpdateSchedule(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	if err := ensureChannelAccess(r, sched.ChannelID); err != nil {
+		return web.Fail(err)
+	}
 	form, err := r.Validate[updateScheduleForm]()
 	if err != nil {
 		return web.Fail(err)
@@ -817,6 +1054,9 @@ func ToggleSchedule(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	if err := ensureChannelAccess(r, sched.ChannelID); err != nil {
+		return web.Fail(err)
+	}
 	if err := model.Update(r, &sched, db.Values{"is_enabled": !sched.IsEnabled}); err != nil {
 		return web.Fail(err)
 	}
@@ -828,6 +1068,9 @@ func TriggerScheduleNow(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	if err := ensureChannelAccess(r, sched.ChannelID); err != nil {
+		return web.Fail(err)
+	}
 	if _, err := schedules.TriggerSchedule(r, sched.ID, time.Now().UTC(), false); err != nil {
 		return web.Fail(err)
 	}
@@ -836,12 +1079,22 @@ func TriggerScheduleNow(r *web.Request) *web.Response {
 }
 
 func GithubIndex(r *web.Request) *web.Response {
+	visibleSet, err := models.VisibleChannelIDSet(r, currentUserID(r))
+	if err != nil {
+		return web.Fail(err)
+	}
 	integrations, err := model.Query[models.GithubIntegration]().
 		OrderBy("repo").
 		With("default_channel").
 		Get(r)
 	if err != nil {
 		return web.Fail(err)
+	}
+	visibleIntegrations := make([]models.GithubIntegration, 0, len(integrations))
+	for _, intg := range integrations {
+		if visibleSet[intg.DefaultChannelID] {
+			visibleIntegrations = append(visibleIntegrations, intg)
+		}
 	}
 	linkedThreads, err := model.Query[models.Thread]().
 		WhereNotNull("github_issue_number").
@@ -852,6 +1105,12 @@ func GithubIndex(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	visibleThreads := make([]models.Thread, 0, len(linkedThreads))
+	for _, t := range linkedThreads {
+		if visibleSet[t.ChannelID] {
+			visibleThreads = append(visibleThreads, t)
+		}
+	}
 	currentUser := models.CurrentUser(r)
 	if currentUser != nil {
 		if loaded, loadErr := model.Find[models.User](r, currentUser.ID); loadErr == nil {
@@ -859,8 +1118,8 @@ func GithubIndex(r *web.Request) *web.Response {
 		}
 	}
 	return inertia.Render("Integrations/GitHub", inertia.Props{
-		"integrations":         integrations,
-		"linkedThreads":        linkedThreads,
+		"integrations":         visibleIntegrations,
+		"linkedThreads":        visibleThreads,
 		"webhookUrl":           r.Root() + "/webhooks/github",
 		"githubOAuthEnabled":   authPolicy(r).GithubOAuthEnabled,
 		"githubReposConnected": currentUser != nil && currentUser.HasGithubRepoAccess(),
@@ -961,6 +1220,9 @@ func CreateGithubIntegration(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	if err := ensureChannelAccess(r, form.DefaultChannelID); err != nil {
+		return web.Fail(err)
+	}
 	var secret *string
 	if strings.TrimSpace(form.WebhookSecret) != "" {
 		v := strings.TrimSpace(form.WebhookSecret)
@@ -1007,6 +1269,9 @@ type updateGithubIntegrationForm struct {
 func UpdateGithubIntegration(r *web.Request) *web.Response {
 	integration, err := model.FromRoute[models.GithubIntegration](r, "integration")
 	if err != nil {
+		return web.Fail(err)
+	}
+	if err := ensureChannelAccess(r, integration.DefaultChannelID); err != nil {
 		return web.Fail(err)
 	}
 	form, err := r.Bind[updateGithubIntegrationForm]()

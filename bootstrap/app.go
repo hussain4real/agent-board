@@ -107,12 +107,13 @@ func share(r *web.Request) (inertia.Props, error) {
 		return nil, err
 	}
 
-	channels, err := model.Query[models.Channel]().
-		WhereEq("is_archived", false).
-		OrderBy("slug").
-		Get(r)
+	channels, err := models.VisibleChannels(r, &freshUser.ID)
 	if err != nil {
 		return nil, err
+	}
+	visibleChannelIDs := make(map[int64]bool, len(channels))
+	for _, ch := range channels {
+		visibleChannelIDs[ch.ID] = true
 	}
 
 	identities, err := model.Query[models.Identity]().
@@ -125,12 +126,14 @@ func share(r *web.Request) (inertia.Props, error) {
 
 	var unreadRows []struct {
 		RecipientIdentityID int64 `db:"recipient_identity_id"`
-		Cnt                 int   `db:"cnt"`
+		ChannelID           int64 `db:"channel_id"`
 	}
-	_ = db.SelectInto(r, &unreadRows, `SELECT recipient_identity_id, COUNT(*)::int AS cnt FROM inbox_items WHERE state = 'unread' GROUP BY recipient_identity_id`)
-	unreadCounts := make(map[int64]int, len(unreadRows))
+	_ = db.SelectInto(r, &unreadRows, `SELECT inbox_items.recipient_identity_id, threads.channel_id FROM inbox_items JOIN threads ON threads.id = inbox_items.thread_id WHERE inbox_items.state = 'unread'`)
+	unreadCounts := make(map[int64]int)
 	for _, row := range unreadRows {
-		unreadCounts[row.RecipientIdentityID] = row.Cnt
+		if visibleChannelIDs[row.ChannelID] {
+			unreadCounts[row.RecipientIdentityID]++
+		}
 	}
 
 	props["auth"] = map[string]any{

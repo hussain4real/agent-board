@@ -1,20 +1,193 @@
 package models
 
-import "time"
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"time"
+
+	"go.laravel.com/db"
+	"go.laravel.com/model"
+)
 
 type Channel struct {
-	ID          int64     `json:"id"`
-	Slug        string    `json:"slug"`
-	Name        string    `json:"name"`
-	Description string    `json:"description"`
-	GithubRepo  *string   `json:"github_repo" db:"github_repo"`
-	IsArchived  bool      `json:"is_archived"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	ID              int64     `json:"id"`
+	Slug            string    `json:"slug"`
+	Name            string    `json:"name"`
+	Description     string    `json:"description"`
+	GithubRepo      *string   `json:"github_repo" db:"github_repo"`
+	IsPrivate       bool      `json:"is_private"`
+	CreatedByUserID *int64    `json:"created_by_user_id" db:"created_by_user_id"`
+	IsArchived      bool      `json:"is_archived"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
 
-	Threads []Thread `json:"threads,omitzero" model:"has_many"`
+	Threads []Thread        `json:"threads,omitzero" model:"has_many"`
+	Members []ChannelMember `json:"members,omitzero" model:"has_many"`
 }
 
 func (Channel) TableName() string {
 	return "channels"
+}
+
+type ChannelMember struct {
+	ID        int64     `json:"id"`
+	ChannelID int64     `json:"channel_id"`
+	UserID    int64     `json:"user_id"`
+	Role      string    `json:"role"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+
+	User *User `json:"user,omitzero" model:"belongs_to"`
+}
+
+func (ChannelMember) TableName() string {
+	return "channel_members"
+}
+
+// EffectiveUserID resolves the owning user ID for a human or agent identity.
+func EffectiveUserID(id *Identity) *int64 {
+	if id == nil {
+		return nil
+	}
+	if id.UserID != nil && *id.UserID > 0 {
+		v := *id.UserID
+		return &v
+	}
+	if id.OwnerUserID != nil && *id.OwnerUserID > 0 {
+		v := *id.OwnerUserID
+		return &v
+	}
+	return nil
+}
+
+// VisibleChannels returns all non-archived channels that userID is permitted to view.
+func VisibleChannels(ctx context.Context, userID *int64) ([]Channel, error) {
+	all, err := model.Query[Channel]().
+		WhereEq("is_archived", false).
+		OrderBy("slug").
+		Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	memberSet := make(map[int64]bool)
+	if userID != nil && *userID > 0 {
+		memberships, err := model.Query[ChannelMember]().
+			WhereEq("user_id", *userID).
+			Get(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range memberships {
+			memberSet[m.ChannelID] = true
+		}
+	}
+
+	visible := make([]Channel, 0, len(all))
+	for _, ch := range all {
+		if !ch.IsPrivate {
+			visible = append(visible, ch)
+			continue
+		}
+		if userID != nil && *userID > 0 {
+			if (ch.CreatedByUserID != nil && *ch.CreatedByUserID == *userID) || memberSet[ch.ID] {
+				visible = append(visible, ch)
+			}
+		}
+	}
+	return visible, nil
+}
+
+// VisibleChannelIDSet returns a lookup map of channel IDs visible to userID.
+func VisibleChannelIDSet(ctx context.Context, userID *int64) (map[int64]bool, error) {
+	visible, err := VisibleChannels(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	set := make(map[int64]bool, len(visible))
+	for _, ch := range visible {
+		set[ch.ID] = true
+	}
+	return set, nil
+}
+
+// CanUserAccessChannel reports whether userID may read or post in ch.
+func CanUserAccessChannel(ctx context.Context, ch *Channel, userID *int64) (bool, error) {
+	if ch == nil {
+		return false, nil
+	}
+	if !ch.IsPrivate {
+		return true, nil
+	}
+	if userID == nil || *userID <= 0 {
+		return false, nil
+	}
+	if ch.CreatedByUserID != nil && *ch.CreatedByUserID == *userID {
+		return true, nil
+	}
+	_, err := model.Query[ChannelMember]().
+		WhereEq("channel_id", ch.ID).
+		WhereEq("user_id", *userID).
+		First(ctx)
+	if err == nil {
+		return true, nil
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return false, err
+}
+
+// CanUserAccessChannelID checks whether userID may access channelID.
+func CanUserAccessChannelID(ctx context.Context, channelID int64, userID *int64) (bool, error) {
+	ch, err := model.Find[Channel](ctx, channelID)
+	if err != nil {
+		return false, err
+	}
+	return CanUserAccessChannel(ctx, &ch, userID)
+}
+
+// CanUserManageChannel reports whether userID may toggle visibility or manage members for ch.
+func CanUserManageChannel(ctx context.Context, ch *Channel, userID *int64) (bool, error) {
+	if ch == nil || userID == nil || *userID <= 0 {
+		return false, nil
+	}
+	if ch.CreatedByUserID == nil || *ch.CreatedByUserID == *userID {
+		return true, nil
+	}
+	m, err := model.Query[ChannelMember]().
+		WhereEq("channel_id", ch.ID).
+		WhereEq("user_id", *userID).
+		First(ctx)
+	if err == nil {
+		return m.Role == "owner", nil
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return false, err
+}
+
+// EnsureChannelOwner creates or upgrades a channel_members row for userID as owner.
+func EnsureChannelOwner(ctx context.Context, channelID, userID int64) error {
+	existing, err := model.Query[ChannelMember]().
+		WhereEq("channel_id", channelID).
+		WhereEq("user_id", userID).
+		First(ctx)
+	if err == nil {
+		if existing.Role != "owner" {
+			return model.Update(ctx, &existing, db.Values{"role": "owner"})
+		}
+		return nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	member := ChannelMember{
+		ChannelID: channelID,
+		UserID:    userID,
+		Role:      "owner",
+	}
+	return model.Create(ctx, &member)
 }

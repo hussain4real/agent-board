@@ -155,11 +155,29 @@ func PostMessage(ctx context.Context, input PostMessageInput) (*PostMessageResul
 			return err
 		}
 
+		channel, chErr := model.Find[models.Channel](tx, thread.ChannelID)
+		if chErr != nil && !db.IsNotFound(chErr) {
+			return chErr
+		}
+		canReceive := func(ident *models.Identity) bool {
+			if chErr != nil || !channel.IsPrivate {
+				return true
+			}
+			ok, accessErr := models.CanUserAccessChannel(tx, &channel, models.EffectiveUserID(ident))
+			return accessErr == nil && ok
+		}
+
 		recipientIDs := make([]int64, 0, len(mentions)+len(input.ExplicitRecipientIDs))
 		seen := make(map[int64]bool)
 
 		for _, id := range input.ExplicitRecipientIDs {
 			if id > 0 && id != input.SenderIdentityID && !seen[id] {
+				if channel.IsPrivate {
+					ident, findErr := model.Find[models.Identity](tx, id)
+					if findErr != nil || !canReceive(&ident) {
+						continue
+					}
+				}
 				seen[id] = true
 				recipientIDs = append(recipientIDs, id)
 			}
@@ -170,8 +188,9 @@ func PostMessage(ctx context.Context, input PostMessageInput) (*PostMessageResul
 			if err := db.Table("identities").WhereIn("handle", mentions).GetInto(tx, &matched); err != nil {
 				return err
 			}
-			for _, id := range matched {
-				if id.ID != input.SenderIdentityID && !seen[id.ID] {
+			for i := range matched {
+				id := matched[i]
+				if id.ID != input.SenderIdentityID && !seen[id.ID] && canReceive(&id) {
 					seen[id.ID] = true
 					recipientIDs = append(recipientIDs, id.ID)
 				}

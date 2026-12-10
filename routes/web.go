@@ -31,6 +31,9 @@ func Web(route *routing.Router, cfg *config.Config) {
 
 		app.Get("/channels/{slug}", webhandlers.Index).Name("channels.show")
 		app.Post("/channels", webhandlers.CreateChannel)
+		app.Patch("/channels/{channel}", webhandlers.UpdateChannel)
+		app.Post("/channels/{channel}/members", webhandlers.AddChannelMember)
+		app.Delete("/channels/{channel}/members/{user}", webhandlers.RemoveChannelMember)
 
 		app.Post("/threads", webhandlers.CreateThread)
 		app.Get("/threads/{thread}", webhandlers.ShowThread).Name("threads.show")

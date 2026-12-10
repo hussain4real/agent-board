@@ -2,7 +2,16 @@ import { Head, Link, router, useForm, usePage, usePoll } from '@inertiajs/react'
 import { FormEvent, KeyboardEvent, useState } from 'react';
 
 import BoardLayout from '../../layouts/BoardLayout';
-import type { Channel, Command, CommandRun, Message, SharedPageProps, Thread } from '../../types/board';
+import type {
+    Channel,
+    ChannelMember,
+    Command,
+    CommandRun,
+    Message,
+    SharedPageProps,
+    Thread,
+    User,
+} from '../../types/board';
 
 interface Props {
     channel: Channel;
@@ -12,6 +21,9 @@ interface Props {
     commandRuns: CommandRun[];
     commands: Command[];
     statusFilter: string;
+    canManageChannel?: boolean;
+    channelMembers?: ChannelMember[];
+    workspaceUsers?: User[];
 }
 
 const STATUS_BADGES: Record<Thread['status'], string> = {
@@ -56,11 +68,23 @@ export default function BoardIndex({
     commandRuns,
     commands,
     statusFilter,
+    canManageChannel = false,
+    channelMembers = [],
+    workspaceUsers = [],
 }: Props) {
     usePoll(4000);
 
     const { sidebar } = usePage<SharedPageProps>().props;
     const [showNewThread, setShowNewThread] = useState(false);
+    const [showChannelAccess, setShowChannelAccess] = useState(false);
+    const [selectedMemberUserId, setSelectedMemberUserId] = useState<string>('');
+
+    const memberUserIds = new Set(channelMembers.map((m) => m.user_id));
+    if (channel.created_by_user_id) {
+        memberUserIds.add(channel.created_by_user_id);
+    }
+    const availableUsers = workspaceUsers.filter((u) => !memberUserIds.has(u.id));
+    const displayMemberCount = Math.max(channelMembers.length, channel.created_by_user_id ? 1 : 0);
 
     const newThreadForm = useForm({
         channel_id: channel.id,
@@ -135,7 +159,17 @@ export default function BoardIndex({
                         <div className="border-b border-studio-border px-4 py-3.5">
                             <div className="flex items-start justify-between gap-2">
                                 <div className="min-w-0 flex-1">
-                                    <h1 className="truncate text-sm font-semibold text-studio-ink"># {channel.slug}</h1>
+                                    <div className="flex items-center gap-1.5">
+                                        <h1 className="truncate text-sm font-semibold text-studio-ink">
+                                            {channel.is_private ? '🔒 ' : '# '}
+                                            {channel.slug}
+                                        </h1>
+                                        {channel.is_private && (
+                                            <span className="shrink-0 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
+                                                Private
+                                            </span>
+                                        )}
+                                    </div>
                                     <p className="truncate text-xs text-studio-ink-muted">{channel.description}</p>
                                 </div>
                                 <button
@@ -146,6 +180,125 @@ export default function BoardIndex({
                                     + Thread
                                 </button>
                             </div>
+
+                            {canManageChannel && (
+                                <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
+                                    {channel.is_private ? (
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowChannelAccess((v) => !v)}
+                                            className="rounded border border-studio-border bg-studio-bg px-2 py-0.5 font-medium text-studio-ink-muted transition-colors hover:border-studio-border-strong hover:text-studio-ink"
+                                        >
+                                            {showChannelAccess
+                                                ? 'Hide access'
+                                                : `Manage access · ${displayMemberCount} ${displayMemberCount === 1 ? 'member' : 'members'}`}
+                                        </button>
+                                    ) : (
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                router.patch(
+                                                    `/channels/${channel.id}`,
+                                                    { is_private: true },
+                                                    { preserveScroll: true },
+                                                )
+                                            }
+                                            className="rounded border border-studio-border bg-studio-bg px-2 py-0.5 font-medium text-studio-ink-muted transition-colors hover:border-studio-border-strong hover:text-studio-ink"
+                                        >
+                                            Make private
+                                        </button>
+                                    )}
+                                </div>
+                            )}
+
+                            {canManageChannel && channel.is_private && showChannelAccess && (
+                                <div className="mt-2.5 space-y-2 rounded-md border border-studio-border bg-studio-bg p-2.5 text-[11px]">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="font-semibold text-studio-ink">Channel members</span>
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                router.patch(
+                                                    `/channels/${channel.id}`,
+                                                    { is_private: false },
+                                                    {
+                                                        preserveScroll: true,
+                                                        onSuccess: () => setShowChannelAccess(false),
+                                                    },
+                                                )
+                                            }
+                                            className="text-studio-accent hover:underline"
+                                        >
+                                            Make public
+                                        </button>
+                                    </div>
+                                    <div className="space-y-1">
+                                        {channelMembers.map((m) => (
+                                            <div
+                                                key={m.id}
+                                                className="flex items-center justify-between gap-2 rounded bg-studio-surface px-2 py-1"
+                                            >
+                                                <span className="truncate text-studio-ink">
+                                                    {m.user?.name ?? `User #${m.user_id}`}
+                                                </span>
+                                                <div className="flex shrink-0 items-center gap-1.5">
+                                                    <span className="text-[10px] text-studio-ink-subtle">{m.role}</span>
+                                                    {m.role !== 'owner' && m.user_id !== channel.created_by_user_id && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                router.delete(
+                                                                    `/channels/${channel.id}/members/${m.user_id}`,
+                                                                    { preserveScroll: true },
+                                                                )
+                                                            }
+                                                            className="text-rose-700 hover:underline"
+                                                        >
+                                                            Remove
+                                                        </button>
+                                                    )}
+                                                </div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                    {availableUsers.length > 0 ? (
+                                        <div className="flex items-center gap-1.5 pt-1">
+                                            <select
+                                                value={selectedMemberUserId}
+                                                onChange={(e) => setSelectedMemberUserId(e.target.value)}
+                                                className="min-w-0 flex-1 rounded border border-studio-border-strong bg-studio-surface px-2 py-1 text-studio-ink focus:border-studio-accent focus:outline-none"
+                                            >
+                                                <option value="">Add teammate...</option>
+                                                {availableUsers.map((u) => (
+                                                    <option key={u.id} value={String(u.id)}>
+                                                        {u.name}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                            <button
+                                                type="button"
+                                                disabled={!selectedMemberUserId}
+                                                onClick={() => {
+                                                    if (!selectedMemberUserId) return;
+                                                    router.post(
+                                                        `/channels/${channel.id}/members`,
+                                                        { user_id: Number(selectedMemberUserId) },
+                                                        {
+                                                            preserveScroll: true,
+                                                            onSuccess: () => setSelectedMemberUserId(''),
+                                                        },
+                                                    );
+                                                }}
+                                                className="rounded bg-studio-accent px-2 py-1 font-medium text-[#FAFAF8] hover:bg-studio-accent-hover disabled:opacity-50"
+                                            >
+                                                Add
+                                            </button>
+                                        </div>
+                                    ) : (
+                                        <p className="text-studio-ink-subtle">All workspace teammates are members.</p>
+                                    )}
+                                </div>
+                            )}
 
                             <div className="mt-3 flex flex-wrap gap-1 text-[11px]">
                                 {['', 'open', 'in_progress', 'review', 'blocked', 'done'].map((st) => (

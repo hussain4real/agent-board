@@ -83,10 +83,8 @@ func ListIdentities(r *web.Request) *web.Response {
 }
 
 func ListChannels(r *web.Request) *web.Response {
-	channels, err := model.Query[models.Channel]().
-		WhereEq("is_archived", false).
-		OrderBy("slug").
-		Get(r)
+	actor := r.User[models.Identity]()
+	channels, err := models.VisibleChannels(r, models.EffectiveUserID(actor))
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -98,6 +96,7 @@ type createChannelInput struct {
 	Name        string  `json:"name"`
 	Description string  `json:"description"`
 	GithubRepo  *string `json:"github_repo"`
+	IsPrivate   bool    `json:"is_private"`
 }
 
 func (f *createChannelInput) Rules() validation.Rules {
@@ -107,6 +106,7 @@ func (f *createChannelInput) Rules() validation.Rules {
 }
 
 func CreateChannel(r *web.Request) *web.Response {
+	actor := r.User[models.Identity]()
 	form, err := r.Validate[createChannelInput]()
 	if err != nil {
 		return web.Fail(err)
@@ -116,12 +116,15 @@ func CreateChannel(r *web.Request) *web.Response {
 		slugSrc = form.Name
 	}
 	slug := models.SanitizeHandle(slugSrc)
+	ownerID := models.EffectiveUserID(actor)
 	ch := models.Channel{
-		Slug:        slug,
-		Name:        strings.TrimSpace(form.Name),
-		Description: strings.TrimSpace(form.Description),
-		GithubRepo:  form.GithubRepo,
-		IsArchived:  false,
+		Slug:            slug,
+		Name:            strings.TrimSpace(form.Name),
+		Description:     strings.TrimSpace(form.Description),
+		GithubRepo:      form.GithubRepo,
+		IsPrivate:       form.IsPrivate,
+		CreatedByUserID: ownerID,
+		IsArchived:      false,
 	}
 	if err := model.Create(r, &ch); err != nil {
 		if db.IsUniqueViolation(err) {
@@ -129,14 +132,27 @@ func CreateChannel(r *web.Request) *web.Response {
 		}
 		return web.Fail(err)
 	}
+	if ch.IsPrivate && ownerID != nil {
+		if err := models.EnsureChannelOwner(r, ch.ID, *ownerID); err != nil {
+			return web.Fail(err)
+		}
+	}
 	return web.Created(map[string]any{"channel": ch})
 }
 
 func ListThreads(r *web.Request) *web.Response {
+	actor := r.User[models.Identity]()
 	slug := r.PathValue("slug")
 	ch, err := model.Query[models.Channel]().WhereEq("slug", slug).First(r)
 	if err != nil {
 		return web.Fail(err)
+	}
+	ok, err := models.CanUserAccessChannel(r, &ch, models.EffectiveUserID(actor))
+	if err != nil {
+		return web.Fail(err)
+	}
+	if !ok {
+		return web.Abort(http.StatusForbidden)
 	}
 
 	q := model.Query[models.Thread]().
@@ -192,6 +208,13 @@ func CreateThread(r *web.Request) *web.Response {
 	}
 	if err != nil {
 		return web.Fail(err)
+	}
+	ok, err := models.CanUserAccessChannel(r, &ch, models.EffectiveUserID(actor))
+	if err != nil {
+		return web.Fail(err)
+	}
+	if !ok {
+		return web.Abort(http.StatusForbidden)
 	}
 
 	status := strings.TrimSpace(form.Status)
@@ -261,9 +284,17 @@ func CreateThread(r *web.Request) *web.Response {
 }
 
 func ShowThread(r *web.Request) *web.Response {
+	actor := r.User[models.Identity]()
 	thread, err := model.FromRoute[models.Thread](r, "thread")
 	if err != nil {
 		return web.Fail(err)
+	}
+	ok, err := models.CanUserAccessChannelID(r, thread.ChannelID, models.EffectiveUserID(actor))
+	if err != nil {
+		return web.Fail(err)
+	}
+	if !ok {
+		return web.Abort(http.StatusForbidden)
 	}
 	_ = model.Load(r, &thread, "channel", "created_by", "assignee")
 
@@ -300,9 +331,17 @@ type updateThreadInput struct {
 }
 
 func UpdateThread(r *web.Request) *web.Response {
+	actor := r.User[models.Identity]()
 	thread, err := model.FromRoute[models.Thread](r, "thread")
 	if err != nil {
 		return web.Fail(err)
+	}
+	ok, err := models.CanUserAccessChannelID(r, thread.ChannelID, models.EffectiveUserID(actor))
+	if err != nil {
+		return web.Fail(err)
+	}
+	if !ok {
+		return web.Abort(http.StatusForbidden)
 	}
 	form, err := r.Bind[updateThreadInput]()
 	if err != nil {
@@ -350,9 +389,17 @@ func UpdateThread(r *web.Request) *web.Response {
 }
 
 func ListMessages(r *web.Request) *web.Response {
+	actor := r.User[models.Identity]()
 	thread, err := model.FromRoute[models.Thread](r, "thread")
 	if err != nil {
 		return web.Fail(err)
+	}
+	ok, err := models.CanUserAccessChannelID(r, thread.ChannelID, models.EffectiveUserID(actor))
+	if err != nil {
+		return web.Fail(err)
+	}
+	if !ok {
+		return web.Abort(http.StatusForbidden)
 	}
 	messages, err := model.Query[models.Message]().
 		WhereEq("thread_id", thread.ID).
@@ -381,6 +428,13 @@ func PostMessage(r *web.Request) *web.Response {
 	thread, err := model.FromRoute[models.Thread](r, "thread")
 	if err != nil {
 		return web.Fail(err)
+	}
+	ok, err := models.CanUserAccessChannelID(r, thread.ChannelID, models.EffectiveUserID(actor))
+	if err != nil {
+		return web.Fail(err)
+	}
+	if !ok {
+		return web.Abort(http.StatusForbidden)
 	}
 	form, err := r.Validate[postMessageInput]()
 	if err != nil {
@@ -416,7 +470,17 @@ func ListInbox(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	return web.JSON(map[string]any{"items": entries})
+	visibleSet, err := models.VisibleChannelIDSet(r, models.EffectiveUserID(actor))
+	if err != nil {
+		return web.Fail(err)
+	}
+	filtered := make([]board.InboxEntry, 0, len(entries))
+	for _, entry := range entries {
+		if entry.Thread.ID == 0 || visibleSet[entry.Thread.ChannelID] {
+			filtered = append(filtered, entry)
+		}
+	}
+	return web.JSON(map[string]any{"items": filtered})
 }
 
 type claimInboxInput struct {
@@ -520,6 +584,17 @@ func RunCommand(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	thread, err := model.Find[models.Thread](r, form.ThreadID)
+	if err != nil {
+		return web.Fail(err)
+	}
+	ok, err := models.CanUserAccessChannelID(r, thread.ChannelID, models.EffectiveUserID(actor))
+	if err != nil {
+		return web.Fail(err)
+	}
+	if !ok {
+		return web.Abort(http.StatusForbidden)
+	}
 	run, err := commands.Execute(r, commands.ExecuteInput{
 		CommandName:           name,
 		ThreadID:              form.ThreadID,
@@ -539,6 +614,11 @@ func RunCommand(r *web.Request) *web.Response {
 }
 
 func ListSchedules(r *web.Request) *web.Response {
+	actor := r.User[models.Identity]()
+	visibleSet, err := models.VisibleChannelIDSet(r, models.EffectiveUserID(actor))
+	if err != nil {
+		return web.Fail(err)
+	}
 	list, err := model.Query[models.Schedule]().
 		OrderBy("id").
 		With("channel", "target").
@@ -546,13 +626,31 @@ func ListSchedules(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	return web.JSON(map[string]any{"schedules": list})
+	filtered := make([]models.Schedule, 0, len(list))
+	for _, s := range list {
+		if visibleSet[s.ChannelID] {
+			filtered = append(filtered, s)
+		}
+	}
+	return web.JSON(map[string]any{"schedules": filtered})
 }
 
 func TriggerSchedule(r *web.Request) *web.Response {
+	actor := r.User[models.Identity]()
 	schedID, err := r.PathInt("schedule")
 	if err != nil {
 		return web.Fail(err)
+	}
+	sched, err := model.Find[models.Schedule](r, schedID)
+	if err != nil {
+		return web.Fail(err)
+	}
+	ok, err := models.CanUserAccessChannelID(r, sched.ChannelID, models.EffectiveUserID(actor))
+	if err != nil {
+		return web.Fail(err)
+	}
+	if !ok {
+		return web.Abort(http.StatusForbidden)
 	}
 	res, err := schedules.TriggerSchedule(r, schedID, time.Now().UTC(), false)
 	if err != nil {
@@ -566,9 +664,17 @@ type syncGithubInput struct {
 }
 
 func SyncThreadToGithub(r *web.Request) *web.Response {
+	actor := r.User[models.Identity]()
 	thread, err := model.FromRoute[models.Thread](r, "thread")
 	if err != nil {
 		return web.Fail(err)
+	}
+	ok, err := models.CanUserAccessChannelID(r, thread.ChannelID, models.EffectiveUserID(actor))
+	if err != nil {
+		return web.Fail(err)
+	}
+	if !ok {
+		return web.Abort(http.StatusForbidden)
 	}
 	var form syncGithubInput
 	_ = r.BindInto(&form)
