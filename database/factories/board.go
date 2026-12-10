@@ -31,6 +31,16 @@ var Channel = factory.New(func(fake *factory.Faker) models.Channel {
 	}
 })
 
+var Project = factory.New(func(fake *factory.Faker) models.Project {
+	slug := models.SanitizeHandle(fmt.Sprintf("proj-%s-%d", fake.Word(), time.Now().UnixNano()%100000))
+	return models.Project{
+		Slug:        slug,
+		Name:        slug,
+		Description: fake.Sentence(),
+		IsArchived:  false,
+	}
+})
+
 var Thread = factory.New(func(fake *factory.Faker) models.Thread {
 	return models.Thread{
 		Title:             fake.Sentence(),

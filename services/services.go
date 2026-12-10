@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,6 +20,7 @@ type Services struct {
 	InboxHub             *inboxhub.Hub
 	Auth                 AuthPolicy
 	AllowPrivateWebhooks bool
+	WakeGraceDelay       time.Duration
 }
 
 func New(env *config.Env, app *laravel.App) Services {
@@ -26,8 +28,20 @@ func New(env *config.Env, app *laravel.App) Services {
 	if baseURL == "" {
 		baseURL = githubclient.DefaultAPIBaseURL
 	}
-	allowPrivateWebhooks := strings.EqualFold(env.String("APP_ENV", ""), "testing") &&
+	isTesting := strings.EqualFold(env.String("APP_ENV", ""), "testing")
+	allowPrivateWebhooks := isTesting &&
 		!strings.EqualFold(env.String("BOARD_ALLOW_PRIVATE_WEBHOOKS", ""), "false")
+
+	wakeGrace := 4 * time.Second
+	if isTesting {
+		wakeGrace = 100 * time.Millisecond
+	}
+	if raw := strings.TrimSpace(env.String("BOARD_WAKE_GRACE_MS", "")); raw != "" {
+		if ms, err := strconv.Atoi(raw); err == nil && ms >= 0 {
+			wakeGrace = time.Duration(ms) * time.Millisecond
+		}
+	}
+
 	return Services{
 		Github: &githubclient.Client{
 			BaseURL:       baseURL,
@@ -39,6 +53,7 @@ func New(env *config.Env, app *laravel.App) Services {
 		InboxHub:             inboxhub.New(),
 		Auth:                 ParseAuthPolicy(env),
 		AllowPrivateWebhooks: allowPrivateWebhooks,
+		WakeGraceDelay:       wakeGrace,
 	}
 }
 

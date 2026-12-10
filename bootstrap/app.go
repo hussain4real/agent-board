@@ -91,6 +91,7 @@ func share(r *web.Request) (inertia.Props, error) {
 		}
 		props["sidebar"] = map[string]any{
 			"channels":     []models.Channel{},
+			"projects":     []models.Project{},
 			"identities":   []models.Identity{},
 			"unreadCounts": map[int64]int{},
 		}
@@ -114,6 +115,14 @@ func share(r *web.Request) (inertia.Props, error) {
 	visibleChannelIDs := make(map[int64]bool, len(channels))
 	for _, ch := range channels {
 		visibleChannelIDs[ch.ID] = true
+	}
+
+	projects, err := model.Query[models.Project]().
+		WhereEq("is_archived", false).
+		OrderBy("slug").
+		Get(r)
+	if err != nil {
+		return nil, err
 	}
 
 	identities, err := model.Query[models.Identity]().
@@ -147,6 +156,7 @@ func share(r *web.Request) (inertia.Props, error) {
 	}
 	props["sidebar"] = map[string]any{
 		"channels":     channels,
+		"projects":     projects,
 		"identities":   identities,
 		"unreadCounts": unreadCounts,
 	}

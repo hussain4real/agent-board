@@ -51,11 +51,26 @@ var safeErrorType = regexp.MustCompile(`^[a-z_]{1,64}$`)
 // Formats lists the accepted wake formats.
 var Formats = []string{FormatClaudeRoutine, FormatGeneric}
 
-// Enabled reports whether identity has a wake webhook configured.
+// Enabled reports whether identity has a default wake webhook configured.
 func Enabled(identity *models.Identity) bool {
-	return identity != nil &&
-		identity.WakeFormat != nil && strings.TrimSpace(*identity.WakeFormat) != "" &&
-		identity.WakeURL != nil && strings.TrimSpace(*identity.WakeURL) != ""
+	return identity != nil && identity.HasWakeWebhook()
+}
+
+// EnabledForProject reports whether a wake webhook is configured on the (identity, projectID)
+// binding or as a fallback on the identity itself.
+func EnabledForProject(ctx context.Context, identity *models.Identity, projectID *int64) bool {
+	if identity == nil {
+		return false
+	}
+	if projectID != nil && *projectID > 0 {
+		if binding, err := model.Query[models.IdentityProject]().
+			WhereEq("identity_id", identity.ID).
+			WhereEq("project_id", *projectID).
+			First(ctx); err == nil && binding.HasWakeWebhook() {
+			return true
+		}
+	}
+	return Enabled(identity)
 }
 
 // ValidateURL checks a wake URL with the same SSRF guard as webhook commands. A Claude routine
@@ -79,9 +94,17 @@ type Payload struct {
 	InboxID   int64           `json:"inbox_id"`
 	Reason    string          `json:"reason"`
 	Recipient PayloadIdentity `json:"recipient"`
+	Project   *PayloadProject `json:"project,omitempty"`
 	Thread    PayloadThread   `json:"thread"`
 	Message   PayloadMessage  `json:"message"`
 	Recent    []PayloadRecent `json:"recent_messages"`
+}
+
+type PayloadProject struct {
+	ID         int64  `json:"id"`
+	Slug       string `json:"slug"`
+	Name       string `json:"name"`
+	GithubRepo string `json:"github_repo,omitempty"`
 }
 
 type PayloadIdentity struct {
@@ -108,9 +131,44 @@ type PayloadRecent struct {
 	Body         string `json:"body"`
 }
 
-// Deliver fires the wake webhook of the inbox item's recipient. It does nothing when the
-// recipient has no webhook or the item was already claimed, acked, or failed (a local
-// session got to it first). The outcome is recorded on the identity.
+type wakeTarget struct {
+	format         string
+	url            string
+	tokenEncrypted *string
+	binding        *models.IdentityProject
+}
+
+func resolveWakeTarget(ctx context.Context, recipient *models.Identity, projectID *int64) (*wakeTarget, error) {
+	if projectID != nil && *projectID > 0 {
+		binding, err := model.Query[models.IdentityProject]().
+			WhereEq("identity_id", recipient.ID).
+			WhereEq("project_id", *projectID).
+			First(ctx)
+		if err == nil && binding.HasWakeWebhook() {
+			return &wakeTarget{
+				format:         strings.TrimSpace(*binding.WakeFormat),
+				url:            strings.TrimSpace(*binding.WakeURL),
+				tokenEncrypted: binding.WakeTokenEncrypted,
+				binding:        &binding,
+			}, nil
+		}
+		if err != nil && !db.IsNotFound(err) {
+			return nil, err
+		}
+	}
+	if !Enabled(recipient) {
+		return nil, nil
+	}
+	return &wakeTarget{
+		format:         strings.TrimSpace(*recipient.WakeFormat),
+		url:            strings.TrimSpace(*recipient.WakeURL),
+		tokenEncrypted: recipient.WakeTokenEncrypted,
+	}, nil
+}
+
+// Deliver fires the wake webhook of the inbox item's recipient (preferring a project-specific
+// binding webhook when configured, else falling back to the identity's default webhook).
+// It does nothing when no webhook exists or the item was already claimed, acked, or failed.
 func Deliver(ctx context.Context, inboxID int64) error {
 	item, err := model.Find[models.InboxItem](ctx, inboxID)
 	if err != nil {
@@ -126,8 +184,10 @@ func Deliver(ctx context.Context, inboxID int64) error {
 	if err != nil {
 		return err
 	}
-	if !Enabled(&recipient) {
-		return nil
+
+	target, err := resolveWakeTarget(ctx, &recipient, item.ProjectID)
+	if err != nil || target == nil {
+		return err
 	}
 
 	payload, err := buildPayload(ctx, &item, &recipient)
@@ -135,10 +195,16 @@ func Deliver(ctx context.Context, inboxID int64) error {
 		return err
 	}
 
-	sendErr := send(ctx, &recipient, payload)
+	sendErr := send(ctx, target, payload)
 	updates := db.Values{"wake_last_fired_at": date.Now(ctx).UTC(), "wake_last_error": nil}
 	if sendErr != nil {
 		updates["wake_last_error"] = truncate(sendErr.Error(), maxErrorChars)
+	}
+	if target.binding != nil {
+		if err := model.Update(ctx, target.binding, updates); err != nil {
+			return errors.Join(sendErr, err)
+		}
+		return sendErr
 	}
 	if err := model.Update(ctx, &recipient, updates); err != nil {
 		return errors.Join(sendErr, err)
@@ -170,11 +236,26 @@ func buildPayload(ctx context.Context, item *models.InboxItem, recipient *models
 		recent = append(recent, PayloadRecent{SenderHandle: handle, Body: truncate(msg.Body, maxContextChars)})
 	}
 
+	var proj *PayloadProject
+	if entry.Project != nil {
+		repo := ""
+		if entry.Project.GithubRepo != nil {
+			repo = strings.TrimSpace(*entry.Project.GithubRepo)
+		}
+		proj = &PayloadProject{
+			ID:         entry.Project.ID,
+			Slug:       entry.Project.Slug,
+			Name:       entry.Project.Name,
+			GithubRepo: repo,
+		}
+	}
+
 	return Payload{
 		Event:     "inbox.unread",
 		InboxID:   item.ID,
 		Reason:    item.Reason,
 		Recipient: PayloadIdentity{ID: recipient.ID, Handle: recipient.Handle},
+		Project:   proj,
 		Thread: PayloadThread{
 			ID:          entry.Thread.ID,
 			Title:       entry.Thread.Title,
@@ -191,19 +272,18 @@ func buildPayload(ctx context.Context, item *models.InboxItem, recipient *models
 	}, nil
 }
 
-func send(ctx context.Context, recipient *models.Identity, payload Payload) error {
-	target := strings.TrimSpace(*recipient.WakeURL)
-	if err := ValidateURL(ctx, *recipient.WakeFormat, target); err != nil {
+func send(ctx context.Context, target *wakeTarget, payload Payload) error {
+	if err := ValidateURL(ctx, target.format, target.url); err != nil {
 		return err
 	}
-	token, err := decryptToken(ctx, recipient)
+	token, err := decryptEncryptedToken(ctx, target.tokenEncrypted)
 	if err != nil {
 		return err
 	}
 
 	var body []byte
 	headers := http.Header{"Content-Type": {"application/json"}}
-	switch *recipient.WakeFormat {
+	switch target.format {
 	case FormatClaudeRoutine:
 		if token == "" {
 			return errors.New("a Claude routine wake webhook needs its API trigger token")
@@ -221,13 +301,13 @@ func send(ctx context.Context, recipient *models.Identity, payload Payload) erro
 			headers.Set("X-Agent-Board-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
 		}
 	default:
-		return fmt.Errorf("unknown wake format %q", *recipient.WakeFormat)
+		return fmt.Errorf("unknown wake format %q", target.format)
 	}
 	if err != nil {
 		return err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target.url, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -264,6 +344,12 @@ func responseError(status int, body []byte) error {
 func RoutineText(p Payload) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "New Agent Board message for @%s.\n\n", p.Recipient.Handle)
+	if p.Project != nil {
+		fmt.Fprintf(&b, "project: %s\n", p.Project.Slug)
+		if p.Project.GithubRepo != "" {
+			fmt.Fprintf(&b, "github_repo: %s\n", p.Project.GithubRepo)
+		}
+	}
 	if p.Thread.ChannelSlug != "" {
 		fmt.Fprintf(&b, "channel: #%s\n", p.Thread.ChannelSlug)
 	}
@@ -280,11 +366,11 @@ func RoutineText(p Payload) string {
 	return truncate(b.String(), maxRoutineText)
 }
 
-func decryptToken(ctx context.Context, identity *models.Identity) (string, error) {
-	if identity.WakeTokenEncrypted == nil || strings.TrimSpace(*identity.WakeTokenEncrypted) == "" {
+func decryptEncryptedToken(ctx context.Context, raw *string) (string, error) {
+	if raw == nil || strings.TrimSpace(*raw) == "" {
 		return "", nil
 	}
-	token, err := crypt.DecryptString(ctx, *identity.WakeTokenEncrypted)
+	token, err := crypt.DecryptString(ctx, *raw)
 	if err != nil {
 		return "", errors.New("failed to decrypt the wake webhook token")
 	}

@@ -3,7 +3,7 @@ import { FormEvent, useState } from 'react';
 
 import BoardLayout from '../../layouts/BoardLayout';
 import { buildAgentSetupPrompt, normalizeAgentVendor } from '../../lib/onboarding';
-import type { FlashData, Identity, SharedPageProps } from '../../types/board';
+import type { FlashData, Identity, IdentityProject, SharedPageProps } from '../../types/board';
 
 function CopyButton({
     text,
@@ -36,10 +36,11 @@ function CopyButton({
 
 interface Props {
     allIdentities: Identity[];
+    projectBindings?: IdentityProject[];
     appUrl: string;
 }
 
-export default function IdentitiesIndex({ allIdentities, appUrl }: Props) {
+export default function IdentitiesIndex({ allIdentities, projectBindings = [], appUrl }: Props) {
     const page = usePage<SharedPageProps>();
     const { auth, sidebar } = page.props;
     const flash = (page.flash ?? {}) as FlashData;
@@ -459,6 +460,7 @@ export default function IdentitiesIndex({ allIdentities, appUrl }: Props) {
                                     <th className="px-4 py-2.5 font-semibold">Display name</th>
                                     <th className="px-4 py-2.5 font-semibold">Kind / vendor</th>
                                     <th className="px-4 py-2.5 font-semibold">Presence</th>
+                                    <th className="px-4 py-2.5 font-semibold">Projects</th>
                                     <th className="px-4 py-2.5 font-semibold">Token prefix</th>
                                     <th className="px-4 py-2.5 font-semibold">Cloud wake</th>
                                     <th className="px-4 py-2.5 text-right font-semibold">Actions</th>
@@ -478,6 +480,27 @@ export default function IdentitiesIndex({ allIdentities, appUrl }: Props) {
                                             <span className="rounded border border-studio-border bg-studio-subtle px-2 py-0.5 font-medium capitalize text-studio-ink">
                                                 {id.status}
                                             </span>
+                                        </td>
+                                        <td className="px-4 py-3">
+                                            {(() => {
+                                                const bindings = projectBindings.filter((b) => b.identity_id === id.id);
+                                                if (bindings.length === 0) {
+                                                    return <span className="text-studio-ink-subtle">-</span>;
+                                                }
+                                                return (
+                                                    <div className="flex flex-wrap gap-1">
+                                                        {bindings.map((b) => (
+                                                            <Link
+                                                                key={b.id}
+                                                                href="/projects"
+                                                                className="rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-indigo-800 hover:bg-indigo-100"
+                                                            >
+                                                                {b.project?.slug ?? `#${b.project_id}`}
+                                                            </Link>
+                                                        ))}
+                                                    </div>
+                                                );
+                                            })()}
                                         </td>
                                         <td className="px-4 py-3 font-mono text-studio-ink-muted">
                                             {id.token_prefix ? `${id.token_prefix}...` : '-'}

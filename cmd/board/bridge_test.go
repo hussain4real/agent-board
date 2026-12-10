@@ -277,3 +277,153 @@ func TestCodexExecArgs(t *testing.T) {
 		t.Fatalf("did not expect board_sync_github to be auto-approved by default, got %v", args)
 	}
 }
+
+func TestMultiProjectConfigRoutingAndWorkdir(t *testing.T) {
+	tmpRoot := t.TempDir()
+	dirA := filepath.Join(tmpRoot, "repo-alpha")
+	dirB := filepath.Join(tmpRoot, "repo-beta")
+	if err := os.MkdirAll(dirA, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dirB, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outFile := filepath.Join(tmpRoot, "captured.txt")
+	cfgPath := filepath.Join(tmpRoot, "projects.json")
+
+	rawCfg, err := json.Marshal(map[string]any{
+		"default_target": "exec",
+		"default_exec":   fmt.Sprintf(`printf '%%s|%%s|%%s|%%s\n' "$BOARD_PROJECT_SLUG" "$BOARD_PROJECT_DIR" "$(pwd -P)" "$BOARD_INBOX_ID" >> %q`, outFile),
+		"projects": map[string]any{
+			"alpha": map[string]any{
+				"dir":         dirA,
+				"github_repo": "acme/alpha",
+			},
+			"beta": map[string]any{
+				"dir":         dirB,
+				"github_repo": "acme/beta",
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfgPath, rawCfg, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	projectsCfg, err := loadProjectsConfig(cfgPath)
+	if err != nil {
+		t.Fatalf("loadProjectsConfig: %v", err)
+	}
+	opts := bridgeOptions{
+		Target:         "exec",
+		ProjectsConfig: projectsCfg,
+	}
+
+	var out, errOut bytes.Buffer
+	// Route by project_slug -> alpha.
+	if err := dispatchBridgeEvent(context.Background(), Config{}, opts, nil, bridgePushEvent{
+		InboxID:     11,
+		ThreadID:    1,
+		ChannelSlug: "general",
+		ProjectSlug: "alpha",
+		Body:        "Fix alpha",
+	}, &out, &errOut); err != nil {
+		t.Fatalf("dispatch alpha: %v", err)
+	}
+	// Route by github_repo -> beta.
+	if err := dispatchBridgeEvent(context.Background(), Config{}, opts, nil, bridgePushEvent{
+		InboxID:     12,
+		ThreadID:    2,
+		ChannelSlug: "general",
+		GithubRepo:  "acme/beta",
+		Body:        "Fix beta",
+	}, &out, &errOut); err != nil {
+		t.Fatalf("dispatch beta: %v", err)
+	}
+	// Unknown project is silently ignored.
+	if err := dispatchBridgeEvent(context.Background(), Config{}, opts, nil, bridgePushEvent{
+		InboxID:     13,
+		ThreadID:    3,
+		ChannelSlug: "general",
+		ProjectSlug: "unconfigured",
+		Body:        "Ignored",
+	}, &out, &errOut); err != nil {
+		t.Fatalf("dispatch unconfigured: %v", err)
+	}
+
+	captured, err := os.ReadFile(outFile)
+	if err != nil {
+		t.Fatalf("read captured output: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(captured)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("expected 2 dispatched project runs, got %d:\n%s", len(lines), string(captured))
+	}
+	if !strings.HasPrefix(lines[0], "alpha|") || !strings.Contains(lines[0], "repo-alpha") || !strings.HasSuffix(lines[0], "|11") {
+		t.Fatalf("unexpected alpha line: %q", lines[0])
+	}
+	if !strings.HasPrefix(lines[1], "beta|") || !strings.Contains(lines[1], "repo-beta") || !strings.HasSuffix(lines[1], "|12") {
+		t.Fatalf("unexpected beta line: %q", lines[1])
+	}
+}
+
+func TestBridgeSpawnerClaimsExactItemAndSkipsConflict(t *testing.T) {
+	var (
+		mu         sync.Mutex
+		claimCalls int
+		status     = http.StatusOK
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/claim") {
+			mu.Lock()
+			claimCalls++
+			st := status
+			mu.Unlock()
+			w.WriteHeader(st)
+			_, _ = w.Write([]byte(`{}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	cfg := Config{URL: srv.URL, Token: "tok"}
+	opts := bridgeOptions{
+		Target:              "stdout",
+		ClaimBeforeDispatch: true,
+		LeaseSeconds:        120,
+	}
+
+	var out, errOut bytes.Buffer
+	if err := dispatchBridgeEvent(context.Background(), cfg, opts, srv.Client(), bridgePushEvent{
+		InboxID: 201,
+		Body:    "first",
+	}, &out, &errOut); err != nil {
+		t.Fatalf("first dispatch failed: %v", err)
+	}
+	if !strings.Contains(out.String(), `"inbox_id":201`) {
+		t.Fatalf("expected stdout output when claim succeeds, got %q", out.String())
+	}
+
+	mu.Lock()
+	status = http.StatusConflict
+	mu.Unlock()
+	out.Reset()
+
+	if err := dispatchBridgeEvent(context.Background(), cfg, opts, srv.Client(), bridgePushEvent{
+		InboxID: 202,
+		Body:    "already claimed by hot session",
+	}, &out, &errOut); err != nil {
+		t.Fatalf("conflict dispatch should not error, got: %v", err)
+	}
+	if out.Len() != 0 {
+		t.Fatalf("expected 409 conflict to skip dispatch, got %q", out.String())
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if claimCalls != 2 {
+		t.Fatalf("expected 2 claim calls, got %d", claimCalls)
+	}
+}

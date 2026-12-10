@@ -7,6 +7,7 @@ interface Props {
     items: InboxItem[];
     stateFilter: string;
     identityFilter: string;
+    projectFilter?: string;
 }
 
 const STATE_STYLES: Record<InboxItem['state'], string> = {
@@ -16,9 +17,22 @@ const STATE_STYLES: Record<InboxItem['state'], string> = {
     failed: 'border-rose-200 bg-rose-50 text-rose-800',
 };
 
-export default function InboxIndex({ items, stateFilter, identityFilter }: Props) {
+export default function InboxIndex({ items, stateFilter, identityFilter, projectFilter = '' }: Props) {
     usePoll(4000);
     const { sidebar } = usePage<SharedPageProps>().props;
+    const projects = sidebar.projects ?? [];
+
+    function inboxURL(overrides: { state?: string; identity_id?: string; project_id?: string }) {
+        const qs = new URLSearchParams();
+        const st = overrides.state !== undefined ? overrides.state : stateFilter;
+        const id = overrides.identity_id !== undefined ? overrides.identity_id : identityFilter;
+        const pj = overrides.project_id !== undefined ? overrides.project_id : projectFilter;
+        if (st) qs.set('state', st);
+        if (id) qs.set('identity_id', id);
+        if (pj) qs.set('project_id', pj);
+        const q = qs.toString();
+        return q ? `/inbox?${q}` : '/inbox';
+    }
 
     return (
         <>
@@ -35,31 +49,25 @@ export default function InboxIndex({ items, stateFilter, identityFilter }: Props
                         </div>
 
                         <div className="flex flex-wrap gap-1.5 text-xs">
-                            {['', 'unread', 'claimed', 'acked', 'failed'].map((st) => {
-                                const qs = new URLSearchParams();
-                                if (st) qs.set('state', st);
-                                if (identityFilter) qs.set('identity_id', identityFilter);
-                                const q = qs.toString();
-                                return (
-                                    <Link
-                                        key={st || 'all'}
-                                        href={q ? `/inbox?${q}` : '/inbox'}
-                                        className={`rounded-md px-2.5 py-1 font-medium capitalize transition-colors duration-150 ${
-                                            stateFilter === st
-                                                ? 'bg-studio-accent text-[#FAFAF8]'
-                                                : 'border border-studio-border bg-studio-surface text-studio-ink-muted hover:border-studio-border-strong hover:text-studio-ink'
-                                        }`}
-                                    >
-                                        {st || 'all'}
-                                    </Link>
-                                );
-                            })}
+                            {['', 'unread', 'claimed', 'acked', 'failed'].map((st) => (
+                                <Link
+                                    key={st || 'all'}
+                                    href={inboxURL({ state: st })}
+                                    className={`rounded-md px-2.5 py-1 font-medium capitalize transition-colors duration-150 ${
+                                        stateFilter === st
+                                            ? 'bg-studio-accent text-[#FAFAF8]'
+                                            : 'border border-studio-border bg-studio-surface text-studio-ink-muted hover:border-studio-border-strong hover:text-studio-ink'
+                                    }`}
+                                >
+                                    {st || 'all'}
+                                </Link>
+                            ))}
                         </div>
                     </div>
 
                     <div className="flex flex-wrap gap-1.5 text-xs">
                         <Link
-                            href={stateFilter ? `/inbox?state=${stateFilter}` : '/inbox'}
+                            href={inboxURL({ identity_id: '' })}
                             className={`rounded-md px-2.5 py-1 transition-colors duration-150 ${
                                 !identityFilter
                                     ? 'bg-studio-ink font-medium text-[#FAFAF8]'
@@ -68,25 +76,49 @@ export default function InboxIndex({ items, stateFilter, identityFilter }: Props
                         >
                             Everyone
                         </Link>
-                        {sidebar.identities.map((id) => {
-                            const qs = new URLSearchParams();
-                            if (stateFilter) qs.set('state', stateFilter);
-                            qs.set('identity_id', String(id.id));
-                            return (
+                        {sidebar.identities.map((id) => (
+                            <Link
+                                key={id.id}
+                                href={inboxURL({ identity_id: String(id.id) })}
+                                className={`rounded-md px-2.5 py-1 font-mono transition-colors duration-150 ${
+                                    identityFilter === String(id.id)
+                                        ? 'bg-studio-ink font-medium text-[#FAFAF8]'
+                                        : 'text-studio-ink-muted hover:bg-studio-subtle hover:text-studio-ink'
+                                }`}
+                            >
+                                @{id.handle}
+                            </Link>
+                        ))}
+                    </div>
+
+                    {projects.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                            <span className="text-studio-ink-subtle">Project:</span>
+                            <Link
+                                href={inboxURL({ project_id: '' })}
+                                className={`rounded-md px-2.5 py-1 transition-colors duration-150 ${
+                                    !projectFilter
+                                        ? 'bg-indigo-600 font-medium text-white'
+                                        : 'text-studio-ink-muted hover:bg-studio-subtle hover:text-studio-ink'
+                                }`}
+                            >
+                                All projects
+                            </Link>
+                            {projects.map((p) => (
                                 <Link
-                                    key={id.id}
-                                    href={`/inbox?${qs.toString()}`}
+                                    key={p.id}
+                                    href={inboxURL({ project_id: String(p.id) })}
                                     className={`rounded-md px-2.5 py-1 font-mono transition-colors duration-150 ${
-                                        identityFilter === String(id.id)
-                                            ? 'bg-studio-ink font-medium text-[#FAFAF8]'
+                                        projectFilter === String(p.id)
+                                            ? 'bg-indigo-600 font-medium text-white'
                                             : 'text-studio-ink-muted hover:bg-studio-subtle hover:text-studio-ink'
                                     }`}
                                 >
-                                    @{id.handle}
+                                    {p.slug}
                                 </Link>
-                            );
-                        })}
-                    </div>
+                            ))}
+                        </div>
+                    )}
 
                     <div className="overflow-hidden rounded-lg border border-studio-border bg-studio-surface">
                         <table className="w-full text-left text-xs">
@@ -120,12 +152,19 @@ export default function InboxIndex({ items, stateFilter, identityFilter }: Props
                                                 </span>
                                             </td>
                                             <td className="max-w-md px-4 py-3">
-                                                <Link
-                                                    href={`/threads/${item.thread_id}`}
-                                                    className="font-semibold text-studio-ink transition-colors duration-150 hover:text-studio-accent"
-                                                >
-                                                    {item.thread?.title ?? `Thread #${item.thread_id}`}
-                                                </Link>
+                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                    <Link
+                                                        href={`/threads/${item.thread_id}`}
+                                                        className="font-semibold text-studio-ink transition-colors duration-150 hover:text-studio-accent"
+                                                    >
+                                                        {item.thread?.title ?? `Thread #${item.thread_id}`}
+                                                    </Link>
+                                                    {item.project && (
+                                                        <span className="rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-indigo-800">
+                                                            {item.project.slug}
+                                                        </span>
+                                                    )}
+                                                </div>
                                                 <p className="mt-0.5 line-clamp-2 text-studio-ink-muted">
                                                     {item.message?.body ?? ''}
                                                 </p>

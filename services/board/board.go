@@ -82,16 +82,18 @@ func ParseLeadingCommand(body string) (name string, args string, ok bool) {
 }
 
 type PostMessageInput struct {
-	ThreadID             int64
-	SenderIdentityID     int64
-	Kind                 string
-	Body                 string
-	Metadata             map[string]any
-	Reason               string
-	ExplicitRecipientIDs []int64
-	GithubCommentID      *int64
-	ForceGitHubSync      bool
-	SkipGitHubSync       bool
+	ThreadID              int64
+	SenderIdentityID      int64
+	Kind                  string
+	Body                  string
+	Metadata              map[string]any
+	Reason                string
+	ProjectID             *int64
+	DelegatedByIdentityID *int64
+	ExplicitRecipientIDs  []int64
+	GithubCommentID       *int64
+	ForceGitHubSync       bool
+	SkipGitHubSync        bool
 }
 
 type PostMessageResult struct {
@@ -132,6 +134,8 @@ func PostMessage(ctx context.Context, input PostMessageInput) (*PostMessageResul
 
 	var result PostMessageResult
 	var channelSlug string
+	var resolvedProject *models.Project
+	var resolvedGithubRepo string
 
 	err := db.Transaction(ctx, func(tx context.Context) error {
 		thread, err := model.Find[models.Thread](tx, input.ThreadID)
@@ -164,6 +168,41 @@ func PostMessage(ctx context.Context, input PostMessageInput) (*PostMessageResul
 		if chErr == nil {
 			channelSlug = channel.Slug
 		}
+
+		var projectID *int64
+		if input.ProjectID != nil && *input.ProjectID > 0 {
+			projectID = input.ProjectID
+		} else if thread.ProjectID != nil && *thread.ProjectID > 0 {
+			projectID = thread.ProjectID
+		} else if chErr == nil && channel.DefaultProjectID != nil && *channel.DefaultProjectID > 0 {
+			projectID = channel.DefaultProjectID
+		}
+		if projectID != nil {
+			if proj, pErr := model.Find[models.Project](tx, *projectID); pErr == nil {
+				resolvedProject = &proj
+			}
+		} else {
+			repoCandidate := ""
+			if thread.GithubRepo != nil && strings.TrimSpace(*thread.GithubRepo) != "" {
+				repoCandidate = strings.TrimSpace(*thread.GithubRepo)
+			} else if chErr == nil && channel.GithubRepo != nil && strings.TrimSpace(*channel.GithubRepo) != "" {
+				repoCandidate = strings.TrimSpace(*channel.GithubRepo)
+			}
+			if repoCandidate != "" {
+				if proj, pErr := models.FindProjectByRepo(tx, repoCandidate); pErr == nil && proj != nil {
+					resolvedProject = proj
+					projectID = &proj.ID
+				}
+			}
+		}
+		if thread.GithubRepo != nil && strings.TrimSpace(*thread.GithubRepo) != "" {
+			resolvedGithubRepo = strings.TrimSpace(*thread.GithubRepo)
+		} else if resolvedProject != nil && resolvedProject.GithubRepo != nil && strings.TrimSpace(*resolvedProject.GithubRepo) != "" {
+			resolvedGithubRepo = strings.TrimSpace(*resolvedProject.GithubRepo)
+		} else if chErr == nil && channel.GithubRepo != nil && strings.TrimSpace(*channel.GithubRepo) != "" {
+			resolvedGithubRepo = strings.TrimSpace(*channel.GithubRepo)
+		}
+
 		canReceive := func(ident *models.Identity) bool {
 			if chErr != nil || !channel.IsPrivate {
 				return true
@@ -231,11 +270,13 @@ func PostMessage(ctx context.Context, input PostMessageInput) (*PostMessageResul
 		createdInbox := make([]models.InboxItem, 0, len(recipientIDs))
 		for _, recipientID := range recipientIDs {
 			item := models.InboxItem{
-				RecipientIdentityID: recipientID,
-				MessageID:           msg.ID,
-				ThreadID:            thread.ID,
-				Reason:              reason,
-				State:               "unread",
+				RecipientIdentityID:   recipientID,
+				MessageID:             msg.ID,
+				ThreadID:              thread.ID,
+				ProjectID:             projectID,
+				DelegatedByIdentityID: input.DelegatedByIdentityID,
+				Reason:                reason,
+				State:                 "unread",
 			}
 			if err := model.Create(tx, &item); err != nil {
 				return err
@@ -266,15 +307,14 @@ func PostMessage(ctx context.Context, input PostMessageInput) (*PostMessageResul
 			senderHandle = sender.Handle
 		}
 	}
+	projectSlug := ""
+	if resolvedProject != nil {
+		projectSlug = resolvedProject.Slug
+	}
 	svcs := services.From(ctx)
 	for _, item := range result.InboxItems {
-		_ = event.Dispatch(ctx, events.InboxUpdated{
-			IdentityID: item.RecipientIdentityID,
-			InboxID:    item.ID,
-			State:      item.State,
-		})
 		if svcs != nil && svcs.InboxHub != nil {
-			svcs.InboxHub.Publish(inboxhub.InboxPushEvent{
+			pushEv := inboxhub.InboxPushEvent{
 				InboxID:      item.ID,
 				IdentityID:   item.RecipientIdentityID,
 				ThreadID:     result.Thread.ID,
@@ -284,9 +324,22 @@ func PostMessage(ctx context.Context, input PostMessageInput) (*PostMessageResul
 				SenderHandle: senderHandle,
 				Body:         result.Message.Body,
 				Reason:       item.Reason,
+				ProjectID:    item.ProjectID,
+				ProjectSlug:  projectSlug,
+				GithubRepo:   resolvedGithubRepo,
 				CreatedAt:    item.CreatedAt,
-			})
+			}
+			hotCount := svcs.InboxHub.PublishToMode(pushEv, inboxhub.ModeSession)
+			if hotCount == 0 {
+				svcs.InboxHub.PublishToMode(pushEv, inboxhub.ModeSpawner)
+			}
 		}
+		_ = event.Dispatch(ctx, events.InboxUpdated{
+			IdentityID: item.RecipientIdentityID,
+			InboxID:    item.ID,
+			ProjectID:  item.ProjectID,
+			State:      item.State,
+		})
 	}
 
 	if !input.SkipGitHubSync && result.Thread.GithubSyncEnabled && result.Thread.GithubRepo != nil && result.Thread.GithubIssueNumber != nil && kind != "github_sync" {
@@ -396,16 +449,24 @@ func PushMessageToGitHub(ctx context.Context, thread *models.Thread, msg *models
 	return commentID, nil
 }
 
+var ErrInboxAlreadyClaimed = errors.New("inbox item is already claimed or handled")
+
 type InboxEntry struct {
 	InboxItem      models.InboxItem `json:"inbox_item"`
 	Message        models.Message   `json:"message"`
 	Sender         models.Identity  `json:"sender"`
 	Thread         models.Thread    `json:"thread"`
+	Project        *models.Project  `json:"project,omitempty"`
 	RecentMessages []models.Message `json:"recent_messages"`
 }
 
 // ClaimInbox atomically claims up to limit unread (or expired-lease) inbox items for an identity.
 func ClaimInbox(ctx context.Context, identityID int64, limit int, leaseSeconds int, claimedBy string) ([]InboxEntry, error) {
+	return ClaimInboxForProjects(ctx, identityID, nil, limit, leaseSeconds, claimedBy)
+}
+
+// ClaimInboxForProjects atomically claims unread (or expired-lease) inbox items, optionally scoped to projectIDs.
+func ClaimInboxForProjects(ctx context.Context, identityID int64, projectIDs []int64, limit int, leaseSeconds int, claimedBy string) ([]InboxEntry, error) {
 	if limit <= 0 {
 		limit = 10
 	}
@@ -427,16 +488,20 @@ func ClaimInbox(ctx context.Context, identityID int64, limit int, leaseSeconds i
 	expiresAt := now.Add(time.Duration(leaseSeconds) * time.Second)
 
 	err := db.Transaction(ctx, func(tx context.Context) error {
-		var rows []models.InboxItem
-		err := db.Table("inbox_items").
+		q := db.Table("inbox_items").
 			WhereEq("recipient_identity_id", identityID).
 			WhereGroup(func(q *db.Query) *db.Query {
 				return q.WhereEq("state", "unread").
 					OrWhereGroup(func(q2 *db.Query) *db.Query {
 						return q2.WhereEq("state", "claimed").Where("lease_expires_at", "<", now)
 					})
-			}).
-			OrderBy("id").
+			})
+		if len(projectIDs) > 0 {
+			q = q.WhereIn("project_id", projectIDs)
+		}
+
+		var rows []models.InboxItem
+		err := q.OrderBy("id").
 			Limit(limit).
 			LockForUpdate().
 			SkipLocked().
@@ -473,6 +538,74 @@ func ClaimInbox(ctx context.Context, identityID int64, limit int, leaseSeconds i
 	}
 
 	return HydrateInboxEntries(ctx, claimed)
+}
+
+// ClaimInboxItem atomically claims a single specific inbox item if unread or lease-expired.
+func ClaimInboxItem(ctx context.Context, identityID, itemID int64, leaseSeconds int, claimedBy string) (*InboxEntry, error) {
+	if leaseSeconds <= 0 {
+		leaseSeconds = 300
+	}
+	if leaseSeconds > 3600 {
+		leaseSeconds = 3600
+	}
+	if strings.TrimSpace(claimedBy) == "" {
+		claimedBy = fmt.Sprintf("identity-%d", identityID)
+	}
+
+	now := date.Now(ctx).UTC()
+	expiresAt := now.Add(time.Duration(leaseSeconds) * time.Second)
+
+	var claimed models.InboxItem
+	err := db.Transaction(ctx, func(tx context.Context) error {
+		var rows []models.InboxItem
+		if err := db.Table("inbox_items").
+			WhereEq("id", itemID).
+			WhereEq("recipient_identity_id", identityID).
+			LockForUpdate().
+			GetInto(tx, &rows); err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			return &db.NotFoundError{Table: "inbox_items"}
+		}
+		item := rows[0]
+		claimable := item.State == "unread" ||
+			(item.State == "claimed" && item.LeaseExpiresAt != nil && !item.LeaseExpiresAt.After(now))
+		if !claimable {
+			return ErrInboxAlreadyClaimed
+		}
+		if err := model.Update(tx, &item, db.Values{
+			"state":            "claimed",
+			"claimed_by":       claimedBy,
+			"claimed_at":       now,
+			"lease_expires_at": expiresAt,
+		}); err != nil {
+			return err
+		}
+		item.State = "claimed"
+		item.ClaimedBy = &claimedBy
+		item.ClaimedAt = &now
+		item.LeaseExpiresAt = &expiresAt
+		claimed = item
+
+		_, err := db.Table("identities").WhereEq("id", identityID).Update(tx, db.Values{
+			"status":       "online",
+			"last_seen_at": now,
+		})
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	entries, err := HydrateInboxEntries(ctx, []models.InboxItem{claimed})
+	if err != nil {
+		return nil, err
+	}
+	if len(entries) == 0 {
+		return nil, &db.NotFoundError{Table: "inbox_items"}
+	}
+	return &entries[0], nil
 }
 
 func AckInbox(ctx context.Context, identityID, itemID int64) (models.InboxItem, error) {
@@ -621,20 +754,78 @@ func HydrateInboxEntries(ctx context.Context, items []models.InboxItem) ([]Inbox
 		for l, r := 0, len(recent)-1; l < r; l, r = l+1, r-1 {
 			recent[l], recent[r] = recent[r], recent[l]
 		}
+		var proj *models.Project
+		if item.ProjectID != nil && *item.ProjectID > 0 {
+			if p, pErr := model.Find[models.Project](ctx, *item.ProjectID); pErr == nil {
+				proj = &p
+			}
+		}
 		entries = append(entries, InboxEntry{
 			InboxItem:      item,
 			Message:        msg,
 			Sender:         sender,
 			Thread:         thread,
+			Project:        proj,
 			RecentMessages: recent,
 		})
 	}
 	return entries, nil
 }
 
+// BuildPushEventForInboxItem builds an InboxPushEvent for an existing inbox item.
+func BuildPushEventForInboxItem(ctx context.Context, item *models.InboxItem) (inboxhub.InboxPushEvent, error) {
+	entries, err := HydrateInboxEntries(ctx, []models.InboxItem{*item})
+	if err != nil {
+		return inboxhub.InboxPushEvent{}, err
+	}
+	entry := entries[0]
+	channelSlug := ""
+	var channelRepo string
+	if ch, err := model.Find[models.Channel](ctx, entry.Thread.ChannelID); err == nil {
+		channelSlug = ch.Slug
+		if ch.GithubRepo != nil {
+			channelRepo = strings.TrimSpace(*ch.GithubRepo)
+		}
+	}
+	projectSlug := ""
+	githubRepo := ""
+	if entry.Thread.GithubRepo != nil && strings.TrimSpace(*entry.Thread.GithubRepo) != "" {
+		githubRepo = strings.TrimSpace(*entry.Thread.GithubRepo)
+	}
+	if entry.Project != nil {
+		projectSlug = entry.Project.Slug
+		if githubRepo == "" && entry.Project.GithubRepo != nil {
+			githubRepo = strings.TrimSpace(*entry.Project.GithubRepo)
+		}
+	}
+	if githubRepo == "" {
+		githubRepo = channelRepo
+	}
+	return inboxhub.InboxPushEvent{
+		InboxID:      entry.InboxItem.ID,
+		IdentityID:   entry.InboxItem.RecipientIdentityID,
+		ThreadID:     entry.Thread.ID,
+		ChannelSlug:  channelSlug,
+		ThreadTitle:  entry.Thread.Title,
+		MessageID:    entry.Message.ID,
+		SenderHandle: entry.Sender.Handle,
+		Body:         entry.Message.Body,
+		Reason:       entry.InboxItem.Reason,
+		ProjectID:    entry.InboxItem.ProjectID,
+		ProjectSlug:  projectSlug,
+		GithubRepo:   githubRepo,
+		CreatedAt:    entry.InboxItem.CreatedAt,
+	}, nil
+}
+
 // ListUnreadPushEventsAfter returns unread inbox push events for actor with id > afterID,
 // filtered to channels visible to actor's owning user.
 func ListUnreadPushEventsAfter(ctx context.Context, actor *models.Identity, afterID int64) ([]inboxhub.InboxPushEvent, error) {
+	return ListUnreadPushEventsAfterForProjects(ctx, actor, afterID, nil)
+}
+
+// ListUnreadPushEventsAfterForProjects returns unread inbox push events optionally scoped to projectIDs.
+func ListUnreadPushEventsAfterForProjects(ctx context.Context, actor *models.Identity, afterID int64, projectIDs []int64) ([]inboxhub.InboxPushEvent, error) {
 	if actor == nil {
 		return nil, nil
 	}
@@ -643,6 +834,9 @@ func ListUnreadPushEventsAfter(ctx context.Context, actor *models.Identity, afte
 		WhereEq("state", "unread")
 	if afterID > 0 {
 		q = q.Where("id", ">", afterID)
+	}
+	if len(projectIDs) > 0 {
+		q = q.WhereIn("project_id", projectIDs)
 	}
 	items, err := q.OrderBy("id").Limit(50).Get(ctx)
 	if err != nil {
@@ -660,27 +854,44 @@ func ListUnreadPushEventsAfter(ctx context.Context, actor *models.Identity, afte
 	if err != nil {
 		return nil, err
 	}
-	slugByChannelID := make(map[int64]string, len(visibleChannels))
+	channelByID := make(map[int64]models.Channel, len(visibleChannels))
 	for _, ch := range visibleChannels {
-		slugByChannelID[ch.ID] = ch.Slug
+		channelByID[ch.ID] = ch
 	}
 
 	out := make([]inboxhub.InboxPushEvent, 0, len(entries))
 	for _, entry := range entries {
-		channelSlug, visible := slugByChannelID[entry.Thread.ChannelID]
+		ch, visible := channelByID[entry.Thread.ChannelID]
 		if !visible {
 			continue
+		}
+		projectSlug := ""
+		githubRepo := ""
+		if entry.Thread.GithubRepo != nil && strings.TrimSpace(*entry.Thread.GithubRepo) != "" {
+			githubRepo = strings.TrimSpace(*entry.Thread.GithubRepo)
+		}
+		if entry.Project != nil {
+			projectSlug = entry.Project.Slug
+			if githubRepo == "" && entry.Project.GithubRepo != nil {
+				githubRepo = strings.TrimSpace(*entry.Project.GithubRepo)
+			}
+		}
+		if githubRepo == "" && ch.GithubRepo != nil {
+			githubRepo = strings.TrimSpace(*ch.GithubRepo)
 		}
 		out = append(out, inboxhub.InboxPushEvent{
 			InboxID:      entry.InboxItem.ID,
 			IdentityID:   entry.InboxItem.RecipientIdentityID,
 			ThreadID:     entry.Thread.ID,
-			ChannelSlug:  channelSlug,
+			ChannelSlug:  ch.Slug,
 			ThreadTitle:  entry.Thread.Title,
 			MessageID:    entry.Message.ID,
 			SenderHandle: entry.Sender.Handle,
 			Body:         entry.Message.Body,
 			Reason:       entry.InboxItem.Reason,
+			ProjectID:    entry.InboxItem.ProjectID,
+			ProjectSlug:  projectSlug,
+			GithubRepo:   githubRepo,
 			CreatedAt:    entry.InboxItem.CreatedAt,
 		})
 	}

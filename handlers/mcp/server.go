@@ -160,18 +160,48 @@ func Stream(r *web.Request) *web.Response {
 	}
 
 	afterID := inboxhub.ParseAfterEventID(r.Header.Get("Last-Event-ID"), r.URL.Query().Get("after_id"))
+	mode := inboxhub.NormalizeMode(r.URL.Query().Get("mode"))
+
+	var projectRefs []string
+	for _, raw := range []string{
+		r.URL.Query().Get("project"),
+		r.URL.Query().Get("projects"),
+		r.Header.Get("X-Agent-Board-Project"),
+	} {
+		for _, part := range strings.Split(raw, ",") {
+			if trimmed := strings.TrimSpace(part); trimmed != "" {
+				projectRefs = append(projectRefs, trimmed)
+			}
+		}
+	}
+	var projectIDs []int64
+	if len(projectRefs) > 0 {
+		var pErr error
+		projectIDs, pErr = models.ResolveProjectIDs(r, projectRefs)
+		if pErr != nil {
+			return web.Invalid("project", "project not found")
+		}
+	}
+
+	filter := inboxhub.SubscriptionFilter{Mode: mode}
+	if len(projectIDs) > 0 {
+		filter.ProjectIDs = make(map[int64]struct{}, len(projectIDs))
+		for _, pid := range projectIDs {
+			filter.ProjectIDs[pid] = struct{}{}
+		}
+	}
 
 	var subCh <-chan inboxhub.InboxPushEvent
 	unsubscribe := func() {}
 	if svcs := services.From(r); svcs != nil && svcs.InboxHub != nil {
-		subCh, unsubscribe = svcs.InboxHub.Subscribe(actor.ID)
+		subCh, unsubscribe = svcs.InboxHub.SubscribeWithFilter(actor.ID, filter)
 	} else {
 		closed := make(chan inboxhub.InboxPushEvent)
 		close(closed)
 		subCh = closed
 	}
 
-	catchUp, err := board.ListUnreadPushEventsAfter(r, actor, afterID)
+	catchUp, err := board.ListUnreadPushEventsAfterForProjects(r, actor, afterID, projectIDs)
 	if err != nil {
 		unsubscribe()
 		return web.Fail(err)
@@ -184,20 +214,31 @@ func Stream(r *web.Request) *web.Response {
 			if strings.TrimSpace(ev.ChannelSlug) == "" {
 				chLabel = "board"
 			}
-			content := fmt.Sprintf("@%s mentioned you in %s (thread #%d: %s):\n%s",
-				ev.SenderHandle, chLabel, ev.ThreadID, ev.ThreadTitle, ev.Body)
+			projPrefix := ""
+			if strings.TrimSpace(ev.ProjectSlug) != "" {
+				projPrefix = fmt.Sprintf("[project:%s] ", ev.ProjectSlug)
+			}
+			content := fmt.Sprintf("%s@%s mentioned you in %s (thread #%d: %s):\n%s",
+				projPrefix, ev.SenderHandle, chLabel, ev.ThreadID, ev.ThreadTitle, ev.Body)
+			meta := map[string]any{
+				"inbox_id":   strconv.FormatInt(ev.InboxID, 10),
+				"thread_id":  strconv.FormatInt(ev.ThreadID, 10),
+				"message_id": strconv.FormatInt(ev.MessageID, 10),
+				"channel":    ev.ChannelSlug,
+				"sender":     ev.SenderHandle,
+			}
+			if strings.TrimSpace(ev.ProjectSlug) != "" {
+				meta["project"] = ev.ProjectSlug
+			}
+			if strings.TrimSpace(ev.GithubRepo) != "" {
+				meta["github_repo"] = ev.GithubRepo
+			}
 			notif := map[string]any{
 				"jsonrpc": "2.0",
 				"method":  "notifications/claude/channel",
 				"params": map[string]any{
 					"content": content,
-					"meta": map[string]any{
-						"inbox_id":   strconv.FormatInt(ev.InboxID, 10),
-						"thread_id":  strconv.FormatInt(ev.ThreadID, 10),
-						"message_id": strconv.FormatInt(ev.MessageID, 10),
-						"channel":    ev.ChannelSlug,
-						"sender":     ev.SenderHandle,
-					},
+					"meta":    meta,
 				},
 			}
 			data, marshalErr := json.Marshal(notif)
@@ -245,6 +286,11 @@ func toolDefinitions() []toolSpec {
 			InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
 		},
 		{
+			Name:        "board_list_projects",
+			Description: "List active workspace projects and the agents bound/available for each project.",
+			InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
+		},
+		{
 			Name:        "board_list_threads",
 			Description: "List threads in a channel (optionally filtered by status).",
 			InputSchema: map[string]any{
@@ -274,6 +320,7 @@ func toolDefinitions() []toolSpec {
 				"required": []string{"title"},
 				"properties": map[string]any{
 					"channel_slug":        map[string]any{"type": "string"},
+					"project_slug":        map[string]any{"type": "string", "description": "Optional project slug to scope this thread"},
 					"title":               map[string]any{"type": "string"},
 					"body":                map[string]any{"type": "string"},
 					"assignee_handle":     map[string]any{"type": "string"},
@@ -299,12 +346,28 @@ func toolDefinitions() []toolSpec {
 			},
 		},
 		{
+			Name:        "board_delegate",
+			Description: "Delegate a task in a thread to an agent inside a specific project. Returns delivery_status (hot_session, local_spawner, cloud_wake, or queued_no_runner).",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"thread_id", "recipient_handle", "body"},
+				"properties": map[string]any{
+					"thread_id":        map[string]any{"type": "integer"},
+					"recipient_handle": map[string]any{"type": "string", "description": "Target agent handle (with or without @)"},
+					"project_slug":     map[string]any{"type": "string", "description": "Target project slug or owner/repo (defaults to thread/channel project if omitted)"},
+					"body":             map[string]any{"type": "string", "description": "Task instructions for the delegated agent"},
+					"assign_thread":    map[string]any{"type": "boolean", "description": "Optionally assign the thread to the recipient"},
+				},
+			},
+		},
+		{
 			Name:        "board_check_inbox",
 			Description: "List inbox items for the authenticated identity without claiming them.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"state": map[string]any{"type": "string", "description": "Filter state: unread, claimed, acked, failed (default: unread)"},
+					"state":   map[string]any{"type": "string", "description": "Filter state: unread, claimed, acked, failed (default: unread)"},
+					"project": map[string]any{"type": "string", "description": "Optional project slug or owner/repo filter"},
 				},
 			},
 		},
@@ -317,6 +380,8 @@ func toolDefinitions() []toolSpec {
 					"limit":         map[string]any{"type": "integer"},
 					"lease_seconds": map[string]any{"type": "integer"},
 					"claimed_by":    map[string]any{"type": "string"},
+					"project":       map[string]any{"type": "string", "description": "Optional project slug or owner/repo filter"},
+					"projects":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Optional list of project slugs/repos to filter"},
 				},
 			},
 		},
@@ -394,6 +459,44 @@ func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.
 		}
 		return map[string]any{"channels": chs}, nil
 
+	case "board_list_projects":
+		projects, err := model.Query[models.Project]().
+			WhereEq("is_archived", false).
+			OrderBy("slug").
+			With("bindings").
+			Get(r)
+		if err != nil {
+			return nil, err
+		}
+		allIdentities, err := model.Query[models.Identity]().Get(r)
+		if err != nil {
+			return nil, err
+		}
+		identByID := make(map[int64]models.Identity, len(allIdentities))
+		for _, id := range allIdentities {
+			identByID[id.ID] = id
+		}
+		out := make([]map[string]any, 0, len(projects))
+		for _, p := range projects {
+			pid := p.ID
+			agents := make([]map[string]any, 0, len(p.Bindings))
+			for _, b := range p.Bindings {
+				if ident, ok := identByID[b.IdentityID]; ok {
+					agents = append(agents, map[string]any{
+						"handle":          ident.Handle,
+						"vendor":          ident.Vendor,
+						"status":          b.Status,
+						"delivery_status": board.ResolveDeliveryStatus(r, &ident, &pid),
+					})
+				}
+			}
+			out = append(out, map[string]any{
+				"project": p,
+				"agents":  agents,
+			})
+		}
+		return map[string]any{"projects": out}, nil
+
 	case "board_list_threads":
 		args, err := decodeArgs[struct {
 			ChannelSlug string `json:"channel_slug"`
@@ -445,7 +548,7 @@ func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.
 		if !ok {
 			return nil, fmt.Errorf("access denied: private channel")
 		}
-		_ = model.Load(r, &thread, "channel", "created_by", "assignee")
+		_ = model.Load(r, &thread, "channel", "project", "created_by", "assignee")
 		msgs, err := model.Query[models.Message]().WhereEq("thread_id", thread.ID).OrderBy("id").With("sender").Get(r)
 		if err != nil {
 			return nil, err
@@ -459,6 +562,7 @@ func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.
 	case "board_create_thread":
 		args, err := decodeArgs[struct {
 			ChannelSlug       string  `json:"channel_slug"`
+			ProjectSlug       string  `json:"project_slug"`
 			Title             string  `json:"title"`
 			Body              string  `json:"body"`
 			AssigneeHandle    string  `json:"assignee_handle"`
@@ -499,6 +603,18 @@ func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.
 		if !ok {
 			return nil, fmt.Errorf("access denied: private channel")
 		}
+		var projectID *int64
+		if strings.TrimSpace(args.ProjectSlug) != "" {
+			proj, pErr := models.ResolveProject(r, nil, args.ProjectSlug)
+			if pErr != nil || proj == nil {
+				return nil, fmt.Errorf("project %q not found", args.ProjectSlug)
+			}
+			pid := proj.ID
+			projectID = &pid
+		} else if ch.DefaultProjectID != nil {
+			pid := *ch.DefaultProjectID
+			projectID = &pid
+		}
 		var assigneeID *int64
 		if strings.TrimSpace(args.AssigneeHandle) != "" {
 			a, err := model.Query[models.Identity]().WhereEq("handle", models.SanitizeHandle(args.AssigneeHandle)).First(r)
@@ -509,6 +625,7 @@ func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.
 		}
 		thread := models.Thread{
 			ChannelID:           ch.ID,
+			ProjectID:           projectID,
 			Title:               strings.TrimSpace(args.Title),
 			Status:              "open",
 			CreatedByIdentityID: actor.ID,
@@ -563,9 +680,41 @@ func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.
 			ForceGitHubSync:  args.ForceGitHubSync,
 		})
 
+	case "board_delegate":
+		args, err := decodeArgs[struct {
+			ThreadID        int64  `json:"thread_id"`
+			RecipientHandle string `json:"recipient_handle"`
+			ProjectSlug     string `json:"project_slug"`
+			Body            string `json:"body"`
+			AssignThread    bool   `json:"assign_thread"`
+		}](rawArgs)
+		if err != nil {
+			return nil, err
+		}
+		thread, err := model.Find[models.Thread](r, args.ThreadID)
+		if err != nil {
+			return nil, err
+		}
+		ok, err := models.CanIdentityAccessChannelID(r, thread.ChannelID, actor)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, fmt.Errorf("access denied: private channel")
+		}
+		return board.Delegate(r, board.DelegateInput{
+			ThreadID:         args.ThreadID,
+			SenderIdentityID: actor.ID,
+			RecipientHandle:  args.RecipientHandle,
+			ProjectSlug:      args.ProjectSlug,
+			Body:             args.Body,
+			AssignThread:     args.AssignThread,
+		})
+
 	case "board_check_inbox":
 		args, err := decodeArgs[struct {
-			State string `json:"state"`
+			State   string `json:"state"`
+			Project string `json:"project"`
 		}](rawArgs)
 		if err != nil {
 			return nil, err
@@ -574,12 +723,19 @@ func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.
 		if state == "" {
 			state = "unread"
 		}
-		items, err := model.Query[models.InboxItem]().
+		q := model.Query[models.InboxItem]().
 			WhereEq("recipient_identity_id", actor.ID).
 			WhereEq("state", state).
 			OrderBy("id").
-			Limit(50).
-			Get(r)
+			Limit(50)
+		if strings.TrimSpace(args.Project) != "" {
+			proj, pErr := models.ResolveProject(r, nil, args.Project)
+			if pErr != nil || proj == nil {
+				return nil, fmt.Errorf("project %q not found", args.Project)
+			}
+			q = q.WhereEq("project_id", proj.ID)
+		}
+		items, err := q.Get(r)
 		if err != nil {
 			return nil, err
 		}
@@ -601,14 +757,28 @@ func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.
 
 	case "board_claim_inbox":
 		args, err := decodeArgs[struct {
-			Limit        int    `json:"limit"`
-			LeaseSeconds int    `json:"lease_seconds"`
-			ClaimedBy    string `json:"claimed_by"`
+			Limit        int      `json:"limit"`
+			LeaseSeconds int      `json:"lease_seconds"`
+			ClaimedBy    string   `json:"claimed_by"`
+			Project      string   `json:"project"`
+			Projects     []string `json:"projects"`
 		}](rawArgs)
 		if err != nil {
 			return nil, err
 		}
-		entries, err := board.ClaimInbox(r, actor.ID, args.Limit, args.LeaseSeconds, args.ClaimedBy)
+		var refs []string
+		if strings.TrimSpace(args.Project) != "" {
+			refs = append(refs, strings.TrimSpace(args.Project))
+		}
+		refs = append(refs, args.Projects...)
+		var projectIDs []int64
+		if len(refs) > 0 {
+			projectIDs, err = models.ResolveProjectIDs(r, refs)
+			if err != nil {
+				return nil, err
+			}
+		}
+		entries, err := board.ClaimInboxForProjects(r, actor.ID, projectIDs, args.Limit, args.LeaseSeconds, args.ClaimedBy)
 		if err != nil {
 			return nil, err
 		}

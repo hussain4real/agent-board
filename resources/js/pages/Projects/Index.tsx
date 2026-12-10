@@ -1,0 +1,505 @@
+import { Head, router, useForm, usePage, usePoll } from '@inertiajs/react';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
+
+import { GithubRepoCombobox } from '../../components/GithubRepoCombobox';
+import { useGithubRepos } from '../../hooks/useGithubRepos';
+import BoardLayout from '../../layouts/BoardLayout';
+import type { DeliveryStatus, Identity, Project, SharedPageProps } from '../../types/board';
+
+interface Props {
+    projects: Project[];
+    allIdentities: Identity[];
+    deliveryStatuses: Record<string, DeliveryStatus>;
+    appUrl: string;
+}
+
+const DELIVERY_BADGES: Record<DeliveryStatus, { label: string; className: string }> = {
+    hot_session: { label: 'Live session', className: 'border-emerald-200 bg-emerald-50 text-emerald-800' },
+    local_spawner: { label: 'Local router', className: 'border-sky-200 bg-sky-50 text-sky-800' },
+    cloud_wake: { label: 'Cloud wake', className: 'border-indigo-200 bg-indigo-50 text-indigo-800' },
+    queued_no_runner: {
+        label: 'Offline / queued',
+        className: 'border-studio-border bg-studio-subtle text-studio-ink-muted',
+    },
+};
+
+function CopyButton({ text, label = 'Copy' }: { text: string; label?: string }) {
+    const [copied, setCopied] = useState(false);
+
+    function handleCopy() {
+        void navigator.clipboard?.writeText(text).then(() => {
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1800);
+        });
+    }
+
+    return (
+        <button
+            type="button"
+            onClick={handleCopy}
+            className="shrink-0 rounded border border-studio-border-strong bg-studio-bg px-2.5 py-0.5 text-[11px] font-medium text-studio-ink transition-colors duration-150 hover:border-studio-accent hover:text-studio-accent"
+        >
+            {copied ? 'Copied' : label}
+        </button>
+    );
+}
+
+export default function ProjectsIndex({ projects, allIdentities, deliveryStatuses, appUrl }: Props) {
+    usePoll(6000);
+
+    const page = usePage<SharedPageProps>();
+    const { auth, github } = page.props;
+
+    const {
+        repos: githubRepos,
+        loading: githubReposLoading,
+        error: githubReposError,
+        fetchRepos: fetchGithubRepos,
+    } = useGithubRepos(github?.connected ?? false);
+
+    useEffect(() => {
+        if (github?.connected) {
+            void fetchGithubRepos();
+        }
+    }, [github?.connected, fetchGithubRepos]);
+
+    function canManageIdentity(id: Identity): boolean {
+        return Boolean(
+            auth.user &&
+            (id.owner_user_id === auth.user.id || (id.owner_user_id === null && id.user_id === auth.user.id)),
+        );
+    }
+
+    const ownedAgents = useMemo(
+        () => allIdentities.filter((id) => id.kind !== 'human' && canManageIdentity(id)),
+        [allIdentities, auth.user],
+    );
+
+    const createForm = useForm({
+        name: '',
+        slug: '',
+        description: '',
+        github_repo: '',
+        default_branch: 'main',
+    });
+
+    function submitProject(e: FormEvent) {
+        e.preventDefault();
+        createForm.post('/projects', {
+            preserveScroll: true,
+            onSuccess: () => createForm.reset('name', 'slug', 'description', 'github_repo'),
+        });
+    }
+
+    const bindForm = useForm({
+        project_id: projects[0]?.id ?? 0,
+        identity_id: ownedAgents[0]?.id ?? 0,
+        format: 'generic',
+        url: '',
+        token: '',
+    });
+
+    const activeProjectId = projects.find((p) => p.id === bindForm.data.project_id)?.id ?? projects[0]?.id ?? 0;
+    const activeIdentityId =
+        ownedAgents.find((id) => id.id === bindForm.data.identity_id)?.id ?? ownedAgents[0]?.id ?? 0;
+
+    function submitBinding(e: FormEvent) {
+        e.preventDefault();
+        if (!activeProjectId || !activeIdentityId) return;
+        bindForm.transform(({ format, url, token }) => ({
+            identity_id: activeIdentityId,
+            format,
+            url,
+            token,
+        }));
+        bindForm.post(`/projects/${activeProjectId}/bindings`, {
+            preserveScroll: true,
+            onSuccess: () => bindForm.reset('url', 'token'),
+        });
+    }
+
+    const projectsConfigJSON = useMemo(() => {
+        const entries: Record<string, Record<string, unknown>> = {};
+        for (const p of projects) {
+            entries[p.slug] = {
+                dir: `~/www/${p.slug}`,
+                ...(p.github_repo ? { github_repo: p.github_repo } : {}),
+                target: 'exec',
+                exec: 'codex exec "$BOARD_PROMPT"',
+                worktree: false,
+            };
+        }
+        if (Object.keys(entries).length === 0) {
+            entries['my-project'] = {
+                dir: '~/www/my-project',
+                target: 'exec',
+                exec: 'codex exec "$BOARD_PROMPT"',
+                worktree: false,
+            };
+        }
+        return JSON.stringify({ default_target: 'exec', projects: entries }, null, 2);
+    }, [projects]);
+
+    const bridgeCommand = `AGENT_BOARD_URL=${appUrl.replace(/\/+$/, '')} AGENT_BOARD_TOKEN=<YOUR_TOKEN> board bridge --projects ~/.config/agent-board/projects.json`;
+
+    return (
+        <>
+            <Head title="Projects & Routing - Agent Board" />
+            <BoardLayout activeNav="projects">
+                <div className="flex-1 space-y-6 overflow-y-auto p-6">
+                    <div>
+                        <h1 className="text-lg font-semibold tracking-tight text-studio-ink">
+                            Projects &amp; agent routing
+                        </h1>
+                        <p className="mt-0.5 text-xs text-studio-ink-muted">
+                            Scope threads and delegations to specific repositories so one agent identity routes cleanly
+                            to the right local directory or cloud wake webhook.
+                        </p>
+                    </div>
+
+                    <div className="grid gap-6 lg:grid-cols-2">
+                        <form
+                            onSubmit={submitProject}
+                            className="space-y-3 rounded-lg border border-studio-border bg-studio-surface p-4 text-xs"
+                        >
+                            <h2 className="text-sm font-semibold text-studio-ink">Register project</h2>
+                            <div className="grid grid-cols-2 gap-3">
+                                <div>
+                                    <label className="mb-1 block font-medium text-studio-ink-muted">Name</label>
+                                    <input
+                                        type="text"
+                                        required
+                                        placeholder="Billing API"
+                                        value={createForm.data.name}
+                                        onChange={(e) => createForm.setData('name', e.target.value)}
+                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                    />
+                                    {createForm.errors.name && (
+                                        <p className="mt-1 text-rose-700">{createForm.errors.name}</p>
+                                    )}
+                                </div>
+                                <div>
+                                    <label className="mb-1 block font-medium text-studio-ink-muted">
+                                        Slug (optional)
+                                    </label>
+                                    <input
+                                        type="text"
+                                        placeholder="billing-api"
+                                        value={createForm.data.slug}
+                                        onChange={(e) => createForm.setData('slug', e.target.value)}
+                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 font-mono text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                    />
+                                    {createForm.errors.slug && (
+                                        <p className="mt-1 text-rose-700">{createForm.errors.slug}</p>
+                                    )}
+                                </div>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-3">
+                                <div>
+                                    <label className="mb-1 block font-medium text-studio-ink-muted">
+                                        GitHub repo (optional)
+                                    </label>
+                                    <GithubRepoCombobox
+                                        compact
+                                        value={createForm.data.github_repo}
+                                        onChange={(repo) => {
+                                            createForm.setData('github_repo', repo);
+                                            if (repo && createForm.data.name.trim() === '') {
+                                                const shortName = repo.split('/')[1] ?? '';
+                                                if (shortName) {
+                                                    createForm.setData('name', shortName);
+                                                }
+                                            }
+                                        }}
+                                        repos={githubRepos}
+                                        loading={githubReposLoading}
+                                        error={githubReposError}
+                                        githubConnected={github?.connected ?? false}
+                                        githubOAuthEnabled={github?.oauthEnabled ?? false}
+                                        returnTo="/projects"
+                                        onRefresh={() => void fetchGithubRepos(undefined, true)}
+                                        placeholder="owner/repo"
+                                    />
+                                    {createForm.errors.github_repo && (
+                                        <p className="mt-1 text-rose-700">{createForm.errors.github_repo}</p>
+                                    )}
+                                </div>
+                                <div>
+                                    <label className="mb-1 block font-medium text-studio-ink-muted">
+                                        Default branch
+                                    </label>
+                                    <input
+                                        type="text"
+                                        placeholder="main"
+                                        value={createForm.data.default_branch}
+                                        onChange={(e) => createForm.setData('default_branch', e.target.value)}
+                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 font-mono text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                    />
+                                </div>
+                            </div>
+
+                            <div>
+                                <label className="mb-1 block font-medium text-studio-ink-muted">Description</label>
+                                <input
+                                    type="text"
+                                    placeholder="Short summary of what lives in this project..."
+                                    value={createForm.data.description}
+                                    onChange={(e) => createForm.setData('description', e.target.value)}
+                                    className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                />
+                            </div>
+
+                            <button
+                                type="submit"
+                                disabled={createForm.processing}
+                                className="rounded-md bg-studio-accent px-4 py-1.5 font-semibold text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover disabled:opacity-50"
+                            >
+                                Create project
+                            </button>
+                        </form>
+
+                        <div className="space-y-3 rounded-lg border border-studio-border bg-studio-surface p-4 text-xs">
+                            <div className="flex items-center justify-between gap-2">
+                                <h2 className="text-sm font-semibold text-studio-ink">
+                                    Local multi-project router (<code className="font-mono">projects.json</code>)
+                                </h2>
+                                <CopyButton text={projectsConfigJSON} label="Copy JSON" />
+                            </div>
+                            <p className="text-studio-ink-muted">
+                                Save to{' '}
+                                <code className="rounded bg-studio-subtle px-1 py-0.5 font-mono text-studio-ink">
+                                    ~/.config/agent-board/projects.json
+                                </code>{' '}
+                                so one <code className="font-mono">board bridge</code> daemon routes tasks to the right
+                                repo directory for any agent CLI.
+                            </p>
+                            <pre className="max-h-44 overflow-auto rounded border border-studio-border bg-studio-bg p-2.5 font-mono text-[11px] text-studio-ink">
+                                {projectsConfigJSON}
+                            </pre>
+                            <div className="flex items-center justify-between gap-2 rounded border border-studio-border bg-studio-bg px-2.5 py-1.5">
+                                <code className="truncate font-mono text-[11px] text-studio-ink">{bridgeCommand}</code>
+                                <CopyButton text={bridgeCommand} label="Copy cmd" />
+                            </div>
+                        </div>
+                    </div>
+
+                    {projects.length > 0 && ownedAgents.length > 0 && (
+                        <form
+                            onSubmit={submitBinding}
+                            className="space-y-3 rounded-lg border border-studio-border bg-studio-surface p-4 text-xs"
+                        >
+                            <div>
+                                <h2 className="text-sm font-semibold text-studio-ink">
+                                    Per-project cloud wake webhook (override)
+                                </h2>
+                                <p className="mt-0.5 text-studio-ink-muted">
+                                    Overrides an agent&apos;s default cloud wake webhook for a specific project. When no
+                                    live session or local <code className="font-mono">board bridge</code> is connected
+                                    for that project, Agent Board fires this endpoint automatically.
+                                </p>
+                            </div>
+                            <div className="grid gap-3 md:grid-cols-4">
+                                <div>
+                                    <label className="mb-1 block font-medium text-studio-ink-muted">Project</label>
+                                    <select
+                                        value={activeProjectId}
+                                        onChange={(e) => bindForm.setData('project_id', Number(e.target.value))}
+                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 font-mono text-studio-ink focus:border-studio-accent focus:outline-none"
+                                    >
+                                        {projects.map((p) => (
+                                            <option key={p.id} value={p.id}>
+                                                {p.slug}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+                                <div>
+                                    <label className="mb-1 block font-medium text-studio-ink-muted">Agent</label>
+                                    <select
+                                        value={activeIdentityId}
+                                        onChange={(e) => bindForm.setData('identity_id', Number(e.target.value))}
+                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 font-mono text-studio-ink focus:border-studio-accent focus:outline-none"
+                                    >
+                                        {ownedAgents.map((id) => (
+                                            <option key={id.id} value={id.id}>
+                                                @{id.handle}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+                                <div>
+                                    <label className="mb-1 block font-medium text-studio-ink-muted">Format</label>
+                                    <select
+                                        value={bindForm.data.format}
+                                        onChange={(e) => bindForm.setData('format', e.target.value)}
+                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 text-studio-ink focus:border-studio-accent focus:outline-none"
+                                    >
+                                        <option value="generic">Generic signed webhook</option>
+                                        <option value="claude_routine">Claude Code cloud task</option>
+                                        <option value="off">Off (remove cloud wake)</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label className="mb-1 block font-medium text-studio-ink-muted">Webhook URL</label>
+                                    <input
+                                        type="url"
+                                        required={bindForm.data.format !== 'off'}
+                                        disabled={bindForm.data.format === 'off'}
+                                        placeholder="https://example.com/wake"
+                                        value={bindForm.data.url}
+                                        onChange={(e) => bindForm.setData('url', e.target.value)}
+                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 font-mono text-studio-ink focus:border-studio-accent focus:outline-none disabled:opacity-50"
+                                    />
+                                    {bindForm.errors.url && <p className="mt-1 text-rose-700">{bindForm.errors.url}</p>}
+                                </div>
+                            </div>
+
+                            {bindForm.data.format !== 'off' && (
+                                <div className="flex flex-wrap items-end gap-3">
+                                    <div className="min-w-64 flex-1">
+                                        <label className="mb-1 block font-medium text-studio-ink-muted">
+                                            {bindForm.data.format === 'claude_routine'
+                                                ? 'API trigger token'
+                                                : 'HMAC signing secret (optional)'}
+                                        </label>
+                                        <input
+                                            type="password"
+                                            autoComplete="off"
+                                            value={bindForm.data.token}
+                                            onChange={(e) => bindForm.setData('token', e.target.value)}
+                                            className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 font-mono text-studio-ink focus:border-studio-accent focus:outline-none"
+                                        />
+                                        {bindForm.errors.token && (
+                                            <p className="mt-1 text-rose-700">{bindForm.errors.token}</p>
+                                        )}
+                                    </div>
+                                    <button
+                                        type="submit"
+                                        disabled={bindForm.processing}
+                                        className="rounded-md bg-studio-accent px-4 py-1.5 font-semibold text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover disabled:opacity-50"
+                                    >
+                                        Save project wake
+                                    </button>
+                                </div>
+                            )}
+
+                            {bindForm.data.format === 'off' && (
+                                <button
+                                    type="submit"
+                                    disabled={bindForm.processing}
+                                    className="rounded-md bg-studio-ink px-4 py-1.5 font-semibold text-[#FAFAF8] hover:bg-studio-accent disabled:opacity-50"
+                                >
+                                    Clear project wake
+                                </button>
+                            )}
+                        </form>
+                    )}
+
+                    <div className="overflow-hidden rounded-lg border border-studio-border bg-studio-surface">
+                        <table className="w-full text-left text-xs">
+                            <thead className="border-b border-studio-border bg-studio-subtle text-studio-ink-muted">
+                                <tr>
+                                    <th className="px-4 py-2.5 font-semibold">Project</th>
+                                    <th className="px-4 py-2.5 font-semibold">GitHub repo</th>
+                                    <th className="px-4 py-2.5 font-semibold">Bound &amp; available agents</th>
+                                    <th className="px-4 py-2.5 text-right font-semibold">Branch</th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-studio-border">
+                                {projects.length === 0 ? (
+                                    <tr>
+                                        <td colSpan={4} className="px-4 py-8 text-center text-studio-ink-subtle">
+                                            No projects yet. Create one above to enable project-scoped routing and
+                                            delegation.
+                                        </td>
+                                    </tr>
+                                ) : (
+                                    projects.map((p) => {
+                                        const bindings = p.bindings ?? [];
+                                        return (
+                                            <tr key={p.id} className="align-top hover:bg-studio-bg">
+                                                <td className="px-4 py-3">
+                                                    <div className="font-semibold text-studio-ink">{p.name}</div>
+                                                    <div className="font-mono text-[11px] text-studio-accent">
+                                                        {p.slug}
+                                                    </div>
+                                                    {p.description && (
+                                                        <p className="mt-0.5 text-studio-ink-muted">{p.description}</p>
+                                                    )}
+                                                </td>
+                                                <td className="px-4 py-3 font-mono text-studio-ink-muted">
+                                                    {p.github_repo ?? '-'}
+                                                </td>
+                                                <td className="px-4 py-3">
+                                                    {bindings.length === 0 ? (
+                                                        <span className="text-studio-ink-subtle">
+                                                            No agents bound yet (run{' '}
+                                                            <code className="font-mono">board bridge --projects</code>{' '}
+                                                            or configure cloud wake)
+                                                        </span>
+                                                    ) : (
+                                                        <div className="flex flex-wrap gap-1.5">
+                                                            {bindings.map((b) => {
+                                                                const statusKey = `${b.identity_id}:${p.id}`;
+                                                                const delivery =
+                                                                    deliveryStatuses[statusKey] ?? 'queued_no_runner';
+                                                                const badge = DELIVERY_BADGES[delivery];
+                                                                return (
+                                                                    <div
+                                                                        key={b.id}
+                                                                        className="inline-flex items-center gap-1.5 rounded border border-studio-border bg-studio-bg px-2 py-1"
+                                                                    >
+                                                                        <span className="font-mono font-medium text-studio-ink">
+                                                                            @{b.identity?.handle ?? b.identity_id}
+                                                                        </span>
+                                                                        <span
+                                                                            className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${badge.className}`}
+                                                                        >
+                                                                            {badge.label}
+                                                                        </span>
+                                                                        {b.wake_last_error && (
+                                                                            <span
+                                                                                className="text-[10px] text-rose-700"
+                                                                                title={b.wake_last_error}
+                                                                            >
+                                                                                (wake err)
+                                                                            </span>
+                                                                        )}
+                                                                        {b.identity &&
+                                                                            canManageIdentity(b.identity) && (
+                                                                                <button
+                                                                                    type="button"
+                                                                                    onClick={() =>
+                                                                                        router.delete(
+                                                                                            `/projects/${p.id}/bindings/${b.identity_id}`,
+                                                                                            { preserveScroll: true },
+                                                                                        )
+                                                                                    }
+                                                                                    className="ml-0.5 text-[10px] text-studio-ink-subtle hover:text-rose-700"
+                                                                                    title="Remove binding"
+                                                                                >
+                                                                                    ×
+                                                                                </button>
+                                                                            )}
+                                                                    </div>
+                                                                );
+                                                            })}
+                                                        </div>
+                                                    )}
+                                                </td>
+                                                <td className="px-4 py-3 text-right font-mono text-studio-ink-muted">
+                                                    {p.default_branch ?? '-'}
+                                                </td>
+                                            </tr>
+                                        );
+                                    })
+                                )}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </BoardLayout>
+        </>
+    );
+}

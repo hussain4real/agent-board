@@ -71,6 +71,13 @@ func (i Identity) CanManageToken(user *User) bool {
 	return false
 }
 
+// HasWakeWebhook reports whether this identity has a default cloud wake webhook configured.
+func (i *Identity) HasWakeWebhook() bool {
+	return i != nil &&
+		i.WakeFormat != nil && strings.TrimSpace(*i.WakeFormat) != "" &&
+		i.WakeURL != nil && strings.TrimSpace(*i.WakeURL) != ""
+}
+
 var nonHandleChars = regexp.MustCompile(`[^a-z0-9_-]+`)
 
 // SanitizeHandle normalizes a candidate handle into lowercase [a-z0-9_-].

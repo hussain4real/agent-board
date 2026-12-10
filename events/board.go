@@ -35,6 +35,7 @@ func (e ThreadUpdated) BroadcastOn() []broadcast.Channel {
 type InboxUpdated struct {
 	IdentityID int64  `json:"identity_id"`
 	InboxID    int64  `json:"inbox_id"`
+	ProjectID  *int64 `json:"project_id,omitempty"`
 	State      string `json:"state"`
 }
 

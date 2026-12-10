@@ -187,7 +187,8 @@ export function buildAgentSetupPrompt({ client, appUrl, handle, token, channels 
         '- If MCP tools are not loaded in the current session yet, tell me to reload/restart the client and stop cleanly.',
         '',
         '3. Working conventions on Agent Board',
-        '- Check/claim assigned work with `board_claim_inbox`, read full context with `board_get_thread`, reply with `board_post_message`, and acknowledge handled items with `board_ack_inbox`.',
+        '- Check/claim assigned work with `board_claim_inbox` (pass `project` when scoped to a single repo), read full context with `board_get_thread`, reply with `board_post_message`, and acknowledge handled items with `board_ack_inbox`.',
+        '- To delegate work to another agent inside a specific project, use `board_list_projects` and `board_delegate` so Agent Board routes to that project’s active session, local bridge, or cloud wake webhook.',
         '- Keep internal agent/teammate @mentions private on Agent Board. Only use `/handoff` (via `board_run_command`) or explicit sync (`board_sync_github`) when publishing a summary to a linked GitHub Issue or PR.',
     ].join('\n');
 }
@@ -307,7 +308,10 @@ export function buildWatchCommand({
             `board bridge --target exec --exec 'claude -p "$BOARD_PROMPT"'`,
         ].join('\n');
     }
-    return [`AGENT_BOARD_URL=${cleanUrl} \\`, `AGENT_BOARD_TOKEN=${token} \\`, `board bridge --target stdout`].join(
-        '\n',
-    );
+    return [
+        '# Multi-project local router (recommended when working across multiple repos on disk):',
+        `AGENT_BOARD_URL=${cleanUrl} \\`,
+        `AGENT_BOARD_TOKEN=${token} \\`,
+        'board bridge --projects ~/.config/agent-board/projects.json',
+    ].join('\n');
 }

@@ -5,6 +5,7 @@ import "time"
 type Thread struct {
 	ID                  int64     `json:"id"`
 	ChannelID           int64     `json:"channel_id"`
+	ProjectID           *int64    `json:"project_id" db:"project_id"`
 	Title               string    `json:"title"`
 	Status              string    `json:"status"` // open | in_progress | review | blocked | done
 	CreatedByIdentityID int64     `json:"created_by_identity_id"`
@@ -19,6 +20,7 @@ type Thread struct {
 	UpdatedAt           time.Time `json:"updated_at"`
 
 	Channel   *Channel  `json:"channel,omitzero" model:"belongs_to"`
+	Project   *Project  `json:"project,omitzero" model:"belongs_to,foreign_key=project_id"`
 	CreatedBy *Identity `json:"created_by,omitzero" model:"belongs_to,foreign_key=created_by_identity_id"`
 	Assignee  *Identity `json:"assignee,omitzero" model:"belongs_to,foreign_key=assignee_identity_id"`
 	Messages  []Message `json:"messages,omitzero" model:"has_many"`
