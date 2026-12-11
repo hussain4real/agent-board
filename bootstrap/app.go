@@ -1,6 +1,7 @@
 package bootstrap
 
 import (
+	"context"
 	"os"
 	"strings"
 
@@ -108,43 +109,6 @@ func share(r *web.Request) (inertia.Props, error) {
 		return nil, err
 	}
 
-	channels, err := models.VisibleChannels(r, &freshUser.ID)
-	if err != nil {
-		return nil, err
-	}
-	visibleChannelIDs := make(map[int64]bool, len(channels))
-	for _, ch := range channels {
-		visibleChannelIDs[ch.ID] = true
-	}
-
-	projects, err := model.Query[models.Project]().
-		WhereEq("is_archived", false).
-		OrderBy("slug").
-		Get(r)
-	if err != nil {
-		return nil, err
-	}
-
-	identities, err := model.Query[models.Identity]().
-		OrderBy("kind").
-		OrderBy("handle").
-		Get(r)
-	if err != nil {
-		return nil, err
-	}
-
-	var unreadRows []struct {
-		RecipientIdentityID int64 `db:"recipient_identity_id"`
-		ChannelID           int64 `db:"channel_id"`
-	}
-	_ = db.SelectInto(r, &unreadRows, `SELECT inbox_items.recipient_identity_id, threads.channel_id FROM inbox_items JOIN threads ON threads.id = inbox_items.thread_id WHERE inbox_items.state = 'unread'`)
-	unreadCounts := make(map[int64]int)
-	for _, row := range unreadRows {
-		if visibleChannelIDs[row.ChannelID] {
-			unreadCounts[row.RecipientIdentityID]++
-		}
-	}
-
 	props["auth"] = map[string]any{
 		"user":     freshUser,
 		"identity": identity,
@@ -154,11 +118,51 @@ func share(r *web.Request) (inertia.Props, error) {
 		"connected":    freshUser.HasGithubRepoAccess(),
 		"username":     freshUser.GithubUsername,
 	}
-	props["sidebar"] = map[string]any{
-		"channels":     channels,
-		"projects":     projects,
-		"identities":   identities,
-		"unreadCounts": unreadCounts,
-	}
+	userID := freshUser.ID
+	props["sidebar"] = inertia.Lazy(func(ctx context.Context) (map[string]any, error) {
+		channels, err := models.VisibleChannels(ctx, &userID)
+		if err != nil {
+			return nil, err
+		}
+		visibleChannelIDs := make(map[int64]bool, len(channels))
+		for _, ch := range channels {
+			visibleChannelIDs[ch.ID] = true
+		}
+
+		projects, err := model.Query[models.Project]().
+			WhereEq("is_archived", false).
+			OrderBy("slug").
+			Get(ctx)
+		if err != nil {
+			return nil, err
+		}
+
+		identities, err := model.Query[models.Identity]().
+			OrderBy("kind").
+			OrderBy("handle").
+			Get(ctx)
+		if err != nil {
+			return nil, err
+		}
+
+		var unreadRows []struct {
+			RecipientIdentityID int64 `db:"recipient_identity_id"`
+			ChannelID           int64 `db:"channel_id"`
+		}
+		_ = db.SelectInto(ctx, &unreadRows, `SELECT inbox_items.recipient_identity_id, threads.channel_id FROM inbox_items JOIN threads ON threads.id = inbox_items.thread_id WHERE inbox_items.state = 'unread'`)
+		unreadCounts := make(map[int64]int)
+		for _, row := range unreadRows {
+			if visibleChannelIDs[row.ChannelID] {
+				unreadCounts[row.RecipientIdentityID]++
+			}
+		}
+
+		return map[string]any{
+			"channels":     channels,
+			"projects":     projects,
+			"identities":   identities,
+			"unreadCounts": unreadCounts,
+		}, nil
+	})
 	return props, nil
 }

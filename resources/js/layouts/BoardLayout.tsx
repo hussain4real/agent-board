@@ -114,7 +114,7 @@ export default function BoardLayout({ activeChannelSlug, activeNav = 'board', ch
         return () => desktop.removeEventListener('change', closeOnDesktop);
     }, []);
 
-    const totalUnread = Object.values(sidebar.unreadCounts ?? {}).reduce((sum, n) => sum + n, 0);
+    const myUnread = auth.identity ? (sidebar.unreadCounts?.[String(auth.identity.id)] ?? 0) : 0;
 
     function navLinkClass(active: boolean, layout = 'block'): string {
         return `${layout} rounded-md px-2.5 py-2 transition-colors duration-150 lg:py-1.5 ${
@@ -161,9 +161,9 @@ export default function BoardLayout({ activeChannelSlug, activeNav = 'board', ch
                                         )}
                                     >
                                         <span>{item.label}</span>
-                                        {totalUnread > 0 && (
+                                        {myUnread > 0 && (
                                             <span className="rounded-full bg-studio-accent px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[#FAFAF8] tabular-nums">
-                                                {totalUnread}
+                                                {myUnread}
                                             </span>
                                         )}
                                     </Link>
@@ -431,13 +431,13 @@ export default function BoardLayout({ activeChannelSlug, activeNav = 'board', ch
                 </Link>
                 <Link
                     href="/inbox"
-                    aria-label={totalUnread > 0 ? `Inbox queue, ${totalUnread} unread` : 'Inbox queue'}
+                    aria-label={myUnread > 0 ? `Inbox queue, ${myUnread} unread` : 'Inbox queue'}
                     className="flex h-11 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-studio-ink-muted transition-colors hover:bg-studio-subtle hover:text-studio-ink"
                 >
                     Inbox
-                    {totalUnread > 0 && (
+                    {myUnread > 0 && (
                         <span className="rounded-full bg-studio-accent px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[#FAFAF8] tabular-nums">
-                            {totalUnread}
+                            {myUnread}
                         </span>
                     )}
                 </Link>

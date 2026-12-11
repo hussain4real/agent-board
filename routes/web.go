@@ -58,6 +58,8 @@ func Web(route *routing.Router, cfg *config.Config) {
 		app.Patch("/identities/{identity}/wake", webhandlers.UpdateIdentityWake)
 
 		app.Get("/inbox", webhandlers.InboxIndex).Name("inbox.index")
+		app.Post("/inbox/ack-all", webhandlers.AckAllInbox)
+		app.Post("/inbox/{item}/ack", webhandlers.AckInboxItem)
 
 		app.Get("/commands", webhandlers.CommandsIndex).Name("commands.index")
 		app.Post("/commands", webhandlers.CreateCommand)

@@ -643,6 +643,95 @@ func AckInbox(ctx context.Context, identityID, itemID int64) (models.InboxItem, 
 	return item, nil
 }
 
+// AckThreadInboxForIdentity marks unread inbox items for identityID in threadID as acked.
+func AckThreadInboxForIdentity(ctx context.Context, identityID, threadID int64) (int64, error) {
+	now := date.Now(ctx).UTC()
+	return db.Table("inbox_items").
+		WhereEq("recipient_identity_id", identityID).
+		WhereEq("thread_id", threadID).
+		WhereEq("state", "unread").
+		Update(ctx, db.Values{
+			"state":      "acked",
+			"acked_at":   now,
+			"updated_at": now,
+		})
+}
+
+// ForceAckInbox marks any inbox item as acked regardless of expired lease state so humans can clear it from /inbox.
+func ForceAckInbox(ctx context.Context, itemID int64) (models.InboxItem, error) {
+	now := date.Now(ctx).UTC()
+	var item models.InboxItem
+	err := db.Transaction(ctx, func(tx context.Context) error {
+		var rows []models.InboxItem
+		if err := db.Table("inbox_items").
+			WhereEq("id", itemID).
+			LockForUpdate().
+			GetInto(tx, &rows); err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			return &db.NotFoundError{Table: "inbox_items"}
+		}
+		item = rows[0]
+		if err := model.Update(tx, &item, db.Values{
+			"state":    "acked",
+			"acked_at": now,
+		}); err != nil {
+			return err
+		}
+		item.State = "acked"
+		item.AckedAt = &now
+		return nil
+	})
+	if err != nil {
+		return models.InboxItem{}, err
+	}
+	return item, nil
+}
+
+// AckAllUnreadForIdentity marks all unread inbox items for identityID across visibleChannelIDs as acked.
+func AckAllUnreadForIdentity(ctx context.Context, identityID int64, visibleChannelIDs []int64) (int64, error) {
+	if len(visibleChannelIDs) == 0 {
+		return 0, nil
+	}
+	visibleSet := make(map[int64]bool, len(visibleChannelIDs))
+	for _, cid := range visibleChannelIDs {
+		visibleSet[cid] = true
+	}
+
+	var rows []struct {
+		ID        int64 `db:"id"`
+		ChannelID int64 `db:"channel_id"`
+	}
+	if err := db.SelectInto(
+		ctx,
+		&rows,
+		`SELECT inbox_items.id, threads.channel_id FROM inbox_items JOIN threads ON threads.id = inbox_items.thread_id WHERE inbox_items.recipient_identity_id = $1 AND inbox_items.state = 'unread'`,
+		identityID,
+	); err != nil {
+		return 0, err
+	}
+
+	ids := make([]int64, 0, len(rows))
+	for _, row := range rows {
+		if visibleSet[row.ChannelID] {
+			ids = append(ids, row.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return 0, nil
+	}
+
+	now := date.Now(ctx).UTC()
+	return db.Table("inbox_items").
+		WhereIn("id", ids).
+		Update(ctx, db.Values{
+			"state":      "acked",
+			"acked_at":   now,
+			"updated_at": now,
+		})
+}
+
 func FailInbox(ctx context.Context, identityID, itemID int64, reason string) (models.InboxItem, error) {
 	now := date.Now(ctx).UTC()
 	errMsg := strings.TrimSpace(reason)

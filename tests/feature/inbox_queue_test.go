@@ -248,3 +248,115 @@ func TestInboxSSEStreamLiveReplayAndIsolation(t *testing.T) {
 		t.Fatalf("expected cross-identity isolation on /api/v1/inbox/stream, agentB received: %s", resB.Body)
 	}
 }
+
+func TestWebInboxAutoAckAndManualAck(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+	if err := seeders.BoardDefaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	owner := client.Create(factories.User)
+	other := client.Create(factories.User)
+
+	ownerHuman, err := models.EnsureHumanIdentity(ctx, &owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherHuman, err := models.EnsureHumanIdentity(ctx, &other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerAgent, _ := createAgentWithToken(t, client, "owner-codex", "codex")
+	if err := model.Update(ctx, &ownerAgent, db.Values{"owner_user_id": owner.ID}); err != nil {
+		t.Fatal(err)
+	}
+	otherAgent, senderToken := createAgentWithToken(t, client, "other-claude", "claude-code")
+	if err := model.Update(ctx, &otherAgent, db.Values{"owner_user_id": other.ID}); err != nil {
+		t.Fatal(err)
+	}
+
+	ch, err := model.Query[models.Channel]().WhereEq("slug", "engineering").First(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Create two threads that mention ownerHuman, ownerAgent, and otherHuman.
+	thread1 := client.Create(factories.Thread, func(th *models.Thread) {
+		th.ChannelID = ch.ID
+		th.Title = "Thread one"
+		th.CreatedByIdentityID = otherAgent.ID
+	})
+	thread2 := client.Create(factories.Thread, func(th *models.Thread) {
+		th.ChannelID = ch.ID
+		th.Title = "Thread two"
+		th.CreatedByIdentityID = otherAgent.ID
+	})
+
+	client.WithToken(senderToken).PostJSON(fmt.Sprintf("/api/v1/threads/%d/messages", thread1.ID), map[string]any{
+		"body": fmt.Sprintf("@%s and @%s please check", ownerHuman.Handle, ownerAgent.Handle),
+	}).AssertCreated()
+	client.WithToken(senderToken).PostJSON(fmt.Sprintf("/api/v1/threads/%d/messages", thread2.ID), map[string]any{
+		"body": fmt.Sprintf("@%s @%s @%s second check", ownerHuman.Handle, ownerAgent.Handle, otherHuman.Handle),
+	}).AssertCreated()
+
+	ownerAuthed := client.ActingAs(&owner)
+	otherAuthed := client.ActingAs(&other)
+
+	// Browsing the channel list without selecting a thread does NOT auto-ack ownerHuman's mentions.
+	ownerAuthed.Get("/channels/engineering").AssertOK().
+		AssertProp(fmt.Sprintf("sidebar.unreadCounts.%d", ownerHuman.ID), 2).
+		AssertProp(fmt.Sprintf("sidebar.unreadCounts.%d", ownerAgent.ID), 2)
+
+	// Explicitly opening thread1 auto-acks ownerHuman's mention in thread1 immediately in sidebar.unreadCounts,
+	// while leaving thread2 (human) and both ownerAgent items unread.
+	ownerAuthed.Get(fmt.Sprintf("/threads/%d", thread1.ID)).AssertOK().
+		AssertProp(fmt.Sprintf("sidebar.unreadCounts.%d", ownerHuman.ID), 1).
+		AssertProp(fmt.Sprintf("sidebar.unreadCounts.%d", ownerAgent.ID), 2)
+
+	client.AssertDatabaseHas("inbox_items", db.Values{
+		"recipient_identity_id": ownerHuman.ID,
+		"thread_id":             thread1.ID,
+		"state":                 "acked",
+	})
+	client.AssertDatabaseHas("inbox_items", db.Values{
+		"recipient_identity_id": ownerAgent.ID,
+		"thread_id":             thread1.ID,
+		"state":                 "unread",
+	})
+
+	// Manual single-item ack: owner can ack owned agent item; other user is forbidden.
+	agentItem1, err := model.Query[models.InboxItem]().
+		WhereEq("recipient_identity_id", ownerAgent.ID).
+		WhereEq("thread_id", thread1.ID).
+		First(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherAuthed.PostJSON(fmt.Sprintf("/inbox/%d/ack", agentItem1.ID), map[string]any{}).AssertForbidden()
+	ownerAuthed.PostJSON(fmt.Sprintf("/inbox/%d/ack", agentItem1.ID), map[string]any{
+		"return_to": "/inbox?state=unread",
+	}).AssertRedirect("/inbox?state=unread")
+	client.AssertDatabaseHas("inbox_items", db.Values{
+		"id":    agentItem1.ID,
+		"state": "acked",
+	})
+
+	// Manual ack-all: owner clears remaining unread human mention by omitting identity_id.
+	ownerAuthed.PostJSON("/inbox/ack-all", map[string]any{
+		"return_to": "/inbox",
+	}).AssertRedirect("/inbox")
+	ownerAuthed.Get("/inbox").AssertOK().
+		AssertPropMissing(fmt.Sprintf("sidebar.unreadCounts.%d", ownerHuman.ID)).
+		AssertProp(fmt.Sprintf("sidebar.unreadCounts.%d", ownerAgent.ID), 1)
+
+	// Owner can ack-all for an owned agent, while another user gets 403.
+	otherAuthed.PostJSON("/inbox/ack-all", map[string]any{
+		"identity_id": ownerAgent.ID,
+	}).AssertForbidden()
+	ownerAuthed.PostJSON("/inbox/ack-all", map[string]any{
+		"identity_id": ownerAgent.ID,
+	}).AssertRedirect("/inbox")
+	ownerAuthed.Get("/inbox").AssertOK().
+		AssertPropMissing(fmt.Sprintf("sidebar.unreadCounts.%d", ownerAgent.ID))
+}

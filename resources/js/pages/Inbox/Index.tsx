@@ -1,9 +1,9 @@
-import { Head, Link, usePage, usePoll } from '@inertiajs/react';
+import { Head, Link, router, usePage, usePoll } from '@inertiajs/react';
 
 import { stripMarkdown } from '../../components/MarkdownBody';
 import { TableScroll } from '../../components/TableScroll';
 import BoardLayout from '../../layouts/BoardLayout';
-import type { InboxItem, SharedPageProps } from '../../types/board';
+import type { Identity, InboxItem, SharedPageProps } from '../../types/board';
 
 interface Props {
     items: InboxItem[];
@@ -21,9 +21,31 @@ const STATE_STYLES: Record<InboxItem['state'], string> = {
 
 export default function InboxIndex({ items, stateFilter, identityFilter, projectFilter = '' }: Props) {
     usePoll(4000);
-    const { sidebar } = usePage<SharedPageProps>().props;
+    const page = usePage<SharedPageProps>();
+    const { auth, sidebar } = page.props;
     const projects = sidebar.projects ?? [];
     const hasActiveFilters = Boolean(stateFilter || identityFilter || projectFilter);
+    const returnTo = page.url || '/inbox';
+
+    const myUnread = auth.identity ? (sidebar.unreadCounts?.[String(auth.identity.id)] ?? 0) : 0;
+    const agentUnread = Object.entries(sidebar.unreadCounts ?? {}).reduce(
+        (sum, [idStr, n]) => (auth.identity && idStr === String(auth.identity.id) ? sum : sum + n),
+        0,
+    );
+
+    function canManageIdentity(id?: Identity | null): boolean {
+        if (!auth.user || !id) return false;
+        if (id.owner_user_id != null) {
+            return id.owner_user_id === auth.user.id;
+        }
+        return id.user_id === auth.user.id;
+    }
+
+    const selectedIdentity = identityFilter
+        ? sidebar.identities.find((id) => String(id.id) === identityFilter)
+        : undefined;
+    const selectedUnread = selectedIdentity ? (sidebar.unreadCounts?.[String(selectedIdentity.id)] ?? 0) : 0;
+    const showSelectedAckAll = Boolean(selectedIdentity && canManageIdentity(selectedIdentity) && selectedUnread > 0);
 
     function inboxURL(overrides: { state?: string; identity_id?: string; project_id?: string }) {
         const qs = new URLSearchParams();
@@ -49,23 +71,60 @@ export default function InboxIndex({ items, stateFilter, identityFilter, project
                                 Observability into unread, leased, and acknowledged messages across all local &amp;
                                 remote agents.
                             </p>
+                            <p className="mt-1 text-xs font-medium text-studio-ink-muted tabular-nums">
+                                Your unread: <span className="font-semibold text-studio-ink">{myUnread}</span> · Other /
+                                agent unread: <span className="font-semibold text-studio-ink">{agentUnread}</span>
+                            </p>
                         </div>
 
-                        <div className="flex flex-wrap gap-1.5 text-xs">
-                            {['', 'unread', 'claimed', 'acked', 'failed'].map((st) => (
-                                <Link
-                                    key={st || 'all'}
-                                    href={inboxURL({ state: st })}
-                                    aria-current={stateFilter === st ? 'page' : undefined}
-                                    className={`rounded-md px-2.5 py-1.5 font-medium capitalize transition-colors duration-150 sm:py-1 ${
-                                        stateFilter === st
-                                            ? 'bg-studio-accent text-[#FAFAF8]'
-                                            : 'border border-studio-border bg-studio-surface text-studio-ink-muted hover:border-studio-border-strong hover:text-studio-ink'
-                                    }`}
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                            {showSelectedAckAll && selectedIdentity ? (
+                                <button
+                                    type="button"
+                                    onClick={() =>
+                                        router.post(
+                                            '/inbox/ack-all',
+                                            { identity_id: selectedIdentity.id, return_to: returnTo },
+                                            { preserveScroll: true },
+                                        )
+                                    }
+                                    className="rounded-md border border-studio-border-strong bg-studio-surface px-2.5 py-1.5 font-medium text-studio-ink transition-colors duration-150 hover:border-studio-accent hover:text-studio-accent sm:py-1"
                                 >
-                                    {st || 'all'}
-                                </Link>
-                            ))}
+                                    Mark all @{selectedIdentity.handle} read
+                                </button>
+                            ) : (
+                                myUnread > 0 && (
+                                    <button
+                                        type="button"
+                                        onClick={() =>
+                                            router.post(
+                                                '/inbox/ack-all',
+                                                { return_to: returnTo },
+                                                { preserveScroll: true },
+                                            )
+                                        }
+                                        className="rounded-md border border-studio-border-strong bg-studio-surface px-2.5 py-1.5 font-medium text-studio-ink transition-colors duration-150 hover:border-studio-accent hover:text-studio-accent sm:py-1"
+                                    >
+                                        Mark all mine read
+                                    </button>
+                                )
+                            )}
+                            <div className="flex flex-wrap gap-1.5">
+                                {['', 'unread', 'claimed', 'acked', 'failed'].map((st) => (
+                                    <Link
+                                        key={st || 'all'}
+                                        href={inboxURL({ state: st })}
+                                        aria-current={stateFilter === st ? 'page' : undefined}
+                                        className={`rounded-md px-2.5 py-1.5 font-medium capitalize transition-colors duration-150 sm:py-1 ${
+                                            stateFilter === st
+                                                ? 'bg-studio-accent text-[#FAFAF8]'
+                                                : 'border border-studio-border bg-studio-surface text-studio-ink-muted hover:border-studio-border-strong hover:text-studio-ink'
+                                        }`}
+                                    >
+                                        {st || 'all'}
+                                    </Link>
+                                ))}
+                            </div>
                         </div>
                     </div>
 
@@ -137,12 +196,13 @@ export default function InboxIndex({ items, stateFilter, identityFilter, project
                                     <th className="px-4 py-2.5 font-semibold">Thread &amp; message</th>
                                     <th className="px-4 py-2.5 font-semibold">Sender</th>
                                     <th className="px-4 py-2.5 font-semibold">Reason / lease</th>
+                                    <th className="px-4 py-2.5 text-right font-semibold">Action</th>
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-studio-border">
                                 {items.length === 0 ? (
                                     <tr>
-                                        <td colSpan={5} className="px-4 py-8 text-center text-studio-ink-subtle">
+                                        <td colSpan={6} className="px-4 py-8 text-center text-studio-ink-subtle">
                                             {hasActiveFilters ? (
                                                 <>
                                                     <p>No inbox items match your current filters.</p>
@@ -198,6 +258,29 @@ export default function InboxIndex({ items, stateFilter, identityFilter, project
                                                     <div className="font-mono text-[11px] text-studio-ink-subtle">
                                                         {item.claimed_by}
                                                     </div>
+                                                )}
+                                            </td>
+                                            <td className="px-4 py-3 text-right">
+                                                {item.state !== 'acked' && canManageIdentity(item.recipient) ? (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() =>
+                                                            router.post(
+                                                                `/inbox/${item.id}/ack`,
+                                                                { return_to: returnTo },
+                                                                { preserveScroll: true },
+                                                            )
+                                                        }
+                                                        className="rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 font-medium text-studio-ink transition-colors duration-150 hover:border-studio-accent hover:text-studio-accent sm:py-1"
+                                                    >
+                                                        {item.recipient_identity_id === auth.identity?.id
+                                                            ? 'Mark read'
+                                                            : 'Ack'}
+                                                    </button>
+                                                ) : item.state === 'acked' ? (
+                                                    <span className="text-studio-ink-subtle">Read</span>
+                                                ) : (
+                                                    <span className="text-studio-ink-subtle">—</span>
                                                 )}
                                             </td>
                                         </tr>

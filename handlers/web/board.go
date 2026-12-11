@@ -172,6 +172,15 @@ func renderBoard(r *web.Request, slug string, explicitThreadID int64) *web.Respo
 			if err != nil {
 				return web.Fail(err)
 			}
+			// Mark the signed-in user's own unread mentions in this thread as read
+			// only when they explicitly opened it (not when merely previewing a channel).
+			if threadSelected {
+				if user := models.CurrentUser(r); user != nil {
+					if humanID, idErr := models.EnsureHumanIdentity(r, user); idErr == nil {
+						_, _ = board.AckThreadInboxForIdentity(r, humanID.ID, t.ID)
+					}
+				}
+			}
 		}
 	}
 
@@ -1025,6 +1034,97 @@ func InboxIndex(r *web.Request) *web.Response {
 		"identityFilter": identityFilter,
 		"projectFilter":  projectFilter,
 	})
+}
+
+func safeInboxRedirect(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if strings.HasPrefix(trimmed, "/inbox") && !strings.HasPrefix(trimmed, "//") {
+		return trimmed
+	}
+	return "/inbox"
+}
+
+func AckInboxItem(r *web.Request) *web.Response {
+	item, err := model.FromRoute[models.InboxItem](r, "item")
+	if err != nil {
+		return web.Fail(err)
+	}
+	thread, err := model.Find[models.Thread](r, item.ThreadID)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := ensureChannelAccess(r, thread.ChannelID); err != nil {
+		return web.Fail(err)
+	}
+	recipient, err := model.Find[models.Identity](r, item.RecipientIdentityID)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if !recipient.CanManageToken(models.CurrentUser(r)) {
+		return web.Abort(http.StatusForbidden)
+	}
+
+	type ackItemForm struct {
+		ReturnTo string `json:"return_to"`
+	}
+	form, _ := r.Bind[ackItemForm]()
+
+	if _, err := board.ForceAckInbox(r, item.ID); err != nil {
+		return web.Fail(err)
+	}
+	inertia.Flash(r, "success", fmt.Sprintf("Marked @%s inbox item as read", recipient.Handle))
+	return web.Redirect(safeInboxRedirect(form.ReturnTo))
+}
+
+func AckAllInbox(r *web.Request) *web.Response {
+	type ackAllForm struct {
+		IdentityID *int64 `json:"identity_id"`
+		ReturnTo   string `json:"return_to"`
+	}
+	form, _ := r.Bind[ackAllForm]()
+
+	user := models.CurrentUser(r)
+	if user == nil {
+		return web.Abort(http.StatusForbidden)
+	}
+
+	var target models.Identity
+	if form.IdentityID != nil && *form.IdentityID > 0 {
+		loaded, err := model.Find[models.Identity](r, *form.IdentityID)
+		if err != nil {
+			return web.Fail(err)
+		}
+		if !loaded.CanManageToken(user) {
+			return web.Abort(http.StatusForbidden)
+		}
+		target = loaded
+	} else {
+		humanID, err := models.EnsureHumanIdentity(r, user)
+		if err != nil {
+			return web.Fail(err)
+		}
+		target = humanID
+	}
+
+	channels, err := models.VisibleChannels(r, currentUserID(r))
+	if err != nil {
+		return web.Fail(err)
+	}
+	visibleChannelIDs := make([]int64, 0, len(channels))
+	for _, ch := range channels {
+		visibleChannelIDs = append(visibleChannelIDs, ch.ID)
+	}
+
+	n, err := board.AckAllUnreadForIdentity(r, target.ID, visibleChannelIDs)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if n > 0 {
+		inertia.Flash(r, "success", fmt.Sprintf("Marked %d unread items for @%s as read", n, target.Handle))
+	} else {
+		inertia.Flash(r, "success", fmt.Sprintf("No unread items for @%s", target.Handle))
+	}
+	return web.Redirect(safeInboxRedirect(form.ReturnTo))
 }
 
 func CommandsIndex(r *web.Request) *web.Response {
