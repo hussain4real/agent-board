@@ -16,7 +16,7 @@
     --color-studio-surface: #fafaf8;
     --color-studio-subtle: #ecece8;
     --color-studio-border: #dcdbd5;
-    --color-studio-border-strong: #c6c5be;
+    --color-studio-border-strong: #8c8b84;
     --color-studio-ink: #141518;
     --color-studio-ink-muted: #4b4e57;
     --color-studio-ink-subtle: #5e626d;
@@ -37,12 +37,29 @@ body {
     overflow-wrap: break-word;
 }
 
-/* iOS Safari zooms the page when focusing a control whose text is under 16px. */
+:where(a, button, input, select, textarea, summary, [tabindex]:not([tabindex='-1'])):focus-visible {
+    outline: 2px solid var(--color-studio-accent);
+    outline-offset: 2px;
+}
+
+.no-scrollbar {
+    scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+    display: none;
+}
+
+/* iOS Safari zooms the page when focusing a control whose text is under 16px.
+   Coarse pointers also need >= 44px touch targets for controls. */
 @media (pointer: coarse) {
     input:not([type='checkbox'], [type='radio']),
     select,
     textarea {
         font-size: 16px;
+        min-block-size: 44px;
+    }
+    :where(button, [role='button'], [role='tab'], nav a, label:has(input[type='checkbox'], input[type='radio'])) {
+        min-block-size: 44px;
     }
 }
 

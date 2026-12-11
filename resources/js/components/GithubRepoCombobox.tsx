@@ -5,6 +5,8 @@ import type { GithubRepoOption } from '../types/board';
 const OWNER_REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
 interface GithubRepoComboboxProps {
+    id?: string;
+    ariaLabel?: string;
     value: string;
     onChange: (value: string) => void;
     repos: GithubRepoOption[];
@@ -23,6 +25,8 @@ interface GithubRepoComboboxProps {
 type FlatOption = { kind: 'repo'; repo: GithubRepoOption; disabled: boolean } | { kind: 'custom'; fullName: string };
 
 export function GithubRepoCombobox({
+    id,
+    ariaLabel,
     value,
     onChange,
     repos,
@@ -150,13 +154,15 @@ export function GithubRepoCombobox({
         : '/integrations/github/connect';
 
     const inputClasses = compact
-        ? 'w-full rounded border border-studio-border-strong bg-studio-surface py-1 pl-2 pr-7 font-mono text-xs text-studio-ink focus:border-studio-accent focus:outline-none'
-        : 'w-full rounded border border-studio-border-strong bg-studio-bg py-1.5 pl-2.5 pr-8 font-mono text-xs text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none';
+        ? 'w-full rounded border border-studio-border-strong bg-studio-surface py-1 pl-2 pr-7 font-mono text-xs text-studio-ink focus:border-studio-accent focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-studio-accent'
+        : 'w-full rounded border border-studio-border-strong bg-studio-bg py-1.5 pl-2.5 pr-8 font-mono text-xs text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-studio-accent';
 
     return (
         <div ref={containerRef} className="relative">
             <div className="relative">
                 <input
+                    id={id}
+                    aria-label={ariaLabel}
                     type="text"
                     role="combobox"
                     aria-expanded={open}
@@ -166,9 +172,11 @@ export function GithubRepoCombobox({
                     placeholder={loading ? 'Loading GitHub repositories...' : placeholder}
                     value={open ? query : value}
                     onFocus={() => {
-                        setOpen(true);
                         setQuery(value);
                         setHasTyped(false);
+                        if (repos.length > 0 || loading || githubConnected) {
+                            setOpen(true);
+                        }
                     }}
                     onChange={(e) => {
                         const next = e.target.value;
