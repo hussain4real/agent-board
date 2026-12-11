@@ -527,10 +527,7 @@ export default function ProjectsIndex({ projects, allIdentities, deliveryStatuse
                                     )}
                                 </div>
                                 <div>
-                                    <label
-                                        htmlFor="bind-url"
-                                        className="mb-1 block font-medium text-studio-ink-muted"
-                                    >
+                                    <label htmlFor="bind-url" className="mb-1 block font-medium text-studio-ink-muted">
                                         Webhook URL
                                         {bindForm.data.format !== 'off' && (
                                             <span aria-hidden="true" className="text-rose-700">

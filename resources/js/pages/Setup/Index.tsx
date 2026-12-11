@@ -666,13 +666,13 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                                                                 onChange={(e) => setIncludeFreshToken(e.target.checked)}
                                                                 className="h-3.5 w-3.5 rounded accent-studio-accent"
                                                             />
-                                                            Include newly minted token for @{flash.new_token?.handle}{' '}
-                                                            in prompt
+                                                            Include newly minted token for @{flash.new_token?.handle} in
+                                                            prompt
                                                         </label>
                                                     </div>
                                                     <p className="text-xs text-studio-ink-muted">
-                                                        Pre-filled below. Copy and paste this entire prompt directly into{' '}
-                                                        {clientMeta.label}.
+                                                        Pre-filled below. Copy and paste this entire prompt directly
+                                                        into {clientMeta.label}.
                                                     </p>
                                                 </div>
                                             ) : (
@@ -686,7 +686,11 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                                                     </span>
                                                 </div>
                                             )}
-                                            <CopyButton text={setupPrompt} label="Copy setup prompt" variant="primary" />
+                                            <CopyButton
+                                                text={setupPrompt}
+                                                label="Copy setup prompt"
+                                                variant="primary"
+                                            />
                                         </div>
 
                                         <pre className="overflow-x-auto whitespace-pre-wrap break-words rounded-md border border-studio-border bg-studio-bg p-4 font-mono text-[11px] leading-relaxed text-studio-ink">
@@ -883,9 +887,7 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                             <div
                                 id="panel-routing-setup"
                                 role="tabpanel"
-                                aria-labelledby={
-                                    routingMode === 'prompt' ? 'tab-routing-prompt' : 'tab-routing-manual'
-                                }
+                                aria-labelledby={routingMode === 'prompt' ? 'tab-routing-prompt' : 'tab-routing-manual'}
                             >
                                 {routingMode === 'prompt' ? (
                                     <div className="space-y-3">

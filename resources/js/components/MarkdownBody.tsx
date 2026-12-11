@@ -100,11 +100,7 @@ function renderTextBlock(block: string, blockKey: string): ReactNode {
         }
 
         const paraLines: string[] = [];
-        while (
-            i < lines.length &&
-            !lines[i].match(/^(#{1,3})\s+(.+)$/) &&
-            !/^\s*[-*]\s+/.test(lines[i])
-        ) {
+        while (i < lines.length && !lines[i].match(/^(#{1,3})\s+(.+)$/) && !/^\s*[-*]\s+/.test(lines[i])) {
             paraLines.push(lines[i]);
             i++;
         }
