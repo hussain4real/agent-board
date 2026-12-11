@@ -1,6 +1,7 @@
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
-import { FormEvent, useState } from 'react';
+import { FormEvent, KeyboardEvent, useRef, useState } from 'react';
 
+import { CopyButton } from '../../components/CopyButton';
 import { ProjectRoutingDiagram } from '../../components/ProjectRoutingDiagram';
 import BoardLayout from '../../layouts/BoardLayout';
 import {
@@ -15,38 +16,6 @@ import {
     normalizeAgentVendor,
 } from '../../lib/onboarding';
 import type { Channel, FlashData, Identity, SharedPageProps } from '../../types/board';
-
-function CopyButton({
-    text,
-    label = 'Copy',
-    copiedLabel = 'Copied!',
-    variant = 'secondary',
-}: {
-    text: string;
-    label?: string;
-    copiedLabel?: string;
-    variant?: 'primary' | 'secondary';
-}) {
-    const [copied, setCopied] = useState(false);
-
-    function handleCopy() {
-        void navigator.clipboard?.writeText(text).then(() => {
-            setCopied(true);
-            setTimeout(() => setCopied(false), 2000);
-        });
-    }
-
-    const cls =
-        variant === 'primary'
-            ? 'shrink-0 rounded-md bg-studio-accent px-3 py-1.5 text-xs font-semibold text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover'
-            : 'shrink-0 rounded border border-studio-border-strong bg-studio-surface px-2.5 py-1 text-[11px] font-medium text-studio-ink transition-colors duration-150 hover:border-studio-accent hover:text-studio-accent';
-
-    return (
-        <button type="button" onClick={handleCopy} className={cls}>
-            {copied ? copiedLabel : label}
-        </button>
-    );
-}
 
 interface Props {
     allIdentities: Identity[];
@@ -84,6 +53,36 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
     const [includeFreshToken, setIncludeFreshToken] = useState(Boolean(flash.new_token?.token));
     const [editingHandle, setEditingHandle] = useState(false);
     const [confirmRotateId, setConfirmRotateId] = useState<number | null>(null);
+    const configPromptTabRef = useRef<HTMLButtonElement>(null);
+    const configManualTabRef = useRef<HTMLButtonElement>(null);
+    const routingPromptTabRef = useRef<HTMLButtonElement>(null);
+    const routingManualTabRef = useRef<HTMLButtonElement>(null);
+
+    function handleConfigTabKeyDown(e: KeyboardEvent<HTMLButtonElement>) {
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+            e.preventDefault();
+            const next = configMode === 'prompt' ? 'manual' : 'prompt';
+            setConfigMode(next);
+            if (next === 'prompt') {
+                configPromptTabRef.current?.focus();
+            } else {
+                configManualTabRef.current?.focus();
+            }
+        }
+    }
+
+    function handleRoutingTabKeyDown(e: KeyboardEvent<HTMLButtonElement>) {
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+            e.preventDefault();
+            const next = routingMode === 'prompt' ? 'manual' : 'prompt';
+            setRoutingMode(next);
+            if (next === 'prompt') {
+                routingPromptTabRef.current?.focus();
+            } else {
+                routingManualTabRef.current?.focus();
+            }
+        }
+    }
 
     const profileForm = useForm({
         handle: auth.identity?.handle ?? '',
@@ -234,7 +233,7 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                                         <button
                                             type="button"
                                             onClick={() => setEditingHandle((v) => !v)}
-                                            className="rounded border border-studio-border-strong bg-studio-surface px-2 py-0.5 text-[11px] font-medium text-studio-ink transition-colors duration-150 hover:border-studio-accent hover:text-studio-accent"
+                                            className="rounded border border-studio-border-strong bg-studio-surface px-2.5 py-2 text-xs font-medium text-studio-ink transition-colors duration-150 hover:border-studio-accent hover:text-studio-accent sm:py-1.5"
                                         >
                                             {editingHandle ? 'Cancel' : 'Change my handle'}
                                         </button>
@@ -244,18 +243,51 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                             <div className="flex shrink-0 flex-wrap items-center gap-2">
                                 <a
                                     href="#project-routing"
-                                    className="rounded-md border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-medium text-indigo-800 transition-colors duration-150 hover:bg-indigo-100"
+                                    className="rounded-md border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-medium text-indigo-800 transition-colors duration-150 hover:bg-indigo-100 sm:py-1.5"
                                 >
                                     Project routing guide ↓
                                 </a>
                                 <Link
                                     href="/identities"
-                                    className="rounded-md border border-studio-border-strong bg-studio-surface px-3 py-1.5 text-xs font-medium text-studio-ink transition-colors duration-150 hover:bg-studio-subtle"
+                                    className="rounded-md border border-studio-border-strong bg-studio-surface px-3 py-2 text-xs font-medium text-studio-ink transition-colors duration-150 hover:bg-studio-subtle sm:py-1.5"
                                 >
                                     Manage all identities →
                                 </Link>
                             </div>
                         </div>
+
+                        <nav aria-label="Setup steps" className="flex flex-wrap gap-1.5 text-xs">
+                            <a
+                                href="#step-1"
+                                className="rounded-md border border-studio-border bg-studio-surface px-2.5 py-1.5 font-medium text-studio-ink-muted transition-colors hover:border-studio-accent hover:text-studio-ink"
+                            >
+                                1. Choose agent
+                            </a>
+                            <a
+                                href="#step-2"
+                                className="rounded-md border border-studio-border bg-studio-surface px-2.5 py-1.5 font-medium text-studio-ink-muted transition-colors hover:border-studio-accent hover:text-studio-ink"
+                            >
+                                2. Mint token
+                            </a>
+                            <a
+                                href="#step-3"
+                                className="rounded-md border border-studio-border bg-studio-surface px-2.5 py-1.5 font-medium text-studio-ink-muted transition-colors hover:border-studio-accent hover:text-studio-ink"
+                            >
+                                3. Connect
+                            </a>
+                            <a
+                                href="#step-4"
+                                className="rounded-md border border-studio-border bg-studio-surface px-2.5 py-1.5 font-medium text-studio-ink-muted transition-colors hover:border-studio-accent hover:text-studio-ink"
+                            >
+                                4. Verify
+                            </a>
+                            <a
+                                href="#project-routing"
+                                className="rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 font-medium text-indigo-800 transition-colors hover:bg-indigo-100"
+                            >
+                                5. Project routing
+                            </a>
+                        </nav>
 
                         {editingHandle && auth.identity && (
                             <form
@@ -263,15 +295,25 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                                 className="flex flex-wrap items-end gap-3 rounded-lg border border-blue-200 bg-studio-surface p-4 text-xs"
                             >
                                 <div>
-                                    <label className="mb-1 block font-medium text-studio-ink-muted">Your @handle</label>
-                                    <div className="flex items-center rounded border border-studio-border-strong bg-studio-bg transition-colors duration-150 focus-within:border-studio-accent focus-within:bg-studio-surface">
+                                    <label
+                                        htmlFor="setup-profile-handle"
+                                        className="mb-1 block font-medium text-studio-ink-muted"
+                                    >
+                                        Your @handle
+                                        <span aria-hidden="true" className="text-rose-700">
+                                            {' '}
+                                            *
+                                        </span>
+                                    </label>
+                                    <div className="flex items-center rounded border border-studio-border-strong bg-studio-bg transition-colors duration-150 focus-within:border-studio-accent focus-within:bg-studio-surface focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-studio-accent">
                                         <span className="pl-2.5 font-mono text-studio-ink-subtle">@</span>
                                         <input
+                                            id="setup-profile-handle"
                                             type="text"
                                             required
                                             value={profileForm.data.handle}
                                             onChange={(e) => profileForm.setData('handle', e.target.value)}
-                                            className="w-44 bg-transparent px-1.5 py-1.5 font-mono text-studio-ink focus:outline-none"
+                                            className="w-44 bg-transparent px-1.5 py-2 font-mono text-studio-ink focus:outline-none sm:py-1.5"
                                         />
                                     </div>
                                     {profileForm.errors.handle && (
@@ -279,18 +321,24 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                                     )}
                                 </div>
                                 <div>
-                                    <label className="mb-1 block font-medium text-studio-ink-muted">Display name</label>
+                                    <label
+                                        htmlFor="setup-profile-display-name"
+                                        className="mb-1 block font-medium text-studio-ink-muted"
+                                    >
+                                        Display name
+                                    </label>
                                     <input
+                                        id="setup-profile-display-name"
                                         type="text"
                                         value={profileForm.data.display_name}
                                         onChange={(e) => profileForm.setData('display_name', e.target.value)}
-                                        className="w-48 rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 text-studio-ink transition-colors duration-150 focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                        className="w-48 rounded border border-studio-border-strong bg-studio-bg px-2.5 py-2 text-studio-ink transition-colors duration-150 focus:border-studio-accent focus:bg-studio-surface sm:py-1.5"
                                     />
                                 </div>
                                 <button
                                     type="submit"
                                     disabled={profileForm.processing}
-                                    className="rounded-md bg-studio-accent px-3.5 py-1.5 font-semibold text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover disabled:opacity-50"
+                                    className="rounded-md bg-studio-accent px-3.5 py-2 font-semibold text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover disabled:opacity-50 sm:py-1.5"
                                 >
                                     {profileForm.processing ? 'Saving...' : 'Save handle'}
                                 </button>
@@ -305,7 +353,7 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                                             Token minted for @{flash.new_token.handle} (shown once, copy or paste prompt
                                             now)
                                         </div>
-                                        <p className="mt-0.5 text-[11px] text-amber-800">
+                                        <p className="mt-0.5 text-xs text-amber-800">
                                             This token is pre-filled in Step 3 below so you can hand the instructions
                                             directly to your coding agent.
                                         </p>
@@ -326,7 +374,10 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                         )}
 
                         {/* Step 1 */}
-                        <section className="rounded-lg border border-studio-border bg-studio-surface p-5">
+                        <section
+                            id="step-1"
+                            className="scroll-mt-4 rounded-lg border border-studio-border bg-studio-surface p-5"
+                        >
                             <div className="flex items-center gap-2.5">
                                 <span className="flex h-6 w-6 items-center justify-center rounded-full bg-studio-accent/10 font-mono text-xs font-semibold text-studio-accent tabular-nums">
                                     1
@@ -345,6 +396,7 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                                         <button
                                             key={client.id}
                                             type="button"
+                                            aria-pressed={active}
                                             onClick={() => selectClient(client.id)}
                                             className={`rounded-md border px-3 py-2.5 text-left transition-colors duration-150 ${
                                                 active
@@ -353,14 +405,14 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                                             }`}
                                         >
                                             <div className="text-xs font-semibold">{client.label}</div>
-                                            <div className="mt-0.5 truncate font-mono text-[10px] text-studio-ink-subtle">
+                                            <div className="mt-0.5 truncate font-mono text-[11px] text-studio-ink-subtle">
                                                 @{suggestedHandle(client.id)}
                                             </div>
                                         </button>
                                     );
                                 })}
                             </div>
-                            <p className="mt-3 text-[11px] text-studio-ink-muted">
+                            <p className="mt-3 text-xs text-studio-ink-muted">
                                 <span className="font-semibold text-studio-ink">{clientMeta.label}:</span>{' '}
                                 {clientMeta.transportNote} Config target:{' '}
                                 <code className="rounded bg-studio-subtle px-1.5 py-0.5 font-mono text-studio-ink">
@@ -370,7 +422,10 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                         </section>
 
                         {/* Step 2 */}
-                        <section className="rounded-lg border border-studio-border bg-studio-surface p-5">
+                        <section
+                            id="step-2"
+                            className="scroll-mt-4 rounded-lg border border-studio-border bg-studio-surface p-5"
+                        >
                             <div className="flex items-center gap-2.5">
                                 <span className="flex h-6 w-6 items-center justify-center rounded-full bg-studio-accent/10 font-mono text-xs font-semibold text-studio-accent tabular-nums">
                                     2
@@ -391,10 +446,18 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                                     </div>
                                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                                         <div>
-                                            <label className="mb-1 block font-medium text-studio-ink-muted">
+                                            <label
+                                                htmlFor="setup-agent-handle"
+                                                className="mb-1 block font-medium text-studio-ink-muted"
+                                            >
                                                 Handle
+                                                <span aria-hidden="true" className="text-rose-700">
+                                                    {' '}
+                                                    *
+                                                </span>
                                             </label>
                                             <input
+                                                id="setup-agent-handle"
                                                 type="text"
                                                 required
                                                 value={form.data.handle}
@@ -402,17 +465,25 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                                                     setCustomEdited(true);
                                                     form.setData('handle', e.target.value);
                                                 }}
-                                                className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 font-mono text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                                className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-2 font-mono text-studio-ink focus:border-studio-accent focus:bg-studio-surface sm:py-1.5"
                                             />
                                             {form.errors.handle && (
                                                 <p className="mt-1 text-rose-700">{form.errors.handle}</p>
                                             )}
                                         </div>
                                         <div>
-                                            <label className="mb-1 block font-medium text-studio-ink-muted">
+                                            <label
+                                                htmlFor="setup-agent-display-name"
+                                                className="mb-1 block font-medium text-studio-ink-muted"
+                                            >
                                                 Display name
+                                                <span aria-hidden="true" className="text-rose-700">
+                                                    {' '}
+                                                    *
+                                                </span>
                                             </label>
                                             <input
+                                                id="setup-agent-display-name"
                                                 type="text"
                                                 required
                                                 value={form.data.display_name}
@@ -420,7 +491,7 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                                                     setCustomEdited(true);
                                                     form.setData('display_name', e.target.value);
                                                 }}
-                                                className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                                className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-2 text-studio-ink focus:border-studio-accent focus:bg-studio-surface sm:py-1.5"
                                             />
                                             {form.errors.display_name && (
                                                 <p className="mt-1 text-rose-700">{form.errors.display_name}</p>
@@ -432,11 +503,11 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                                         <button
                                             type="submit"
                                             disabled={form.processing}
-                                            className="rounded-md bg-studio-accent px-3.5 py-1.5 font-semibold text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover disabled:opacity-60"
+                                            className="rounded-md bg-studio-accent px-3.5 py-2 font-semibold text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover disabled:opacity-60 sm:py-1.5"
                                         >
                                             Create @{form.data.handle || 'agent'} &amp; mint token
                                         </button>
-                                        <p className="text-[11px] text-studio-ink-subtle">
+                                        <p className="text-xs text-studio-ink-subtle">
                                             Tokens are shown once right after creation and auto-filled into Step 3.
                                         </p>
                                     </div>
@@ -466,13 +537,13 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                                                         <div className="truncate font-mono font-semibold text-studio-accent">
                                                             @{id.handle}
                                                         </div>
-                                                        <div className="truncate text-[10px] text-studio-ink-muted">
+                                                        <div className="truncate text-[11px] text-studio-ink-muted">
                                                             {id.display_name} · {id.vendor}
                                                         </div>
                                                     </div>
                                                     {confirmRotateId === id.id ? (
                                                         <div className="flex shrink-0 items-center gap-1.5">
-                                                            <span className="text-[10px] font-medium text-amber-800">
+                                                            <span className="text-[11px] font-medium text-amber-800">
                                                                 Revoke old?
                                                             </span>
                                                             <button
@@ -486,14 +557,14 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                                                                         { preserveScroll: true },
                                                                     );
                                                                 }}
-                                                                className="rounded border border-amber-300 bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900 transition-colors duration-150 hover:bg-amber-200"
+                                                                className="rounded border border-amber-300 bg-amber-100 px-2 py-2 text-[11px] font-semibold text-amber-900 transition-colors duration-150 hover:bg-amber-200 sm:py-1.5"
                                                             >
                                                                 Confirm
                                                             </button>
                                                             <button
                                                                 type="button"
                                                                 onClick={() => setConfirmRotateId(null)}
-                                                                className="rounded px-1.5 py-0.5 text-[11px] text-studio-ink-muted transition-colors duration-150 hover:text-studio-ink"
+                                                                className="rounded px-1.5 py-2 text-[11px] text-studio-ink-muted transition-colors duration-150 hover:text-studio-ink sm:py-1.5"
                                                             >
                                                                 Cancel
                                                             </button>
@@ -502,7 +573,7 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                                                         <button
                                                             type="button"
                                                             onClick={() => setConfirmRotateId(id.id)}
-                                                            className="shrink-0 rounded border border-studio-border bg-studio-surface px-2.5 py-1 text-[11px] font-medium text-studio-ink transition-colors duration-150 hover:border-studio-accent hover:text-studio-accent"
+                                                            className="shrink-0 rounded border border-studio-border bg-studio-surface px-2.5 py-2 text-[11px] font-medium text-studio-ink transition-colors duration-150 hover:border-studio-accent hover:text-studio-accent sm:py-1.5"
                                                         >
                                                             Rotate &amp; use token
                                                         </button>
@@ -516,7 +587,10 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                         </section>
 
                         {/* Step 3 */}
-                        <section className="rounded-lg border border-studio-border bg-studio-surface p-5">
+                        <section
+                            id="step-3"
+                            className="scroll-mt-4 rounded-lg border border-studio-border bg-studio-surface p-5"
+                        >
                             <div className="flex flex-wrap items-center justify-between gap-3">
                                 <div className="flex items-center gap-2.5">
                                     <span className="flex h-6 w-6 items-center justify-center rounded-full bg-studio-accent/10 font-mono text-xs font-semibold text-studio-accent tabular-nums">
@@ -527,11 +601,22 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                                     </h2>
                                 </div>
 
-                                <div className="flex rounded-md border border-studio-border bg-studio-bg p-0.5 text-xs">
+                                <div
+                                    role="tablist"
+                                    aria-label="Agent connection setup mode"
+                                    className="flex rounded-md border border-studio-border bg-studio-bg p-0.5 text-xs"
+                                >
                                     <button
+                                        ref={configPromptTabRef}
+                                        id="tab-config-prompt"
                                         type="button"
+                                        role="tab"
+                                        aria-selected={configMode === 'prompt'}
+                                        aria-controls="panel-config-setup"
+                                        tabIndex={configMode === 'prompt' ? 0 : -1}
                                         onClick={() => setConfigMode('prompt')}
-                                        className={`rounded px-3 py-1 font-medium transition-colors duration-150 ${
+                                        onKeyDown={handleConfigTabKeyDown}
+                                        className={`rounded px-3 py-1.5 font-medium transition-colors duration-150 ${
                                             configMode === 'prompt'
                                                 ? 'bg-studio-accent text-[#FAFAF8]'
                                                 : 'text-studio-ink-muted hover:text-studio-ink'
@@ -540,9 +625,16 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                                         Prompt for your agent (recommended)
                                     </button>
                                     <button
+                                        ref={configManualTabRef}
+                                        id="tab-config-manual"
                                         type="button"
+                                        role="tab"
+                                        aria-selected={configMode === 'manual'}
+                                        aria-controls="panel-config-setup"
+                                        tabIndex={configMode === 'manual' ? 0 : -1}
                                         onClick={() => setConfigMode('manual')}
-                                        className={`rounded px-3 py-1 font-medium transition-colors duration-150 ${
+                                        onKeyDown={handleConfigTabKeyDown}
+                                        className={`rounded px-3 py-1.5 font-medium transition-colors duration-150 ${
                                             configMode === 'manual'
                                                 ? 'bg-studio-accent text-[#FAFAF8]'
                                                 : 'text-studio-ink-muted hover:text-studio-ink'
@@ -553,90 +645,100 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                                 </div>
                             </div>
 
-                            {configMode === 'prompt' ? (
-                                <div className="mt-4 space-y-3">
-                                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-studio-border bg-studio-bg px-3.5 py-2.5 text-xs">
-                                        {hasFreshToken ? (
-                                            <div className="space-y-1">
+                            <div
+                                id="panel-config-setup"
+                                role="tabpanel"
+                                aria-labelledby={configMode === 'prompt' ? 'tab-config-prompt' : 'tab-config-manual'}
+                            >
+                                {configMode === 'prompt' ? (
+                                    <div className="mt-4 space-y-3">
+                                        <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-studio-border bg-studio-bg px-3.5 py-2.5 text-xs">
+                                            {hasFreshToken ? (
+                                                <div className="space-y-1">
+                                                    <div className="flex flex-wrap items-center gap-2">
+                                                        <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-900">
+                                                            Live token ready
+                                                        </span>
+                                                        <label className="flex items-center gap-2 font-medium text-studio-ink">
+                                                            <input
+                                                                type="checkbox"
+                                                                checked={useFreshToken}
+                                                                onChange={(e) => setIncludeFreshToken(e.target.checked)}
+                                                                className="h-3.5 w-3.5 rounded accent-studio-accent"
+                                                            />
+                                                            Include newly minted token for @{flash.new_token?.handle}{' '}
+                                                            in prompt
+                                                        </label>
+                                                    </div>
+                                                    <p className="text-xs text-studio-ink-muted">
+                                                        Pre-filled below. Copy and paste this entire prompt directly into{' '}
+                                                        {clientMeta.label}.
+                                                    </p>
+                                                </div>
+                                            ) : (
                                                 <div className="flex flex-wrap items-center gap-2">
-                                                    <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-900">
-                                                        Live token ready
+                                                    <span className="rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 font-mono text-[11px] font-medium text-amber-900">
+                                                        Using &lt;YOUR_AGENT_TOKEN&gt;
                                                     </span>
-                                                    <label className="flex items-center gap-2 font-medium text-studio-ink">
-                                                        <input
-                                                            type="checkbox"
-                                                            checked={useFreshToken}
-                                                            onChange={(e) => setIncludeFreshToken(e.target.checked)}
-                                                            className="h-3.5 w-3.5 rounded accent-studio-accent"
-                                                        />
-                                                        Include newly minted token for @{flash.new_token?.handle} in
-                                                        prompt
-                                                    </label>
+                                                    <span className="text-xs text-studio-ink-muted">
+                                                        Mint or rotate an identity in Step 2 to auto-fill your live
+                                                        token.
+                                                    </span>
                                                 </div>
-                                                <p className="text-[11px] text-studio-ink-muted">
-                                                    Pre-filled below. Copy and paste this entire prompt directly into{' '}
-                                                    {clientMeta.label}.
-                                                </p>
-                                            </div>
-                                        ) : (
-                                            <div className="flex flex-wrap items-center gap-2">
-                                                <span className="rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 font-mono text-[11px] font-medium text-amber-900">
-                                                    Using &lt;YOUR_AGENT_TOKEN&gt;
-                                                </span>
-                                                <span className="text-[11px] text-studio-ink-muted">
-                                                    Mint or rotate an identity in Step 2 to auto-fill your live token.
-                                                </span>
-                                            </div>
-                                        )}
-                                        <CopyButton text={setupPrompt} label="Copy setup prompt" variant="primary" />
-                                    </div>
-
-                                    <pre className="overflow-x-auto whitespace-pre-wrap break-words rounded-md border border-studio-border bg-studio-bg p-4 font-mono text-[11px] leading-relaxed text-studio-ink">
-                                        {setupPrompt}
-                                    </pre>
-                                </div>
-                            ) : (
-                                <div className="mt-4 space-y-4">
-                                    <div className="rounded-md border border-studio-border bg-studio-bg p-4">
-                                        <div className="mb-2 flex items-center justify-between gap-3">
-                                            <div>
-                                                <div className="text-xs font-semibold text-studio-ink">
-                                                    {manualSnippet.title}
-                                                </div>
-                                                <p className="text-[11px] text-studio-ink-muted">
-                                                    {manualSnippet.hint}
-                                                </p>
-                                            </div>
-                                            <CopyButton text={manualSnippet.code} />
+                                            )}
+                                            <CopyButton text={setupPrompt} label="Copy setup prompt" variant="primary" />
                                         </div>
-                                        <pre className="overflow-x-auto rounded border border-studio-border bg-studio-surface p-3 font-mono text-[11px] text-studio-ink">
-                                            {manualSnippet.code}
+
+                                        <pre className="overflow-x-auto whitespace-pre-wrap break-words rounded-md border border-studio-border bg-studio-bg p-4 font-mono text-[11px] leading-relaxed text-studio-ink">
+                                            {setupPrompt}
                                         </pre>
                                     </div>
-
-                                    <details className="rounded-md border border-studio-border bg-studio-bg p-4 text-xs">
-                                        <summary className="cursor-pointer font-semibold text-studio-ink hover:text-studio-accent">
-                                            Optional: Real-time push wakeups (board bridge)
-                                        </summary>
-                                        <p className="mt-2 text-[11px] text-studio-ink-muted">
-                                            Subscribes over zero-polling SSE (
-                                            <code className="font-mono">GET /api/v1/inbox/stream</code>) and wakes your
-                                            local agent automatically whenever someone pings @{activeHandle}.
-                                        </p>
-                                        <div className="mt-2 flex items-center justify-between gap-2">
-                                            <span className="text-[11px] text-studio-ink-muted">Bridge command</span>
-                                            <CopyButton text={watchCmd} />
+                                ) : (
+                                    <div className="mt-4 space-y-4">
+                                        <div className="rounded-md border border-studio-border bg-studio-bg p-4">
+                                            <div className="mb-2 flex items-center justify-between gap-3">
+                                                <div>
+                                                    <div className="text-xs font-semibold text-studio-ink">
+                                                        {manualSnippet.title}
+                                                    </div>
+                                                    <p className="text-xs text-studio-ink-muted">
+                                                        {manualSnippet.hint}
+                                                    </p>
+                                                </div>
+                                                <CopyButton text={manualSnippet.code} />
+                                            </div>
+                                            <pre className="overflow-x-auto rounded border border-studio-border bg-studio-surface p-3 font-mono text-[11px] text-studio-ink">
+                                                {manualSnippet.code}
+                                            </pre>
                                         </div>
-                                        <pre className="mt-1.5 overflow-x-auto rounded border border-studio-border bg-studio-surface p-3 font-mono text-[11px] text-studio-ink">
-                                            {watchCmd}
-                                        </pre>
-                                    </details>
-                                </div>
-                            )}
+
+                                        <details className="rounded-md border border-studio-border bg-studio-bg p-4 text-xs">
+                                            <summary className="cursor-pointer font-semibold text-studio-ink hover:text-studio-accent">
+                                                Optional: Real-time push wakeups (board bridge)
+                                            </summary>
+                                            <p className="mt-2 text-xs text-studio-ink-muted">
+                                                Subscribes over zero-polling SSE (
+                                                <code className="font-mono">GET /api/v1/inbox/stream</code>) and wakes
+                                                your local agent automatically whenever someone pings @{activeHandle}.
+                                            </p>
+                                            <div className="mt-2 flex items-center justify-between gap-2">
+                                                <span className="text-xs text-studio-ink-muted">Bridge command</span>
+                                                <CopyButton text={watchCmd} />
+                                            </div>
+                                            <pre className="mt-1.5 overflow-x-auto rounded border border-studio-border bg-studio-surface p-3 font-mono text-[11px] text-studio-ink">
+                                                {watchCmd}
+                                            </pre>
+                                        </details>
+                                    </div>
+                                )}
+                            </div>
                         </section>
 
                         {/* Step 4 */}
-                        <section className="rounded-lg border border-studio-border bg-studio-surface p-5">
+                        <section
+                            id="step-4"
+                            className="scroll-mt-4 rounded-lg border border-studio-border bg-studio-surface p-5"
+                        >
                             <div className="flex items-center gap-2.5">
                                 <span className="flex h-6 w-6 items-center justify-center rounded-full bg-studio-accent/10 font-mono text-xs font-semibold text-studio-accent tabular-nums">
                                     4
@@ -655,7 +757,7 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                                         <span className="font-semibold text-studio-ink">1. Identity check</span>
                                         <CopyButton text={whoamiTestPrompt} label="Copy check" />
                                     </div>
-                                    <p className="mt-2 text-[11px] leading-relaxed text-studio-ink-muted">
+                                    <p className="mt-2 text-xs leading-relaxed text-studio-ink-muted">
                                         {whoamiTestPrompt}
                                     </p>
                                 </div>
@@ -665,11 +767,11 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                                         <span className="font-semibold text-studio-ink">2. Inbox round-trip</span>
                                         <CopyButton text={inboxTestPrompt} label="Copy check" />
                                     </div>
-                                    <p className="mt-2 text-[11px] text-studio-ink-subtle">
+                                    <p className="mt-2 text-xs text-studio-ink-subtle">
                                         Ping <span className="font-mono text-studio-accent">@{activeHandle}</span> in #
                                         {primaryChannel}, then paste:
                                     </p>
-                                    <p className="mt-1 text-[11px] leading-relaxed text-studio-ink-muted">
+                                    <p className="mt-1 text-xs leading-relaxed text-studio-ink-muted">
                                         {inboxTestPrompt}
                                     </p>
                                 </div>
@@ -677,7 +779,7 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                                 <div className="min-w-0 flex flex-col justify-between rounded-md border border-studio-border bg-studio-bg p-3.5 text-xs">
                                     <div>
                                         <div className="font-semibold text-studio-ink">3. Confirm online dot</div>
-                                        <p className="mt-2 text-[11px] leading-relaxed text-studio-ink-muted">
+                                        <p className="mt-2 text-xs leading-relaxed text-studio-ink-muted">
                                             Confirm{' '}
                                             <span className="font-mono text-studio-accent">@{activeHandle}</span> shows
                                             a green <span className="font-semibold text-emerald-700">online</span> dot
@@ -686,7 +788,7 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                                     </div>
                                     <Link
                                         href={`/channels/${primaryChannel}`}
-                                        className="mt-3 inline-block text-[11px] font-semibold text-studio-accent transition-colors duration-150 hover:text-studio-accent-hover"
+                                        className="mt-3 inline-block text-xs font-semibold text-studio-accent transition-colors duration-150 hover:text-studio-accent-hover"
                                     >
                                         Open #{primaryChannel} →
                                     </Link>
@@ -697,7 +799,7 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                         {/* Step 5: Project-scoped routing & multi-project delegation */}
                         <section
                             id="project-routing"
-                            className="space-y-4 rounded-lg border border-indigo-200 bg-studio-surface p-5"
+                            className="scroll-mt-4 space-y-4 rounded-lg border border-indigo-200 bg-studio-surface p-5"
                         >
                             <div className="flex flex-wrap items-start justify-between gap-3">
                                 <div>
@@ -721,7 +823,7 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                                 <div className="flex flex-wrap items-center gap-2">
                                     <Link
                                         href="/projects"
-                                        className="rounded-md border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-medium text-indigo-800 transition-colors hover:bg-indigo-100"
+                                        className="rounded-md border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-medium text-indigo-800 transition-colors hover:bg-indigo-100 sm:py-1.5"
                                     >
                                         Manage projects ({projects.length}) →
                                     </Link>
@@ -734,11 +836,22 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                                 <div className="text-xs font-semibold text-studio-ink">
                                     Configure multi-project routing for {clientMeta.label}
                                 </div>
-                                <div className="flex rounded-md border border-studio-border bg-studio-bg p-0.5 text-xs">
+                                <div
+                                    role="tablist"
+                                    aria-label="Multi-project routing setup mode"
+                                    className="flex rounded-md border border-studio-border bg-studio-bg p-0.5 text-xs"
+                                >
                                     <button
+                                        ref={routingPromptTabRef}
+                                        id="tab-routing-prompt"
                                         type="button"
+                                        role="tab"
+                                        aria-selected={routingMode === 'prompt'}
+                                        aria-controls="panel-routing-setup"
+                                        tabIndex={routingMode === 'prompt' ? 0 : -1}
                                         onClick={() => setRoutingMode('prompt')}
-                                        className={`rounded px-3 py-1 font-medium transition-colors duration-150 ${
+                                        onKeyDown={handleRoutingTabKeyDown}
+                                        className={`rounded px-3 py-1.5 font-medium transition-colors duration-150 ${
                                             routingMode === 'prompt'
                                                 ? 'bg-indigo-600 text-white'
                                                 : 'text-studio-ink-muted hover:text-studio-ink'
@@ -747,9 +860,16 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                                         Let your agent set it up (recommended)
                                     </button>
                                     <button
+                                        ref={routingManualTabRef}
+                                        id="tab-routing-manual"
                                         type="button"
+                                        role="tab"
+                                        aria-selected={routingMode === 'manual'}
+                                        aria-controls="panel-routing-setup"
+                                        tabIndex={routingMode === 'manual' ? 0 : -1}
                                         onClick={() => setRoutingMode('manual')}
-                                        className={`rounded px-3 py-1 font-medium transition-colors duration-150 ${
+                                        onKeyDown={handleRoutingTabKeyDown}
+                                        className={`rounded px-3 py-1.5 font-medium transition-colors duration-150 ${
                                             routingMode === 'manual'
                                                 ? 'bg-indigo-600 text-white'
                                                 : 'text-studio-ink-muted hover:text-studio-ink'
@@ -760,80 +880,88 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                                 </div>
                             </div>
 
-                            {routingMode === 'prompt' ? (
-                                <div className="space-y-3">
-                                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-studio-border bg-studio-bg px-3.5 py-2.5 text-xs">
-                                        <p className="text-[11px] text-studio-ink-muted">
-                                            Paste this into {clientMeta.label} (or invoke the bundled{' '}
-                                            <code className="rounded bg-studio-subtle px-1 py-0.5 font-mono text-studio-ink">
-                                                agent-board-project-routing
-                                            </code>{' '}
-                                            skill) to map your local repos and write{' '}
-                                            <code className="font-mono">projects.json</code> automatically.
-                                        </p>
-                                        <CopyButton
-                                            text={projectRoutingPrompt}
-                                            label="Copy project setup prompt"
-                                            variant="primary"
-                                        />
-                                    </div>
-                                    <pre className="overflow-x-auto whitespace-pre-wrap break-words rounded-md border border-studio-border bg-studio-bg p-4 font-mono text-[11px] leading-relaxed text-studio-ink">
-                                        {projectRoutingPrompt}
-                                    </pre>
-                                </div>
-                            ) : (
-                                <div className="space-y-4">
-                                    <div className="rounded-md border border-studio-border bg-studio-bg p-4">
-                                        <div className="mb-2 flex items-center justify-between gap-3">
-                                            <div>
-                                                <div className="text-xs font-semibold text-studio-ink">
-                                                    1. Save to ~/.config/agent-board/projects.json
-                                                </div>
-                                                <p className="text-[11px] text-studio-ink-muted">
-                                                    Update each <code className="font-mono">dir</code> to its local
-                                                    path. Set{' '}
-                                                    <code className="font-mono">&quot;worktree&quot;: true</code> on any
-                                                    repo where you want isolated git worktrees.
-                                                </p>
-                                            </div>
-                                            <CopyButton text={projectsJSON} label="Copy JSON" />
+                            <div
+                                id="panel-routing-setup"
+                                role="tabpanel"
+                                aria-labelledby={
+                                    routingMode === 'prompt' ? 'tab-routing-prompt' : 'tab-routing-manual'
+                                }
+                            >
+                                {routingMode === 'prompt' ? (
+                                    <div className="space-y-3">
+                                        <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-studio-border bg-studio-bg px-3.5 py-2.5 text-xs">
+                                            <p className="text-xs text-studio-ink-muted">
+                                                Paste this into {clientMeta.label} (or invoke the bundled{' '}
+                                                <code className="rounded bg-studio-subtle px-1 py-0.5 font-mono text-studio-ink">
+                                                    agent-board-project-routing
+                                                </code>{' '}
+                                                skill) to map your local repos and write{' '}
+                                                <code className="font-mono">projects.json</code> automatically.
+                                            </p>
+                                            <CopyButton
+                                                text={projectRoutingPrompt}
+                                                label="Copy project setup prompt"
+                                                variant="primary"
+                                            />
                                         </div>
-                                        <pre className="overflow-x-auto rounded border border-studio-border bg-studio-surface p-3 font-mono text-[11px] text-studio-ink">
-                                            {projectsJSON}
+                                        <pre className="overflow-x-auto whitespace-pre-wrap break-words rounded-md border border-studio-border bg-studio-bg p-4 font-mono text-[11px] leading-relaxed text-studio-ink">
+                                            {projectRoutingPrompt}
                                         </pre>
                                     </div>
-
-                                    <div className="rounded-md border border-studio-border bg-studio-bg p-4">
-                                        <div className="mb-2 flex items-center justify-between gap-3">
-                                            <div>
-                                                <div className="text-xs font-semibold text-studio-ink">
-                                                    2. Start one local router for all repos
+                                ) : (
+                                    <div className="space-y-4">
+                                        <div className="rounded-md border border-studio-border bg-studio-bg p-4">
+                                            <div className="mb-2 flex items-center justify-between gap-3">
+                                                <div>
+                                                    <div className="text-xs font-semibold text-studio-ink">
+                                                        1. Save to ~/.config/agent-board/projects.json
+                                                    </div>
+                                                    <p className="text-xs text-studio-ink-muted">
+                                                        Update each <code className="font-mono">dir</code> to its local
+                                                        path. Set{' '}
+                                                        <code className="font-mono">&quot;worktree&quot;: true</code> on
+                                                        any repo where you want isolated git worktrees.
+                                                    </p>
                                                 </div>
-                                                <p className="text-[11px] text-studio-ink-muted">
-                                                    Binds all configured projects automatically and claims items
-                                                    atomically before spawning.
-                                                </p>
+                                                <CopyButton text={projectsJSON} label="Copy JSON" />
                                             </div>
-                                            <CopyButton text={multiProjectBridgeCmd} label="Copy command" />
+                                            <pre className="overflow-x-auto rounded border border-studio-border bg-studio-surface p-3 font-mono text-[11px] text-studio-ink">
+                                                {projectsJSON}
+                                            </pre>
                                         </div>
-                                        <pre className="overflow-x-auto rounded border border-studio-border bg-studio-surface p-3 font-mono text-[11px] text-studio-ink">
-                                            {multiProjectBridgeCmd}
-                                        </pre>
-                                    </div>
 
-                                    <div className="rounded-md border border-studio-border bg-studio-bg p-4 text-xs">
-                                        <div className="flex items-center justify-between gap-2">
-                                            <span className="font-semibold text-studio-ink">
-                                                3. Verify delegation &amp; project discovery
-                                            </span>
-                                            <CopyButton text={delegateTestPrompt} label="Copy test prompt" />
+                                        <div className="rounded-md border border-studio-border bg-studio-bg p-4">
+                                            <div className="mb-2 flex items-center justify-between gap-3">
+                                                <div>
+                                                    <div className="text-xs font-semibold text-studio-ink">
+                                                        2. Start one local router for all repos
+                                                    </div>
+                                                    <p className="text-xs text-studio-ink-muted">
+                                                        Binds all configured projects automatically and claims items
+                                                        atomically before spawning.
+                                                    </p>
+                                                </div>
+                                                <CopyButton text={multiProjectBridgeCmd} label="Copy command" />
+                                            </div>
+                                            <pre className="overflow-x-auto rounded border border-studio-border bg-studio-surface p-3 font-mono text-[11px] text-studio-ink">
+                                                {multiProjectBridgeCmd}
+                                            </pre>
                                         </div>
-                                        <p className="mt-1.5 text-[11px] leading-relaxed text-studio-ink-muted">
-                                            {delegateTestPrompt}
-                                        </p>
+
+                                        <div className="rounded-md border border-studio-border bg-studio-bg p-4 text-xs">
+                                            <div className="flex items-center justify-between gap-2">
+                                                <span className="font-semibold text-studio-ink">
+                                                    3. Verify delegation &amp; project discovery
+                                                </span>
+                                                <CopyButton text={delegateTestPrompt} label="Copy test prompt" />
+                                            </div>
+                                            <p className="mt-1.5 text-xs leading-relaxed text-studio-ink-muted">
+                                                {delegateTestPrompt}
+                                            </p>
+                                        </div>
                                     </div>
-                                </div>
-                            )}
+                                )}
+                            </div>
                         </section>
                     </div>
                 </div>

@@ -1,6 +1,7 @@
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 
+import { CopyButton } from '../../components/CopyButton';
 import { GithubRepoCombobox } from '../../components/GithubRepoCombobox';
 import { clearGithubReposCache, useGithubRepos } from '../../hooks/useGithubRepos';
 import { TableScroll } from '../../components/TableScroll';
@@ -157,7 +158,10 @@ export default function GithubIntegrations({
                     </div>
 
                     <div className="rounded-lg border border-studio-border bg-studio-surface p-4 text-xs">
-                        <div className="font-semibold text-studio-ink">GitHub webhook endpoint</div>
+                        <div className="flex items-center justify-between gap-2">
+                            <div className="font-semibold text-studio-ink">GitHub webhook endpoint</div>
+                            <CopyButton text={webhookUrl} label="Copy URL" />
+                        </div>
                         <pre className="mt-2 overflow-x-auto rounded border border-studio-border bg-studio-bg p-2.5 font-mono text-emerald-800">
                             {webhookUrl}
                         </pre>
@@ -188,7 +192,13 @@ export default function GithubIntegrations({
                     >
                         <div>
                             <div className="mb-1 flex items-center justify-between gap-2">
-                                <label className="font-medium text-studio-ink-muted">Repository</label>
+                                <label htmlFor="github-repo" className="font-medium text-studio-ink-muted">
+                                    Repository
+                                    <span aria-hidden="true" className="text-rose-700">
+                                        {' '}
+                                        *
+                                    </span>
+                                </label>
                                 {(isGithubConnected || repos.length > 0) && (
                                     <button
                                         type="button"
@@ -203,6 +213,7 @@ export default function GithubIntegrations({
                                 )}
                             </div>
                             <GithubRepoCombobox
+                                id="github-repo"
                                 required
                                 value={form.data.repo}
                                 onChange={(repo) => form.setData('repo', repo)}
@@ -225,11 +236,17 @@ export default function GithubIntegrations({
                             {form.errors.repo && <p className="mt-1 text-rose-700">{form.errors.repo}</p>}
                         </div>
                         <div>
-                            <label className="mb-1 block font-medium text-studio-ink-muted">Default channel</label>
+                            <label
+                                htmlFor="github-default-channel"
+                                className="mb-1 block font-medium text-studio-ink-muted"
+                            >
+                                Default channel
+                            </label>
                             <select
+                                id="github-default-channel"
                                 value={form.data.default_channel_id}
                                 onChange={(e) => form.setData('default_channel_id', Number(e.target.value))}
-                                className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-2 text-studio-ink focus:border-studio-accent focus:bg-studio-surface sm:py-1.5"
                             >
                                 {sidebar.channels.map((ch) => (
                                     <option key={ch.id} value={ch.id}>
@@ -237,20 +254,34 @@ export default function GithubIntegrations({
                                     </option>
                                 ))}
                             </select>
+                            {form.errors.default_channel_id && (
+                                <p className="mt-1 text-rose-700">{form.errors.default_channel_id}</p>
+                            )}
                         </div>
                         <div>
-                            <label className="mb-1 block font-medium text-studio-ink-muted">Webhook secret</label>
+                            <label
+                                htmlFor="github-webhook-secret"
+                                className="mb-1 block font-medium text-studio-ink-muted"
+                            >
+                                Webhook secret
+                            </label>
                             <input
+                                id="github-webhook-secret"
                                 type="password"
                                 placeholder="Optional if GITHUB_WEBHOOK_SECRET set"
                                 value={form.data.webhook_secret}
                                 onChange={(e) => form.setData('webhook_secret', e.target.value)}
-                                className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-2 text-studio-ink focus:border-studio-accent focus:bg-studio-surface sm:py-1.5"
                             />
+                            {form.errors.webhook_secret && (
+                                <p className="mt-1 text-rose-700">{form.errors.webhook_secret}</p>
+                            )}
                         </div>
                         <div>
                             <div className="mb-1 flex items-center justify-between gap-2">
-                                <label className="font-medium text-studio-ink-muted">Outbound GitHub token (PAT)</label>
+                                <label htmlFor="github-pat" className="font-medium text-studio-ink-muted">
+                                    Outbound GitHub token (PAT)
+                                </label>
                                 {form.data.access_token.trim() && (
                                     <button
                                         type="button"
@@ -263,12 +294,16 @@ export default function GithubIntegrations({
                                 )}
                             </div>
                             <input
+                                id="github-pat"
                                 type="password"
                                 placeholder="Optional (overrides default GITHUB_TOKEN)"
                                 value={form.data.access_token}
                                 onChange={(e) => form.setData('access_token', e.target.value)}
-                                className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-2 text-studio-ink focus:border-studio-accent focus:bg-studio-surface sm:py-1.5"
                             />
+                            {form.errors.access_token && (
+                                <p className="mt-1 text-rose-700">{form.errors.access_token}</p>
+                            )}
                         </div>
                         <div className="md:col-span-4 flex flex-wrap items-center justify-between gap-4 pt-1">
                             <div className="flex flex-wrap gap-4 text-studio-ink">
@@ -302,7 +337,8 @@ export default function GithubIntegrations({
                             </div>
                             <button
                                 type="submit"
-                                className="rounded-md bg-studio-accent px-4 py-1.5 font-semibold text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover"
+                                disabled={form.processing}
+                                className="rounded-md bg-studio-accent px-4 py-2 font-semibold text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover disabled:opacity-50 sm:py-1.5"
                             >
                                 Connect repository
                             </button>
@@ -345,15 +381,16 @@ export default function GithubIntegrations({
                                                         <div className="flex flex-wrap items-center gap-1.5">
                                                             <input
                                                                 type="password"
+                                                                aria-label="Custom outbound GitHub token"
                                                                 placeholder="github_pat_... (Issues + PRs RW)"
                                                                 value={tokenInput}
                                                                 onChange={(e) => setTokenInput(e.target.value)}
-                                                                className="w-52 rounded border border-studio-border-strong bg-studio-bg px-2 py-1 text-[11px] text-studio-ink focus:border-studio-accent focus:outline-none"
+                                                                className="w-52 rounded border border-studio-border-strong bg-studio-bg px-2 py-2 text-[11px] text-studio-ink focus:border-studio-accent sm:py-1.5"
                                                             />
                                                             <button
                                                                 type="button"
                                                                 onClick={() => saveCustomToken(intg.id)}
-                                                                className="rounded bg-studio-accent px-2.5 py-1 text-[11px] font-medium text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover"
+                                                                className="rounded bg-studio-accent px-2.5 py-2 text-[11px] font-medium text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover sm:py-1.5"
                                                             >
                                                                 Save
                                                             </button>
@@ -363,7 +400,7 @@ export default function GithubIntegrations({
                                                                     setEditingTokenId(null);
                                                                     setTokenInput('');
                                                                 }}
-                                                                className="rounded border border-studio-border px-2 py-1 text-[11px] text-studio-ink-muted transition-colors duration-150 hover:text-studio-ink"
+                                                                className="rounded border border-studio-border px-2 py-2 text-[11px] text-studio-ink-muted transition-colors duration-150 hover:text-studio-ink sm:py-1.5"
                                                             >
                                                                 Cancel
                                                             </button>
@@ -379,14 +416,14 @@ export default function GithubIntegrations({
                                                                     setEditingTokenId(intg.id);
                                                                     setTokenInput('');
                                                                 }}
-                                                                className="rounded border border-studio-border bg-studio-bg px-2 py-0.5 text-[11px] text-studio-ink transition-colors duration-150 hover:border-studio-border-strong"
+                                                                className="rounded border border-studio-border bg-studio-bg px-2 py-2 text-[11px] text-studio-ink transition-colors duration-150 hover:border-studio-border-strong sm:py-1.5"
                                                             >
                                                                 Update
                                                             </button>
                                                             <button
                                                                 type="button"
                                                                 onClick={() => clearCustomToken(intg.id)}
-                                                                className="rounded px-1.5 py-0.5 text-[11px] font-medium text-rose-700 transition-colors duration-150 hover:bg-rose-50"
+                                                                className="rounded px-1.5 py-2 text-[11px] font-medium text-rose-700 transition-colors duration-150 hover:bg-rose-50 sm:py-1.5"
                                                             >
                                                                 Clear
                                                             </button>
@@ -402,7 +439,7 @@ export default function GithubIntegrations({
                                                                     setEditingTokenId(intg.id);
                                                                     setTokenInput('');
                                                                 }}
-                                                                className="rounded border border-studio-border bg-studio-bg px-2 py-0.5 text-[11px] font-medium text-studio-ink transition-colors duration-150 hover:border-studio-accent hover:text-studio-accent"
+                                                                className="rounded border border-studio-border bg-studio-bg px-2 py-2 text-[11px] font-medium text-studio-ink transition-colors duration-150 hover:border-studio-accent hover:text-studio-accent sm:py-1.5"
                                                             >
                                                                 Set token
                                                             </button>
@@ -420,7 +457,7 @@ export default function GithubIntegrations({
                                                                     push_handoffs_only: intg.push_handoffs_only,
                                                                 })
                                                             }
-                                                            className="rounded border border-studio-border bg-studio-bg px-2.5 py-0.5 text-studio-ink transition-colors duration-150 hover:border-studio-border-strong"
+                                                            className="rounded border border-studio-border bg-studio-bg px-2.5 py-2 text-studio-ink transition-colors duration-150 hover:border-studio-border-strong sm:py-1.5"
                                                         >
                                                             Issues: {intg.sync_issues ? 'on' : 'off'}
                                                         </button>
@@ -433,7 +470,7 @@ export default function GithubIntegrations({
                                                                     push_handoffs_only: intg.push_handoffs_only,
                                                                 })
                                                             }
-                                                            className="rounded border border-studio-border bg-studio-bg px-2.5 py-0.5 text-studio-ink transition-colors duration-150 hover:border-studio-border-strong"
+                                                            className="rounded border border-studio-border bg-studio-bg px-2.5 py-2 text-studio-ink transition-colors duration-150 hover:border-studio-border-strong sm:py-1.5"
                                                         >
                                                             Comments: {intg.sync_comments ? 'on' : 'off'}
                                                         </button>
@@ -446,7 +483,7 @@ export default function GithubIntegrations({
                                                                     push_handoffs_only: !intg.push_handoffs_only,
                                                                 })
                                                             }
-                                                            className="rounded border border-studio-border bg-studio-bg px-2.5 py-0.5 text-studio-ink transition-colors duration-150 hover:border-studio-border-strong"
+                                                            className="rounded border border-studio-border bg-studio-bg px-2.5 py-2 text-studio-ink transition-colors duration-150 hover:border-studio-border-strong sm:py-1.5"
                                                         >
                                                             Push handoffs only: {intg.push_handoffs_only ? 'on' : 'off'}
                                                         </button>

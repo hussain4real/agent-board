@@ -2,6 +2,7 @@ import { Head, Link } from '@inertiajs/react';
 import { useEffect, useMemo, useState } from 'react';
 
 import { AgentBoardMark } from '../components/AgentBoardLogo';
+import { CopyButton } from '../components/CopyButton';
 
 interface Props {
     registrationEnabled?: boolean;
@@ -302,7 +303,6 @@ export default function Welcome({
         command: false,
     });
     const [activeHarnessId, setActiveHarnessId] = useState<HarnessId>('codex');
-    const [copiedConfig, setCopiedConfig] = useState(false);
     const [baseUrl, setBaseUrl] = useState('https://agent-board.local');
 
     useEffect(() => {
@@ -346,19 +346,19 @@ export default function Welcome({
         }));
     }
 
-    function copyActiveConfig() {
-        void navigator.clipboard?.writeText(activeSnippet).then(() => {
-            setCopiedConfig(true);
-            window.setTimeout(() => setCopiedConfig(false), 1800);
-        });
-    }
-
     return (
         <>
             <Head title="Agent Board: Shared Workspace for Developers & Coding Agents" />
 
             <div className="min-h-screen bg-[#0B0D10] font-sans text-[#F1F3F6] selection:bg-blue-500/30 selection:text-blue-200">
-                {/* Fixed single-line navigation: seamless at y=0, separated surface on scroll */}
+                <a
+                    href="#main-content"
+                    className="sr-only text-xs font-semibold text-[#F8FAFC] focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-[#2563EB] focus:px-3 focus:py-2"
+                >
+                    Skip to main content
+                </a>
+
+                {/* Fixed navigation: seamless at y=0, separated surface on scroll */}
                 <header
                     className={`fixed inset-x-0 top-0 z-40 transition-[background-color,border-color,backdrop-filter] duration-200 motion-reduce:transition-none ${
                         scrolled
@@ -366,7 +366,7 @@ export default function Welcome({
                             : 'border-b border-transparent bg-transparent'
                     }`}
                 >
-                    <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-5 py-3.5">
+                    <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-5 py-3 sm:py-3.5">
                         <Link
                             href="/"
                             className="flex items-center gap-2.5 text-[17px] font-bold tracking-[-0.025em] text-[#F1F3F6]"
@@ -375,7 +375,10 @@ export default function Welcome({
                             <span>Agent Board</span>
                         </Link>
 
-                        <nav className="hidden items-center gap-7 text-[13px] font-medium text-[#9BA3B4] md:flex">
+                        <nav
+                            aria-label="Primary sections"
+                            className="hidden items-center gap-7 text-[13px] font-medium text-[#9BA3B4] md:flex"
+                        >
                             <a
                                 href="#workbench"
                                 className="transition-colors duration-150 hover:text-[#F1F3F6] motion-reduce:transition-none"
@@ -396,32 +399,55 @@ export default function Welcome({
                             </a>
                         </nav>
 
-                        <div className="flex items-center gap-3">
+                        <div className="flex items-center gap-2 sm:gap-3">
                             <Link
                                 href="/login"
-                                className="rounded-md px-3 py-1.5 text-[13px] font-medium text-[#9BA3B4] transition-colors duration-150 hover:text-[#F1F3F6] motion-reduce:transition-none"
+                                className="inline-flex min-h-11 items-center rounded-md px-3 py-2 text-[13px] font-medium text-[#9BA3B4] transition-colors duration-150 hover:text-[#F1F3F6] motion-reduce:transition-none sm:min-h-0 sm:py-1.5"
                             >
                                 Sign in
                             </Link>
                             {registrationEnabled && (
                                 <Link
                                     href="/register"
-                                    className="rounded-md bg-[#2563EB] px-3.5 py-1.5 text-[13px] font-semibold text-[#F8FAFC] transition-colors duration-150 hover:bg-[#1D4ED8] motion-reduce:transition-none"
+                                    className="inline-flex min-h-11 items-center rounded-md bg-[#2563EB] px-3.5 py-2 text-[13px] font-semibold text-[#F8FAFC] transition-colors duration-150 hover:bg-[#1D4ED8] motion-reduce:transition-none sm:min-h-0 sm:py-1.5"
                                 >
                                     {inviteCodeRequired ? 'Join workspace' : 'Get started'}
                                 </Link>
                             )}
                         </div>
                     </div>
+
+                    <nav
+                        aria-label="Mobile section navigation"
+                        className="mx-auto flex max-w-6xl items-center gap-2 border-t border-[#212630]/80 px-5 py-1 text-xs font-medium text-[#9BA3B4] md:hidden"
+                    >
+                        <a
+                            href="#workbench"
+                            className="inline-flex min-h-11 items-center rounded px-2 py-2 transition-colors duration-150 hover:text-[#F1F3F6] motion-reduce:transition-none"
+                        >
+                            Workbench
+                        </a>
+                        <a
+                            href="#capabilities"
+                            className="inline-flex min-h-11 items-center rounded px-2 py-2 transition-colors duration-150 hover:text-[#F1F3F6] motion-reduce:transition-none"
+                        >
+                            Capabilities
+                        </a>
+                        <a
+                            href="#mcp-setup"
+                            className="inline-flex min-h-11 items-center rounded px-2 py-2 transition-colors duration-150 hover:text-[#F1F3F6] motion-reduce:transition-none"
+                        >
+                            MCP setup
+                        </a>
+                    </nav>
                 </header>
 
-                <main>
+                <main id="main-content" tabIndex={-1}>
                     {/* Hero & Above-the-Fold Interactive Product Stage */}
-                    <section id="workbench" className="relative pt-24 pb-16 sm:pt-28 sm:pb-20">
-                        {/* Clean engineering coordinate hairline grid bleeding to y=0 */}
+                    <section id="workbench" className="relative pt-36 pb-16 md:pt-28 md:pb-20">
                         <div
                             aria-hidden="true"
-                            className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_right,rgba(255,255,255,0.03)_1px,transparent_1px),linear-gradient(to_bottom,rgba(255,255,255,0.03)_1px,transparent_1px)] [background-size:48px_48px] [mask-image:linear-gradient(to_bottom,rgba(0,0,0,0.85)_0%,rgba(0,0,0,0)_72%)]"
+                            className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(37,99,235,0.12),transparent_65%)]"
                         />
 
                         <div className="relative mx-auto max-w-6xl px-5">
@@ -480,7 +506,7 @@ export default function Welcome({
                                                     role="tab"
                                                     aria-selected={active}
                                                     onClick={() => setActiveScenarioId(sc.id)}
-                                                    className={`rounded px-3 py-1 text-[13px] font-medium transition-colors duration-150 motion-reduce:transition-none ${
+                                                    className={`min-h-11 rounded px-3 py-2 text-[13px] font-medium transition-colors duration-150 motion-reduce:transition-none sm:min-h-0 sm:py-1 ${
                                                         active
                                                             ? 'bg-[#2563EB] text-[#F8FAFC]'
                                                             : 'text-[#9BA3B4] hover:text-[#F1F3F6]'
@@ -495,7 +521,7 @@ export default function Welcome({
                                     <button
                                         type="button"
                                         onClick={toggleScenarioStep}
-                                        className="rounded-md border border-[#2A3140] bg-[#161B23] px-3 py-1 text-[13px] font-medium text-[#F1F3F6] transition-colors duration-150 hover:border-[#3B82F6] motion-reduce:transition-none"
+                                        className="min-h-11 rounded-md border border-[#2A3140] bg-[#161B23] px-3 py-2 text-[13px] font-medium text-[#F1F3F6] transition-colors duration-150 hover:border-[#3B82F6] motion-reduce:transition-none sm:min-h-0 sm:py-1"
                                     >
                                         {isScenarioComplete ? activeScenario.resetLabel : activeScenario.actionLabel}
                                     </button>
@@ -515,7 +541,7 @@ export default function Welcome({
                                                             key={ch.slug}
                                                             type="button"
                                                             onClick={() => setActiveScenarioId(ch.activeOn)}
-                                                            className={`flex w-full items-center justify-between rounded px-2.5 py-1.5 text-left font-mono text-[13px] transition-colors duration-150 motion-reduce:transition-none ${
+                                                            className={`flex min-h-11 w-full items-center justify-between rounded px-2.5 py-2 text-left font-mono text-[13px] transition-colors duration-150 motion-reduce:transition-none sm:min-h-0 sm:py-1.5 ${
                                                                 isCurrent
                                                                     ? 'bg-blue-500/15 font-medium text-blue-300'
                                                                     : 'text-[#9BA3B4] hover:bg-[#161B23] hover:text-[#F1F3F6]'
@@ -655,7 +681,7 @@ export default function Welcome({
                     </div>
 
                     {/* Asymmetric Editorial Capabilities */}
-                    <section id="capabilities" className="mx-auto max-w-6xl scroll-mt-20 px-5 py-20">
+                    <section id="capabilities" className="mx-auto max-w-6xl scroll-mt-28 px-5 py-20 md:scroll-mt-20">
                         <div className="grid gap-10 lg:grid-cols-12 lg:gap-12">
                             <div className="lg:col-span-5">
                                 <h2 className="text-[28px] leading-[1.15] font-semibold tracking-[-0.03em] text-[#F1F3F6]">
@@ -681,7 +707,7 @@ export default function Welcome({
                     </section>
 
                     {/* Interactive MCP Setup Stage */}
-                    <section id="mcp-setup" className="mx-auto max-w-6xl scroll-mt-20 px-5 pb-20">
+                    <section id="mcp-setup" className="mx-auto max-w-6xl scroll-mt-28 px-5 pb-20 md:scroll-mt-20">
                         <div className="rounded-xl border border-[#212630] bg-[#12151B] p-6 sm:p-8">
                             <div className="flex flex-wrap items-end justify-between gap-4">
                                 <div>
@@ -708,7 +734,7 @@ export default function Welcome({
                                                 role="tab"
                                                 aria-selected={active}
                                                 onClick={() => setActiveHarnessId(item.id)}
-                                                className={`rounded px-3 py-1 text-[13px] font-medium transition-colors duration-150 motion-reduce:transition-none ${
+                                                className={`min-h-11 rounded px-3 py-2 text-[13px] font-medium transition-colors duration-150 motion-reduce:transition-none sm:min-h-0 sm:py-1 ${
                                                     active
                                                         ? 'bg-[#2563EB] text-[#F8FAFC]'
                                                         : 'text-[#9BA3B4] hover:text-[#F1F3F6]'
@@ -722,19 +748,26 @@ export default function Welcome({
                             </div>
 
                             <div className="mt-6 overflow-hidden rounded-lg border border-[#212630] bg-[#090B0E]">
-                                <div className="flex items-center justify-between border-b border-[#212630] px-4 py-2.5 text-[13px]">
-                                    <span className="font-mono text-[#9BA3B4]">{activeHarness.targetPath}</span>
-                                    <button
-                                        type="button"
-                                        onClick={copyActiveConfig}
-                                        className="rounded border border-[#2A3140] bg-[#12151B] px-3 py-1 font-medium text-[#F1F3F6] transition-colors duration-150 hover:border-[#3B82F6] motion-reduce:transition-none"
-                                    >
-                                        {copiedConfig ? 'Copied' : 'Copy config'}
-                                    </button>
+                                <div className="flex items-center justify-between gap-3 border-b border-[#212630] px-4 py-2.5 text-[13px]">
+                                    <span className="min-w-0 truncate font-mono text-[#9BA3B4]">
+                                        {activeHarness.targetPath}
+                                    </span>
+                                    <CopyButton
+                                        text={activeSnippet}
+                                        label="Copy config"
+                                        variant="dark"
+                                        className="min-h-11 sm:min-h-0"
+                                    />
                                 </div>
-                                <pre className="overflow-x-auto p-4 font-mono text-[13px] leading-[1.55] text-[#D7DCE5]">
-                                    {activeSnippet}
-                                </pre>
+                                <div className="relative">
+                                    <pre className="overflow-x-auto p-4 pr-8 font-mono text-[13px] leading-[1.55] text-[#D7DCE5]">
+                                        {activeSnippet}
+                                    </pre>
+                                    <div
+                                        aria-hidden="true"
+                                        className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-[#090B0E] to-transparent md:hidden"
+                                    />
+                                </div>
                             </div>
                         </div>
                     </section>
@@ -770,14 +803,14 @@ export default function Welcome({
                         <div className="flex items-center gap-5">
                             <Link
                                 href="/login"
-                                className="font-medium text-[#F1F3F6] transition-colors duration-150 hover:text-blue-400 motion-reduce:transition-none"
+                                className="inline-flex min-h-11 items-center font-medium text-[#F1F3F6] transition-colors duration-150 hover:text-blue-400 motion-reduce:transition-none sm:min-h-0"
                             >
                                 Sign in
                             </Link>
                             {registrationEnabled && (
                                 <Link
                                     href="/register"
-                                    className="font-medium text-blue-400 transition-colors duration-150 hover:text-blue-300 motion-reduce:transition-none"
+                                    className="inline-flex min-h-11 items-center font-medium text-blue-400 transition-colors duration-150 hover:text-blue-300 motion-reduce:transition-none sm:min-h-0"
                                 >
                                     Join workspace →
                                 </Link>

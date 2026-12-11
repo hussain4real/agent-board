@@ -1,6 +1,7 @@
 import { Head, Link, router, useForm, usePage, usePoll } from '@inertiajs/react';
-import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { FormEvent, KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 
+import { CopyButton } from '../../components/CopyButton';
 import { GithubRepoCombobox } from '../../components/GithubRepoCombobox';
 import { useGithubRepos } from '../../hooks/useGithubRepos';
 import { TableScroll } from '../../components/TableScroll';
@@ -30,36 +31,6 @@ const DELIVERY_BADGES: Record<DeliveryStatus, { label: string; className: string
         className: 'border-studio-border bg-studio-subtle text-studio-ink-muted',
     },
 };
-
-function CopyButton({
-    text,
-    label = 'Copy',
-    variant = 'secondary',
-}: {
-    text: string;
-    label?: string;
-    variant?: 'primary' | 'secondary';
-}) {
-    const [copied, setCopied] = useState(false);
-
-    function handleCopy() {
-        void navigator.clipboard?.writeText(text).then(() => {
-            setCopied(true);
-            setTimeout(() => setCopied(false), 1800);
-        });
-    }
-
-    const cls =
-        variant === 'primary'
-            ? 'shrink-0 rounded-md bg-indigo-600 px-3 py-1 text-xs font-semibold text-white transition-colors duration-150 hover:bg-indigo-700'
-            : 'shrink-0 rounded border border-studio-border-strong bg-studio-bg px-2.5 py-0.5 text-[11px] font-medium text-studio-ink transition-colors duration-150 hover:border-studio-accent hover:text-studio-accent';
-
-    return (
-        <button type="button" onClick={handleCopy} className={cls}>
-            {copied ? 'Copied!' : label}
-        </button>
-    );
-}
 
 export default function ProjectsIndex({ projects, allIdentities, deliveryStatuses, appUrl }: Props) {
     usePoll(6000);
@@ -97,6 +68,21 @@ export default function ProjectsIndex({ projects, allIdentities, deliveryStatuse
         ownedAgents[0] ? normalizeAgentVendor(ownedAgents[0].vendor) : 'codex',
     );
     const [routerTab, setRouterTab] = useState<'prompt' | 'manual'>('prompt');
+    const promptTabRef = useRef<HTMLButtonElement>(null);
+    const manualTabRef = useRef<HTMLButtonElement>(null);
+
+    function handleRouterTabKeyDown(e: KeyboardEvent<HTMLButtonElement>) {
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+            e.preventDefault();
+            const next = routerTab === 'prompt' ? 'manual' : 'prompt';
+            setRouterTab(next);
+            if (next === 'prompt') {
+                promptTabRef.current?.focus();
+            } else {
+                manualTabRef.current?.focus();
+            }
+        }
+    }
 
     const activeSetupAgent = ownedAgents.find((a) => a.id === setupAgentId) ?? ownedAgents[0] ?? null;
     const effectiveSetupClient: AgentClientId = activeSetupAgent
@@ -184,7 +170,7 @@ export default function ProjectsIndex({ projects, allIdentities, deliveryStatuse
                         </div>
                         <Link
                             href="/setup#project-routing"
-                            className="shrink-0 rounded-md border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-medium text-indigo-800 transition-colors hover:bg-indigo-100"
+                            className="shrink-0 rounded-md border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-medium text-indigo-800 transition-colors hover:bg-indigo-100 sm:py-1.5"
                         >
                             Visual setup guide →
                         </Link>
@@ -198,29 +184,43 @@ export default function ProjectsIndex({ projects, allIdentities, deliveryStatuse
                             <h2 className="text-sm font-semibold text-studio-ink">Register project</h2>
                             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                                 <div>
-                                    <label className="mb-1 block font-medium text-studio-ink-muted">Name</label>
+                                    <label
+                                        htmlFor="project-name"
+                                        className="mb-1 block font-medium text-studio-ink-muted"
+                                    >
+                                        Name
+                                        <span aria-hidden="true" className="text-rose-700">
+                                            {' '}
+                                            *
+                                        </span>
+                                    </label>
                                     <input
+                                        id="project-name"
                                         type="text"
                                         required
                                         placeholder="Billing API"
                                         value={createForm.data.name}
                                         onChange={(e) => createForm.setData('name', e.target.value)}
-                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-2 text-studio-ink focus:border-studio-accent focus:bg-studio-surface sm:py-1.5"
                                     />
                                     {createForm.errors.name && (
                                         <p className="mt-1 text-rose-700">{createForm.errors.name}</p>
                                     )}
                                 </div>
                                 <div>
-                                    <label className="mb-1 block font-medium text-studio-ink-muted">
+                                    <label
+                                        htmlFor="project-slug"
+                                        className="mb-1 block font-medium text-studio-ink-muted"
+                                    >
                                         Slug (optional)
                                     </label>
                                     <input
+                                        id="project-slug"
                                         type="text"
                                         placeholder="billing-api"
                                         value={createForm.data.slug}
                                         onChange={(e) => createForm.setData('slug', e.target.value)}
-                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 font-mono text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-2 font-mono text-studio-ink focus:border-studio-accent focus:bg-studio-surface sm:py-1.5"
                                     />
                                     {createForm.errors.slug && (
                                         <p className="mt-1 text-rose-700">{createForm.errors.slug}</p>
@@ -230,10 +230,14 @@ export default function ProjectsIndex({ projects, allIdentities, deliveryStatuse
 
                             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                                 <div>
-                                    <label className="mb-1 block font-medium text-studio-ink-muted">
+                                    <label
+                                        htmlFor="project-github-repo"
+                                        className="mb-1 block font-medium text-studio-ink-muted"
+                                    >
                                         GitHub repo (optional)
                                     </label>
                                     <GithubRepoCombobox
+                                        id="project-github-repo"
                                         compact
                                         value={createForm.data.github_repo}
                                         onChange={(repo) => {
@@ -259,34 +263,44 @@ export default function ProjectsIndex({ projects, allIdentities, deliveryStatuse
                                     )}
                                 </div>
                                 <div>
-                                    <label className="mb-1 block font-medium text-studio-ink-muted">
+                                    <label
+                                        htmlFor="project-default-branch"
+                                        className="mb-1 block font-medium text-studio-ink-muted"
+                                    >
                                         Default branch
                                     </label>
                                     <input
+                                        id="project-default-branch"
                                         type="text"
                                         placeholder="main"
                                         value={createForm.data.default_branch}
                                         onChange={(e) => createForm.setData('default_branch', e.target.value)}
-                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 font-mono text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-2 font-mono text-studio-ink focus:border-studio-accent focus:bg-studio-surface sm:py-1.5"
                                     />
                                 </div>
                             </div>
 
                             <div>
-                                <label className="mb-1 block font-medium text-studio-ink-muted">Description</label>
+                                <label
+                                    htmlFor="project-description"
+                                    className="mb-1 block font-medium text-studio-ink-muted"
+                                >
+                                    Description
+                                </label>
                                 <input
+                                    id="project-description"
                                     type="text"
                                     placeholder="Short summary of what lives in this project..."
                                     value={createForm.data.description}
                                     onChange={(e) => createForm.setData('description', e.target.value)}
-                                    className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                    className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-2 text-studio-ink focus:border-studio-accent focus:bg-studio-surface sm:py-1.5"
                                 />
                             </div>
 
                             <button
                                 type="submit"
                                 disabled={createForm.processing}
-                                className="rounded-md bg-studio-accent px-4 py-1.5 font-semibold text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover disabled:opacity-50"
+                                className="rounded-md bg-studio-accent px-4 py-2 font-semibold text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover disabled:opacity-50 sm:py-1.5"
                             >
                                 Create project
                             </button>
@@ -303,11 +317,22 @@ export default function ProjectsIndex({ projects, allIdentities, deliveryStatuse
                                         <code className="font-mono">projects.json</code>, and bridge startup for you.
                                     </p>
                                 </div>
-                                <div className="flex rounded-md border border-studio-border bg-studio-bg p-0.5 text-[11px]">
+                                <div
+                                    role="tablist"
+                                    aria-label="Agent router setup mode"
+                                    className="flex rounded-md border border-studio-border bg-studio-bg p-0.5 text-[11px]"
+                                >
                                     <button
+                                        ref={promptTabRef}
+                                        id="tab-prompt"
                                         type="button"
+                                        role="tab"
+                                        aria-selected={routerTab === 'prompt'}
+                                        aria-controls="panel-router-setup"
+                                        tabIndex={routerTab === 'prompt' ? 0 : -1}
                                         onClick={() => setRouterTab('prompt')}
-                                        className={`rounded px-2.5 py-0.5 font-medium transition-colors ${
+                                        onKeyDown={handleRouterTabKeyDown}
+                                        className={`rounded px-3 py-1.5 font-medium transition-colors ${
                                             routerTab === 'prompt'
                                                 ? 'bg-indigo-600 text-white'
                                                 : 'text-studio-ink-muted hover:text-studio-ink'
@@ -316,9 +341,16 @@ export default function ProjectsIndex({ projects, allIdentities, deliveryStatuse
                                         Agent prompt
                                     </button>
                                     <button
+                                        ref={manualTabRef}
+                                        id="tab-manual"
                                         type="button"
+                                        role="tab"
+                                        aria-selected={routerTab === 'manual'}
+                                        aria-controls="panel-router-setup"
+                                        tabIndex={routerTab === 'manual' ? 0 : -1}
                                         onClick={() => setRouterTab('manual')}
-                                        className={`rounded px-2.5 py-0.5 font-medium transition-colors ${
+                                        onKeyDown={handleRouterTabKeyDown}
+                                        className={`rounded px-3 py-1.5 font-medium transition-colors ${
                                             routerTab === 'manual'
                                                 ? 'bg-indigo-600 text-white'
                                                 : 'text-studio-ink-muted hover:text-studio-ink'
@@ -332,11 +364,17 @@ export default function ProjectsIndex({ projects, allIdentities, deliveryStatuse
                             <div className="flex flex-wrap items-center justify-between gap-2">
                                 {ownedAgents.length > 0 ? (
                                     <div className="flex items-center gap-2">
-                                        <span className="font-medium text-studio-ink-muted">Target agent:</span>
+                                        <label
+                                            htmlFor="router-target-agent"
+                                            className="font-medium text-studio-ink-muted"
+                                        >
+                                            Target agent:
+                                        </label>
                                         <select
+                                            id="router-target-agent"
                                             value={activeSetupAgent?.id ?? 0}
                                             onChange={(e) => setSetupAgentId(Number(e.target.value))}
-                                            className="rounded border border-studio-border-strong bg-studio-bg px-2 py-1 font-mono text-xs text-studio-ink focus:border-studio-accent focus:outline-none"
+                                            className="rounded border border-studio-border-strong bg-studio-bg px-2 py-2 font-mono text-xs text-studio-ink focus:border-studio-accent sm:py-1.5"
                                         >
                                             {ownedAgents.map((ag) => (
                                                 <option key={ag.id} value={ag.id}>
@@ -347,11 +385,17 @@ export default function ProjectsIndex({ projects, allIdentities, deliveryStatuse
                                     </div>
                                 ) : (
                                     <div className="flex items-center gap-2">
-                                        <span className="font-medium text-studio-ink-muted">Agent client:</span>
+                                        <label
+                                            htmlFor="router-agent-client"
+                                            className="font-medium text-studio-ink-muted"
+                                        >
+                                            Agent client:
+                                        </label>
                                         <select
+                                            id="router-agent-client"
                                             value={setupClient}
                                             onChange={(e) => setSetupClient(e.target.value as AgentClientId)}
-                                            className="rounded border border-studio-border-strong bg-studio-bg px-2 py-1 text-xs text-studio-ink focus:border-studio-accent focus:outline-none"
+                                            className="rounded border border-studio-border-strong bg-studio-bg px-2 py-2 text-xs text-studio-ink focus:border-studio-accent sm:py-1.5"
                                         >
                                             {AGENT_CLIENTS.map((c) => (
                                                 <option key={c.id} value={c.id}>
@@ -372,23 +416,30 @@ export default function ProjectsIndex({ projects, allIdentities, deliveryStatuse
                                 )}
                             </div>
 
-                            {routerTab === 'prompt' ? (
-                                <pre className="max-h-52 overflow-auto whitespace-pre-wrap break-words rounded border border-studio-border bg-studio-bg p-2.5 font-mono text-[11px] leading-relaxed text-studio-ink">
-                                    {agentSetupPrompt}
-                                </pre>
-                            ) : (
-                                <>
-                                    <pre className="max-h-44 overflow-auto rounded border border-studio-border bg-studio-bg p-2.5 font-mono text-[11px] text-studio-ink">
-                                        {projectsConfigJSON}
+                            <div
+                                id="panel-router-setup"
+                                role="tabpanel"
+                                aria-labelledby={routerTab === 'prompt' ? 'tab-prompt' : 'tab-manual'}
+                                className="space-y-3"
+                            >
+                                {routerTab === 'prompt' ? (
+                                    <pre className="max-h-52 overflow-auto whitespace-pre-wrap break-words rounded border border-studio-border bg-studio-bg p-2.5 font-mono text-[11px] leading-relaxed text-studio-ink">
+                                        {agentSetupPrompt}
                                     </pre>
-                                    <div className="flex items-center justify-between gap-2 rounded border border-studio-border bg-studio-bg px-2.5 py-1.5">
-                                        <code className="truncate font-mono text-[11px] text-studio-ink">
-                                            {bridgeCommand}
-                                        </code>
-                                        <CopyButton text={bridgeCommand} label="Copy cmd" />
-                                    </div>
-                                </>
-                            )}
+                                ) : (
+                                    <>
+                                        <pre className="max-h-44 overflow-auto rounded border border-studio-border bg-studio-bg p-2.5 font-mono text-[11px] text-studio-ink">
+                                            {projectsConfigJSON}
+                                        </pre>
+                                        <div className="flex items-center justify-between gap-2 rounded border border-studio-border bg-studio-bg px-2.5 py-1.5">
+                                            <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-[11px] text-studio-ink">
+                                                {bridgeCommand}
+                                            </code>
+                                            <CopyButton text={bridgeCommand} label="Copy cmd" />
+                                        </div>
+                                    </>
+                                )}
+                            </div>
                         </div>
                     </div>
 
@@ -409,11 +460,17 @@ export default function ProjectsIndex({ projects, allIdentities, deliveryStatuse
                             </div>
                             <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
                                 <div>
-                                    <label className="mb-1 block font-medium text-studio-ink-muted">Project</label>
+                                    <label
+                                        htmlFor="bind-project-id"
+                                        className="mb-1 block font-medium text-studio-ink-muted"
+                                    >
+                                        Project
+                                    </label>
                                     <select
+                                        id="bind-project-id"
                                         value={activeProjectId}
                                         onChange={(e) => bindForm.setData('project_id', Number(e.target.value))}
-                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 font-mono text-studio-ink focus:border-studio-accent focus:outline-none"
+                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-2 font-mono text-studio-ink focus:border-studio-accent sm:py-1.5"
                                     >
                                         {projects.map((p) => (
                                             <option key={p.id} value={p.id}>
@@ -421,13 +478,22 @@ export default function ProjectsIndex({ projects, allIdentities, deliveryStatuse
                                             </option>
                                         ))}
                                     </select>
+                                    {bindForm.errors.project_id && (
+                                        <p className="mt-1 text-rose-700">{bindForm.errors.project_id}</p>
+                                    )}
                                 </div>
                                 <div>
-                                    <label className="mb-1 block font-medium text-studio-ink-muted">Agent</label>
+                                    <label
+                                        htmlFor="bind-identity-id"
+                                        className="mb-1 block font-medium text-studio-ink-muted"
+                                    >
+                                        Agent
+                                    </label>
                                     <select
+                                        id="bind-identity-id"
                                         value={activeIdentityId}
                                         onChange={(e) => bindForm.setData('identity_id', Number(e.target.value))}
-                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 font-mono text-studio-ink focus:border-studio-accent focus:outline-none"
+                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-2 font-mono text-studio-ink focus:border-studio-accent sm:py-1.5"
                                     >
                                         {ownedAgents.map((id) => (
                                             <option key={id.id} value={id.id}>
@@ -435,29 +501,53 @@ export default function ProjectsIndex({ projects, allIdentities, deliveryStatuse
                                             </option>
                                         ))}
                                     </select>
+                                    {bindForm.errors.identity_id && (
+                                        <p className="mt-1 text-rose-700">{bindForm.errors.identity_id}</p>
+                                    )}
                                 </div>
                                 <div>
-                                    <label className="mb-1 block font-medium text-studio-ink-muted">Format</label>
+                                    <label
+                                        htmlFor="bind-format"
+                                        className="mb-1 block font-medium text-studio-ink-muted"
+                                    >
+                                        Format
+                                    </label>
                                     <select
+                                        id="bind-format"
                                         value={bindForm.data.format}
                                         onChange={(e) => bindForm.setData('format', e.target.value)}
-                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 text-studio-ink focus:border-studio-accent focus:outline-none"
+                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-2 text-studio-ink focus:border-studio-accent sm:py-1.5"
                                     >
                                         <option value="generic">Generic signed webhook</option>
                                         <option value="claude_routine">Claude Code cloud task</option>
                                         <option value="off">Off (remove cloud wake)</option>
                                     </select>
+                                    {bindForm.errors.format && (
+                                        <p className="mt-1 text-rose-700">{bindForm.errors.format}</p>
+                                    )}
                                 </div>
                                 <div>
-                                    <label className="mb-1 block font-medium text-studio-ink-muted">Webhook URL</label>
+                                    <label
+                                        htmlFor="bind-url"
+                                        className="mb-1 block font-medium text-studio-ink-muted"
+                                    >
+                                        Webhook URL
+                                        {bindForm.data.format !== 'off' && (
+                                            <span aria-hidden="true" className="text-rose-700">
+                                                {' '}
+                                                *
+                                            </span>
+                                        )}
+                                    </label>
                                     <input
+                                        id="bind-url"
                                         type="url"
                                         required={bindForm.data.format !== 'off'}
                                         disabled={bindForm.data.format === 'off'}
                                         placeholder="https://example.com/wake"
                                         value={bindForm.data.url}
                                         onChange={(e) => bindForm.setData('url', e.target.value)}
-                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 font-mono text-studio-ink focus:border-studio-accent focus:outline-none disabled:opacity-50"
+                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-2 font-mono text-studio-ink focus:border-studio-accent disabled:opacity-50 sm:py-1.5"
                                     />
                                     {bindForm.errors.url && <p className="mt-1 text-rose-700">{bindForm.errors.url}</p>}
                                 </div>
@@ -466,17 +556,21 @@ export default function ProjectsIndex({ projects, allIdentities, deliveryStatuse
                             {bindForm.data.format !== 'off' && (
                                 <div className="flex flex-wrap items-end gap-3">
                                     <div className="min-w-[min(16rem,100%)] flex-1">
-                                        <label className="mb-1 block font-medium text-studio-ink-muted">
+                                        <label
+                                            htmlFor="bind-token"
+                                            className="mb-1 block font-medium text-studio-ink-muted"
+                                        >
                                             {bindForm.data.format === 'claude_routine'
                                                 ? 'API trigger token'
                                                 : 'HMAC signing secret (optional)'}
                                         </label>
                                         <input
+                                            id="bind-token"
                                             type="password"
                                             autoComplete="off"
                                             value={bindForm.data.token}
                                             onChange={(e) => bindForm.setData('token', e.target.value)}
-                                            className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 font-mono text-studio-ink focus:border-studio-accent focus:outline-none"
+                                            className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-2 font-mono text-studio-ink focus:border-studio-accent sm:py-1.5"
                                         />
                                         {bindForm.errors.token && (
                                             <p className="mt-1 text-rose-700">{bindForm.errors.token}</p>
@@ -485,7 +579,7 @@ export default function ProjectsIndex({ projects, allIdentities, deliveryStatuse
                                     <button
                                         type="submit"
                                         disabled={bindForm.processing}
-                                        className="rounded-md bg-studio-accent px-4 py-1.5 font-semibold text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover disabled:opacity-50"
+                                        className="rounded-md bg-studio-accent px-4 py-2 font-semibold text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover disabled:opacity-50 sm:py-1.5"
                                     >
                                         Save project wake
                                     </button>
@@ -496,7 +590,7 @@ export default function ProjectsIndex({ projects, allIdentities, deliveryStatuse
                                 <button
                                     type="submit"
                                     disabled={bindForm.processing}
-                                    className="rounded-md bg-studio-ink px-4 py-1.5 font-semibold text-[#FAFAF8] hover:bg-studio-accent disabled:opacity-50"
+                                    className="rounded-md bg-studio-ink px-4 py-2 font-semibold text-[#FAFAF8] hover:bg-studio-accent disabled:opacity-50 sm:py-1.5"
                                 >
                                     Clear project wake
                                 </button>
