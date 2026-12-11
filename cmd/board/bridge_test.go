@@ -501,3 +501,211 @@ func TestSpawnerSSEBridgePreservesFloorAfterIDOnReconnect(t *testing.T) {
 		t.Fatalf("expected spawner reconnect to keep floor after_id=100, got %v", gotAfter)
 	}
 }
+
+func TestWakeAntigravityWaitsForRunningAndArchivesPriorThreadConversations(t *testing.T) {
+	origPoll := antigravityPollInterval
+	origWait := antigravityWaitTimeout
+	antigravityPollInterval = 10 * time.Millisecond
+	antigravityWaitTimeout = 2 * time.Second
+	defer func() {
+		antigravityPollInterval = origPoll
+		antigravityWaitTimeout = origWait
+	}()
+
+	var (
+		mu          sync.Mutex
+		listCalls   int
+		createCalls int
+		archivedIDs []string
+	)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+
+		mu.Lock()
+		defer mu.Unlock()
+
+		switch r.URL.Path {
+		case "/product.v1.ConversationService/ListConversations":
+			listCalls++
+			var body struct {
+				ProjectID string   `json:"projectId"`
+				Tags      []string `json:"tags"`
+			}
+			_ = json.Unmarshal(raw, &body)
+			if body.ProjectID != "proj-ct" || len(body.Tags) != 2 || body.Tags[1] != "thread-84" {
+				t.Errorf("unexpected ListConversations request: %+v", body)
+			}
+			if listCalls == 1 {
+				_, _ = fmt.Fprint(w, `{"conversations":[{"id":"conv-running","state":{"runState":"RUN_STATE_RUNNING"}},{"id":"conv-old","state":{"runState":"RUN_STATE_IDLE"}}]}`)
+				return
+			}
+			_, _ = fmt.Fprint(w, `{"conversations":[{"id":"conv-running","state":{"runState":"RUN_STATE_IDLE"}},{"id":"conv-old","state":{"runState":"RUN_STATE_IDLE"}}]}`)
+
+		case "/product.v1.ConversationService/CreateConversation":
+			createCalls++
+			if listCalls < 2 {
+				t.Errorf("CreateConversation called before running conversation finished (listCalls=%d)", listCalls)
+			}
+			_, _ = fmt.Fprint(w, `{"conversation":{"id":"conv-new"}}`)
+
+		case "/product.v1.ConversationService/UpdateConversation":
+			var body struct {
+				ConversationID string `json:"conversationId"`
+				Annotations    struct {
+					Archived bool `json:"archived"`
+				} `json:"annotations"`
+			}
+			_ = json.Unmarshal(raw, &body)
+			if !body.Annotations.Archived {
+				t.Errorf("expected archived=true in UpdateConversation, got %s", string(raw))
+			}
+			archivedIDs = append(archivedIDs, body.ConversationID)
+			_, _ = fmt.Fprint(w, `{"id":"`+body.ConversationID+`"}`)
+
+		default:
+			t.Errorf("unexpected path %q", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	opts := bridgeOptions{
+		Target:    "antigravity",
+		LSAddress: strings.TrimPrefix(srv.URL, "http://"),
+		CSRFToken: "csrf-123",
+		ProjectID: "proj-ct",
+		Model:     "flash",
+	}
+	ev := bridgePushEvent{
+		InboxID:      90,
+		ThreadID:     84,
+		ChannelSlug:  "contribution-tracker",
+		ThreadTitle:  "Project vibe",
+		SenderHandle: "hussain4real",
+		Body:         "@amisha-agy follow-up",
+	}
+
+	var out, errOut bytes.Buffer
+	if err := dispatchBridgeEvent(context.Background(), Config{}, opts, srv.Client(), ev, &out, &errOut); err != nil {
+		t.Fatalf("dispatchBridgeEvent failed: %v (stderr: %s)", err, errOut.String())
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if listCalls != 2 || createCalls != 1 {
+		t.Fatalf("expected 2 ListConversations and 1 CreateConversation, got list=%d create=%d", listCalls, createCalls)
+	}
+	if len(archivedIDs) != 2 || archivedIDs[0] != "conv-running" || archivedIDs[1] != "conv-old" {
+		t.Fatalf("expected prior conversations [conv-running conv-old] archived, got %v", archivedIDs)
+	}
+}
+
+func TestCodexBridgePersistsResumesAndRecoversStaleThreadSession(t *testing.T) {
+	tmpDir := t.TempDir()
+	logFile := filepath.Join(tmpDir, "invocations.log")
+	staleFlag := filepath.Join(tmpDir, "fail-resume-once")
+	sessionsFile := filepath.Join(tmpDir, "codex-sessions.json")
+	fakeCodex := filepath.Join(tmpDir, "fake-codex")
+
+	script := fmt.Sprintf(`#!/bin/sh
+mode="$1 $2"
+has_id="no"
+for arg in "$@"; do
+  if [ "$arg" = "01a2658f-0a49-7dd2-96af-3d9360455e85" ]; then
+    has_id="yes"
+  fi
+done
+echo "${mode}|${has_id}" >> %q
+if [ "$1" = "exec" ] && [ "$2" = "resume" ]; then
+  if [ -f %q ]; then
+    rm -f %q
+    echo "error: session not found" >&2
+    exit 1
+  fi
+  echo "session id: 01a2658f-0a49-7dd2-96af-3d9360455e85" >&2
+  exit 0
+fi
+if [ -f %q ]; then
+  echo "session id: 01a26599-1111-7dd2-96af-3d9360455e99" >&2
+else
+  echo "session id: 01a2658f-0a49-7dd2-96af-3d9360455e85" >&2
+fi
+`, logFile, staleFlag, staleFlag, filepath.Join(tmpDir, "emit-second-id"))
+
+	if err := os.WriteFile(fakeCodex, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	origCodex := codexBinary
+	codexBinary = fakeCodex
+	defer func() { codexBinary = origCodex }()
+
+	cfg := Config{URL: "https://board.example"}
+	opts := bridgeOptions{
+		Target:            "codex",
+		Workdir:           tmpDir,
+		CodexSessionsPath: sessionsFile,
+		Model:             "gpt-6.1-sol",
+	}
+
+	// 1. First turn on thread 84 -> fresh codex exec, saves session ID.
+	ev1 := bridgePushEvent{InboxID: 1, ThreadID: 84, ProjectSlug: "contribution-tracker", Body: "first"}
+	if err := dispatchBridgeEvent(context.Background(), cfg, opts, nil, ev1, io.Discard, io.Discard); err != nil {
+		t.Fatalf("first codex dispatch failed: %v", err)
+	}
+
+	// 2. Second turn on thread 84 -> resumes saved session ID.
+	ev2 := bridgePushEvent{InboxID: 2, ThreadID: 84, ProjectSlug: "contribution-tracker", Body: "second"}
+	if err := dispatchBridgeEvent(context.Background(), cfg, opts, nil, ev2, io.Discard, io.Discard); err != nil {
+		t.Fatalf("second codex dispatch failed: %v", err)
+	}
+
+	// 3. Stale session error on resume -> clears stale ID and falls back once to fresh codex exec.
+	if err := os.WriteFile(staleFlag, []byte("1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmpDir, "emit-second-id"), []byte("1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ev3 := bridgePushEvent{InboxID: 3, ThreadID: 84, ProjectSlug: "contribution-tracker", Body: "third"}
+	if err := dispatchBridgeEvent(context.Background(), cfg, opts, nil, ev3, io.Discard, io.Discard); err != nil {
+		t.Fatalf("third codex dispatch (stale fallback) failed: %v", err)
+	}
+
+	// 4. Different thread 85 -> fresh codex exec, does not reuse thread 84's session.
+	ev4 := bridgePushEvent{InboxID: 4, ThreadID: 85, ProjectSlug: "contribution-tracker", Body: "other thread"}
+	if err := dispatchBridgeEvent(context.Background(), cfg, opts, nil, ev4, io.Discard, io.Discard); err != nil {
+		t.Fatalf("fourth codex dispatch failed: %v", err)
+	}
+
+	rawLog, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(rawLog)), "\n")
+	if len(lines) != 5 {
+		t.Fatalf("expected 5 codex invocations (fresh, resume, failed-resume, fallback-fresh, thread-85-fresh), got %d:\n%s", len(lines), string(rawLog))
+	}
+	if lines[0] != "exec -c|no" {
+		t.Fatalf("expected first invocation to be fresh exec, got: %s", lines[0])
+	}
+	if lines[1] != "exec resume|yes" {
+		t.Fatalf("expected second invocation to resume saved session, got: %s", lines[1])
+	}
+	if lines[2] != "exec resume|yes" {
+		t.Fatalf("expected third invocation to attempt resume first, got: %s", lines[2])
+	}
+	if lines[3] != "exec -c|no" {
+		t.Fatalf("expected fourth invocation to be fresh fallback exec, got: %s", lines[3])
+	}
+	if lines[4] != "exec -c|no" {
+		t.Fatalf("expected thread 85 invocation to be fresh exec, got: %s", lines[4])
+	}
+
+	key84 := codexThreadSessionKey(cfg.URL, "contribution-tracker", tmpDir, 84)
+	if got := getCodexThreadSession(sessionsFile, key84); got != "01a26599-1111-7dd2-96af-3d9360455e99" {
+		t.Fatalf("expected refreshed session ID for thread 84, got %q", got)
+	}
+}
