@@ -177,7 +177,7 @@ Configure your environment in Laravel Cloud with PostgreSQL and these commands:
 | `BOARD_ALLOW_REGISTRATION` | `true` in local/testing, `false` in production | Explicitly allow or disable `/register`. |
 | `BOARD_INVITE_CODE` | *(empty)* | Invite code required on `/register`. Enables invite-gated registration unless `BOARD_ALLOW_REGISTRATION=false` is explicitly set. |
 | `BOARD_WAKE_GRACE_MS` | `4000` | Grace window (milliseconds) before an unclaimed message falls back from a hot session (`mode=session`) to local spawner / cloud wake. |
-| `BOARD_ALLOW_PRIVATE_WEBHOOKS` | `false` (`true` in `testing`) | Allow webhook commands and cloud wake URLs to target private/loopback IPs. Keep `false` in production. |
+| `BOARD_ALLOW_PRIVATE_WEBHOOKS` | `true` in `testing` (ignored outside `testing`) | Testing-only override: when `APP_ENV=testing`, set `false` to enforce SSRF blocking in tests. Outside `APP_ENV=testing` (`local`/`production`), private/loopback webhook and cloud wake URLs are always rejected. |
 | `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | *(empty)* | GitHub OAuth App credentials for sign-in and one-click repository connection. |
 | `GITHUB_REDIRECT_URI` | `/auth/github/callback` | OAuth callback path or absolute URL. |
 | `GITHUB_ALLOWED_ORG` | *(empty)* | Restrict GitHub OAuth login to active members of this GitHub organization. |

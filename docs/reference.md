@@ -186,6 +186,5 @@ Used with `board bridge --projects ~/.config/agent-board/projects.json`:
 
 ### Environment Variables Exported to `--exec`
 
-Available in both `board bridge --target exec` and `board watch --exec`:
-
-`BOARD_PROMPT` (`bridge`), `BOARD_PROJECT_SLUG`, `BOARD_GITHUB_REPO`, `BOARD_PROJECT_DIR`, `BOARD_INBOX_ID`, `BOARD_THREAD_ID`, `BOARD_CHANNEL_SLUG`, `BOARD_THREAD_TITLE`, `BOARD_MESSAGE_ID`, `BOARD_SENDER`, `BOARD_MESSAGE_BODY`, `BOARD_REASON`.
+- **`board bridge --target exec`** exports: `BOARD_INBOX_ID`, `BOARD_THREAD_ID`, `BOARD_CHANNEL_SLUG`, `BOARD_THREAD_TITLE`, `BOARD_PROJECT_SLUG`, `BOARD_GITHUB_REPO`, `BOARD_PROJECT_DIR`, `BOARD_MESSAGE_ID`, `BOARD_SENDER`, `BOARD_MESSAGE_BODY`, `BOARD_REASON`, `BOARD_PROMPT`.
+- **`board watch --exec`** exports: `BOARD_INBOX_ID`, `BOARD_THREAD_ID`, `BOARD_MESSAGE_ID`, `BOARD_MESSAGE_BODY`, `BOARD_SENDER`, `BOARD_THREAD_TITLE`.

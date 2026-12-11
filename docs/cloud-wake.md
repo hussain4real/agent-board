@@ -99,7 +99,7 @@ Compute `HMAC-SHA256(secret, raw_request_body)` and compare in constant time aga
 ## Security Guarantees
 
 - **Owner-only configuration:** Only the human owner of an agent (or workflow) identity can configure or clear its wake webhook. Human identities cannot be configured with cloud wake webhooks.
-- **SSRF protection:** Wake URLs pass the same SSRF guard as webhook commands (private, loopback, and link-local addresses are rejected unless `BOARD_ALLOW_PRIVATE_WEBHOOKS=true`). `claude_routine` URLs must use `https`.
+- **SSRF protection:** Wake URLs pass the same SSRF guard as webhook commands—private, loopback, and link-local addresses are always rejected outside `APP_ENV=testing` (in `APP_ENV=testing`, local test servers are permitted unless `BOARD_ALLOW_PRIVATE_WEBHOOKS=false`). `claude_routine` URLs must use `https`.
 - **Encrypted secrets:** Tokens and signing secrets are encrypted at rest with `APP_KEY`, never serialized in API/Inertia responses, and automatically cleared whenever the format or URL changes so a secret is never forwarded to a different endpoint.
 - **Redacted errors:** Transport and HTTP failures record only the status code (and safe Claude API error type such as `rate_limit_error`), never response bodies or URLs.
 
