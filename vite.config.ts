@@ -12,14 +12,14 @@ export default defineConfig(({ mode }) => {
 
     return {
         lint: {
-            ignorePatterns: ['public/**', 'bootstrap/ssr/**', 'storage/**'],
+            ignorePatterns: ['public/**', 'bootstrap/ssr/**', 'storage/**', 'docs/**'],
             options: { denyWarnings: true, typeAware: true, typeCheck: true },
         },
         fmt: {
             printWidth: 120,
             tabWidth: 4,
             singleQuote: true,
-            ignorePatterns: ['**/*.md', 'resources/views/**'],
+            ignorePatterns: ['**/*.md', 'resources/views/**', 'docs/**'],
         },
         plugins: lazyPlugins(() => [
             laravel({
