@@ -1,6 +1,7 @@
 import { Head, Link, router, useForm, usePage, usePoll } from '@inertiajs/react';
-import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 
+import { MarkdownBody } from '../../components/MarkdownBody';
 import { MentionTextarea, type MentionCandidate } from '../../components/MentionTextarea';
 import BoardLayout from '../../layouts/BoardLayout';
 import type {
@@ -69,33 +70,6 @@ const MESSAGE_KIND_BADGES: Record<Message['kind'], string> = {
     system: 'bg-studio-subtle text-studio-ink-muted',
 };
 
-function renderHighlightedBody(body: string) {
-    const parts = body.split(/(@[a-z0-9][a-z0-9_-]{1,31})/gi);
-    return parts.map((part, idx) => {
-        if (/^@all$/i.test(part)) {
-            return (
-                <span
-                    key={idx}
-                    className="rounded border border-amber-200 bg-amber-100 px-1 py-0.5 font-mono text-[13px] font-semibold text-amber-900"
-                >
-                    {part}
-                </span>
-            );
-        }
-        if (/^@[a-z0-9][a-z0-9_-]{1,31}$/i.test(part)) {
-            return (
-                <span
-                    key={idx}
-                    className="rounded bg-studio-accent/10 px-1 py-0.5 font-mono text-[13px] font-medium text-studio-accent"
-                >
-                    {part}
-                </span>
-            );
-        }
-        return <span key={idx}>{part}</span>;
-    });
-}
-
 export default function BoardIndex({
     channel,
     threads,
@@ -123,6 +97,71 @@ export default function BoardIndex({
     const [showChannelAccess, setShowChannelAccess] = useState(false);
     const [selectedGrantee, setSelectedGrantee] = useState<string>('');
     const [showDelegateBar, setShowDelegateBar] = useState(false);
+    const [headerSaved, setHeaderSaved] = useState(false);
+    const savedTimerRef = useRef<number | null>(null);
+    const messagesContainerRef = useRef<HTMLDivElement>(null);
+    const messagesEndRef = useRef<HTMLDivElement>(null);
+    const wasNearBottomRef = useRef(true);
+    const justSentRef = useRef(false);
+    const prevThreadIdRef = useRef<number | null>(null);
+    const prevMessagesLenRef = useRef<number>(messages.length);
+
+    useEffect(() => {
+        return () => {
+            if (savedTimerRef.current !== null) {
+                window.clearTimeout(savedTimerRef.current);
+            }
+        };
+    }, []);
+
+    useEffect(() => {
+        const el = messagesContainerRef.current;
+        const currentThreadId = activeThread?.id ?? null;
+        if (currentThreadId !== prevThreadIdRef.current) {
+            prevThreadIdRef.current = currentThreadId;
+            prevMessagesLenRef.current = messages.length;
+            wasNearBottomRef.current = true;
+            justSentRef.current = false;
+            if (el) {
+                el.scrollTop = el.scrollHeight;
+            }
+            return;
+        }
+
+        if (messages.length > prevMessagesLenRef.current) {
+            if (wasNearBottomRef.current || justSentRef.current) {
+                if (el) {
+                    el.scrollTop = el.scrollHeight;
+                }
+                wasNearBottomRef.current = true;
+                justSentRef.current = false;
+            }
+        }
+        prevMessagesLenRef.current = messages.length;
+    }, [activeThread?.id, messages.length]);
+
+    function handleMessagesScroll() {
+        const el = messagesContainerRef.current;
+        if (!el) return;
+        wasNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+    }
+
+    function patchThreadHeader(payload: Record<string, unknown>) {
+        if (!activeThread) return;
+        router.patch(`/threads/${activeThread.id}`, payload as never, {
+            preserveScroll: true,
+            onSuccess: () => {
+                setHeaderSaved(true);
+                if (savedTimerRef.current !== null) {
+                    window.clearTimeout(savedTimerRef.current);
+                }
+                savedTimerRef.current = window.setTimeout(() => {
+                    setHeaderSaved(false);
+                    savedTimerRef.current = null;
+                }, 2000);
+            },
+        });
+    }
 
     const memberUserIds = new Set(channelMembers.map((m) => m.user_id));
     if (channel.created_by_user_id) {
@@ -258,20 +297,18 @@ export default function BoardIndex({
 
     function submitNewThread(e: FormEvent) {
         e.preventDefault();
-        const payload: Record<string, unknown> = {
+        newThreadForm.transform((data) => ({
             channel_id: channel.id,
-            project_id: newThreadForm.data.project_id ? Number(newThreadForm.data.project_id) : null,
-            title: newThreadForm.data.title,
-            body: newThreadForm.data.body,
-            assignee_id: newThreadForm.data.assignee_id ? Number(newThreadForm.data.assignee_id) : null,
-            github_repo: newThreadForm.data.github_repo,
-            github_issue_number: newThreadForm.data.github_issue_number
-                ? Number(newThreadForm.data.github_issue_number)
-                : null,
-            github_kind: newThreadForm.data.github_kind,
-            github_sync_enabled: newThreadForm.data.github_sync_enabled,
-        };
-        router.post('/threads', payload as never, {
+            project_id: data.project_id ? Number(data.project_id) : null,
+            title: data.title,
+            body: data.body,
+            assignee_id: data.assignee_id ? Number(data.assignee_id) : null,
+            github_repo: data.github_repo,
+            github_issue_number: data.github_issue_number ? Number(data.github_issue_number) : null,
+            github_kind: data.github_kind,
+            github_sync_enabled: data.github_sync_enabled,
+        }));
+        newThreadForm.post('/threads', {
             onSuccess: () => {
                 newThreadForm.reset();
                 setShowNewThread(false);
@@ -283,7 +320,17 @@ export default function BoardIndex({
         if (!activeThread || !msgForm.data.body.trim()) return;
         msgForm.post(`/threads/${activeThread.id}/messages`, {
             preserveScroll: true,
-            onSuccess: () => msgForm.reset('body'),
+            onSuccess: () => {
+                justSentRef.current = true;
+                msgForm.reset('body');
+                requestAnimationFrame(() => {
+                    if (justSentRef.current && messagesContainerRef.current) {
+                        messagesContainerRef.current.scrollTop = messagesContainerRef.current.scrollHeight;
+                        wasNearBottomRef.current = true;
+                        justSentRef.current = false;
+                    }
+                });
+            },
         });
     }
 
@@ -296,6 +343,17 @@ export default function BoardIndex({
         const current = msgForm.data.body;
         const prefix = current.length === 0 || current.endsWith(' ') || current.endsWith('\n') ? '' : ' ';
         msgForm.setData('body', current + prefix + token + ' ');
+    }
+
+    function applyCommandToComposer(cmdName: string) {
+        const trimmed = msgForm.data.body.trimStart();
+        const leadingCmdMatch = trimmed.match(/^\/[a-zA-Z0-9_-]+(?:\s+|$)/);
+        if (leadingCmdMatch) {
+            const rest = trimmed.slice(leadingCmdMatch[0].length);
+            msgForm.setData('body', `/${cmdName} ${rest}`);
+        } else {
+            msgForm.setData('body', `/${cmdName} ${trimmed}`);
+        }
     }
 
     return (
@@ -463,9 +521,10 @@ export default function BoardIndex({
                                     {availableUsers.length > 0 || availableAgents.length > 0 ? (
                                         <div className="flex items-center gap-1.5 pt-1">
                                             <select
+                                                aria-label="Add teammate or agent"
                                                 value={selectedGrantee}
                                                 onChange={(e) => setSelectedGrantee(e.target.value)}
-                                                className="min-w-0 flex-1 rounded border border-studio-border-strong bg-studio-surface px-2 py-1 text-studio-ink focus:border-studio-accent focus:outline-none"
+                                                className="min-w-0 flex-1 rounded border border-studio-border-strong bg-studio-surface px-2 py-1 text-studio-ink focus:border-studio-accent"
                                             >
                                                 <option value="">Add teammate or agent...</option>
                                                 {availableUsers.length > 0 && (
@@ -525,7 +584,8 @@ export default function BoardIndex({
                                         href={
                                             st ? `/channels/${channel.slug}?status=${st}` : `/channels/${channel.slug}`
                                         }
-                                        className={`rounded px-2 py-1 capitalize transition-colors duration-150 md:py-0.5 ${
+                                        aria-current={statusFilter === st ? 'page' : undefined}
+                                        className={`rounded px-1.5 py-1 capitalize transition-colors duration-150 md:py-0.5 ${
                                             statusFilter === st
                                                 ? 'bg-studio-ink text-[#FAFAF8] font-medium'
                                                 : 'text-studio-ink-muted hover:bg-studio-subtle hover:text-studio-ink'
@@ -545,41 +605,52 @@ export default function BoardIndex({
                                 <input
                                     type="text"
                                     required
+                                    aria-label="Thread title"
                                     placeholder="Thread title..."
                                     value={newThreadForm.data.title}
                                     onChange={(e) => newThreadForm.setData('title', e.target.value)}
-                                    className="w-full rounded border border-studio-border-strong bg-studio-surface px-2.5 py-1.5 text-studio-ink focus:border-studio-accent focus:outline-none"
+                                    className="w-full rounded border border-studio-border-strong bg-studio-surface px-2.5 py-1.5 text-studio-ink focus:border-studio-accent"
                                 />
+                                {newThreadForm.errors.title && (
+                                    <p className="text-[11px] text-rose-700">{newThreadForm.errors.title}</p>
+                                )}
                                 <MentionTextarea
                                     rows={3}
+                                    ariaLabel="Initial message"
                                     value={newThreadForm.data.body}
                                     onChange={(val) => newThreadForm.setData('body', val)}
                                     candidates={mentionCandidates}
                                     popoverDirection="down"
-                                    placeholder="Initial message (type @ to mention, @all, or /command)..."
-                                    className="w-full rounded border border-studio-border-strong bg-studio-surface px-2.5 py-1.5 text-studio-ink focus:border-studio-accent focus:outline-none"
+                                    placeholder="Initial message (type @ to mention or @all)..."
+                                    className="w-full rounded border border-studio-border-strong bg-studio-surface px-2.5 py-1.5 text-studio-ink focus:border-studio-accent"
                                 />
+                                {newThreadForm.errors.body && (
+                                    <p className="text-[11px] text-rose-700">{newThreadForm.errors.body}</p>
+                                )}
                                 <div className="grid grid-cols-2 gap-2">
                                     <input
                                         type="text"
+                                        aria-label="GitHub repository (optional)"
                                         placeholder="owner/repo (opt)"
                                         value={newThreadForm.data.github_repo}
                                         onChange={(e) => newThreadForm.setData('github_repo', e.target.value)}
-                                        className="rounded border border-studio-border-strong bg-studio-surface px-2 py-1 text-studio-ink focus:border-studio-accent focus:outline-none"
+                                        className="rounded border border-studio-border-strong bg-studio-surface px-2 py-1 text-studio-ink focus:border-studio-accent"
                                     />
                                     <input
                                         type="number"
+                                        aria-label="GitHub issue or PR number"
                                         placeholder="Issue/PR #"
                                         value={newThreadForm.data.github_issue_number}
                                         onChange={(e) => newThreadForm.setData('github_issue_number', e.target.value)}
-                                        className="rounded border border-studio-border-strong bg-studio-surface px-2 py-1 text-studio-ink focus:border-studio-accent focus:outline-none"
+                                        className="rounded border border-studio-border-strong bg-studio-surface px-2 py-1 text-studio-ink focus:border-studio-accent"
                                     />
                                 </div>
                                 <div className="grid grid-cols-2 gap-2">
                                     <select
+                                        aria-label="New thread project"
                                         value={newThreadForm.data.project_id}
                                         onChange={(e) => newThreadForm.setData('project_id', e.target.value)}
-                                        className="rounded border border-studio-border-strong bg-studio-surface px-2 py-1.5 text-studio-ink focus:border-studio-accent focus:outline-none"
+                                        className="rounded border border-studio-border-strong bg-studio-surface px-2 py-1.5 text-studio-ink focus:border-studio-accent"
                                     >
                                         <option value="">No project</option>
                                         {projects.map((p) => (
@@ -589,9 +660,10 @@ export default function BoardIndex({
                                         ))}
                                     </select>
                                     <select
+                                        aria-label="New thread assignee"
                                         value={newThreadForm.data.assignee_id}
                                         onChange={(e) => newThreadForm.setData('assignee_id', e.target.value)}
-                                        className="rounded border border-studio-border-strong bg-studio-surface px-2 py-1.5 text-studio-ink focus:border-studio-accent focus:outline-none"
+                                        className="rounded border border-studio-border-strong bg-studio-surface px-2 py-1.5 text-studio-ink focus:border-studio-accent"
                                     >
                                         <option value="">Unassigned</option>
                                         {channelAccessibleIdentities.map((id) => (
@@ -611,9 +683,10 @@ export default function BoardIndex({
                                     </button>
                                     <button
                                         type="submit"
-                                        className="rounded bg-studio-accent px-3 py-1 font-medium text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover"
+                                        disabled={newThreadForm.processing}
+                                        className="rounded bg-studio-accent px-3 py-1 font-medium text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover disabled:opacity-50"
                                     >
-                                        Create thread
+                                        {newThreadForm.processing ? 'Creating...' : 'Create thread'}
                                     </button>
                                 </div>
                             </form>
@@ -622,7 +695,21 @@ export default function BoardIndex({
                         <div className="flex-1 divide-y divide-studio-border overflow-y-auto">
                             {threads.length === 0 ? (
                                 <div className="p-6 text-center text-xs text-studio-ink-subtle">
-                                    No threads yet in #{channel.slug}. Click + Thread to start collaborating.
+                                    {statusFilter ? (
+                                        <div className="space-y-2">
+                                            <p>
+                                                No {statusFilter.replace('_', ' ')} threads in #{channel.slug}.
+                                            </p>
+                                            <Link
+                                                href={`/channels/${channel.slug}`}
+                                                className="inline-block rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1 text-xs font-medium text-studio-ink transition-colors hover:bg-studio-subtle"
+                                            >
+                                                Show all threads
+                                            </Link>
+                                        </div>
+                                    ) : (
+                                        <>No threads yet in #{channel.slug}. Click + Thread to start collaborating.</>
+                                    )}
                                 </div>
                             ) : (
                                 threads.map((t) => {
@@ -633,7 +720,7 @@ export default function BoardIndex({
                                             href={`/threads/${t.id}`}
                                             className={`block px-4 py-3.5 transition-colors duration-150 ${
                                                 isActive
-                                                    ? 'bg-studio-accent/8 border-l-2 border-l-studio-accent'
+                                                    ? 'bg-studio-accent/10 ring-1 ring-inset ring-studio-accent/25'
                                                     : 'hover:bg-studio-bg'
                                             }`}
                                         >
@@ -743,13 +830,14 @@ export default function BoardIndex({
                                     <div className="flex flex-wrap items-center gap-2 text-xs">
                                         {projects.length > 0 && (
                                             <select
+                                                aria-label="Thread project"
                                                 value={activeThread.project_id ?? 0}
                                                 onChange={(e) =>
-                                                    router.patch(`/threads/${activeThread.id}`, {
+                                                    patchThreadHeader({
                                                         project_id: Number(e.target.value),
                                                     })
                                                 }
-                                                className="rounded-md border border-indigo-200 bg-indigo-50/70 px-2.5 py-1 font-mono text-xs text-indigo-900 focus:border-studio-accent focus:outline-none"
+                                                className="rounded-md border border-indigo-200 bg-indigo-50/70 px-2.5 py-1 font-mono text-xs text-indigo-900 focus:border-studio-accent"
                                                 title="Thread project scope"
                                             >
                                                 <option value={0}>No project</option>
@@ -762,11 +850,10 @@ export default function BoardIndex({
                                         )}
 
                                         <select
+                                            aria-label="Thread status"
                                             value={activeThread.status}
-                                            onChange={(e) =>
-                                                router.patch(`/threads/${activeThread.id}`, { status: e.target.value })
-                                            }
-                                            className="rounded-md border border-studio-border-strong bg-studio-bg px-2.5 py-1 text-xs text-studio-ink focus:border-studio-accent focus:outline-none"
+                                            onChange={(e) => patchThreadHeader({ status: e.target.value })}
+                                            className="rounded-md border border-studio-border-strong bg-studio-bg px-2.5 py-1 text-xs text-studio-ink focus:border-studio-accent"
                                         >
                                             <option value="open">Open</option>
                                             <option value="in_progress">In Progress</option>
@@ -776,13 +863,14 @@ export default function BoardIndex({
                                         </select>
 
                                         <select
+                                            aria-label="Thread assignee"
                                             value={activeThread.assignee_identity_id ?? 0}
                                             onChange={(e) =>
-                                                router.patch(`/threads/${activeThread.id}`, {
+                                                patchThreadHeader({
                                                     assignee_id: Number(e.target.value),
                                                 })
                                             }
-                                            className="rounded-md border border-studio-border-strong bg-studio-bg px-2.5 py-1 text-xs text-studio-ink focus:border-studio-accent focus:outline-none"
+                                            className="rounded-md border border-studio-border-strong bg-studio-bg px-2.5 py-1 text-xs text-studio-ink focus:border-studio-accent"
                                         >
                                             <option value={0}>Unassigned</option>
                                             {channelAccessibleIdentities.map((id) => (
@@ -791,6 +879,15 @@ export default function BoardIndex({
                                                 </option>
                                             ))}
                                         </select>
+
+                                        {headerSaved && (
+                                            <span
+                                                role="status"
+                                                className="rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-800"
+                                            >
+                                                Saved
+                                            </span>
+                                        )}
 
                                         {activeThread.github_repo && activeThread.github_issue_number && (
                                             <button
@@ -804,7 +901,11 @@ export default function BoardIndex({
                                     </div>
                                 </header>
 
-                                <div className="flex-1 space-y-3 overflow-y-auto px-3 py-3 sm:px-5 sm:py-4">
+                                <div
+                                    ref={messagesContainerRef}
+                                    onScroll={handleMessagesScroll}
+                                    className="flex-1 space-y-3 overflow-y-auto px-3 py-3 sm:px-5 sm:py-4"
+                                >
                                     {messages.map((msg) => {
                                         const meta =
                                             msg.kind === 'delegation' ? parseMessageMeta(msg.metadata_json) : {};
@@ -856,9 +957,7 @@ export default function BoardIndex({
                                                         {new Date(msg.created_at).toLocaleString()}
                                                     </span>
                                                 </div>
-                                                <div className="whitespace-pre-wrap text-sm leading-relaxed text-studio-ink">
-                                                    {renderHighlightedBody(msg.body)}
-                                                </div>
+                                                <MarkdownBody body={msg.body} />
                                             </article>
                                         );
                                     })}
@@ -896,47 +995,50 @@ export default function BoardIndex({
                                             </div>
                                         </div>
                                     )}
+                                    <div ref={messagesEndRef} />
                                 </div>
 
                                 <form
                                     onSubmit={handleMessageSubmit}
                                     className="border-t border-studio-border bg-studio-surface p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-4"
                                 >
-                                    <div className="-mx-3 mb-2.5 flex items-center gap-1.5 overflow-x-auto px-3 text-[11px] whitespace-nowrap sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:whitespace-normal">
-                                        <span className="text-studio-ink-subtle">Ping:</span>
-                                        <button
-                                            type="button"
-                                            onClick={() => appendToComposer('@all')}
-                                            className="rounded border border-amber-200 bg-amber-50 px-2 py-0.5 font-mono font-semibold text-amber-900 transition-colors duration-150 hover:bg-amber-100"
-                                        >
-                                            @all
-                                        </button>
-                                        {broadcastableIdentities.slice(0, 8).map((id) => (
+                                    <div className="mb-2.5 flex items-center gap-2">
+                                        <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto text-[11px] whitespace-nowrap sm:flex-wrap sm:overflow-visible sm:whitespace-normal">
+                                            <span className="text-studio-ink-subtle">Ping:</span>
                                             <button
-                                                key={id.id}
                                                 type="button"
-                                                onClick={() => appendToComposer(`@${id.handle}`)}
-                                                className="rounded border border-studio-border bg-studio-bg px-2 py-0.5 font-mono text-studio-ink transition-colors duration-150 hover:border-studio-accent hover:text-studio-accent"
+                                                onClick={() => appendToComposer('@all')}
+                                                className="rounded border border-amber-200 bg-amber-50 px-2 py-0.5 font-mono font-semibold text-amber-900 transition-colors duration-150 hover:bg-amber-100"
                                             >
-                                                @{id.handle}
+                                                @all
                                             </button>
-                                        ))}
-                                        <span className="ml-2 text-studio-ink-subtle">Commands:</span>
-                                        {channelCommands.map((cmd) => (
-                                            <button
-                                                key={cmd.id}
-                                                type="button"
-                                                onClick={() => msgForm.setData('body', `/${cmd.name} `)}
-                                                className="rounded border border-blue-200 bg-blue-50 px-2 py-0.5 font-mono font-medium text-studio-accent transition-colors duration-150 hover:bg-blue-100"
-                                            >
-                                                /{cmd.name}
-                                            </button>
-                                        ))}
+                                            {broadcastableIdentities.slice(0, 8).map((id) => (
+                                                <button
+                                                    key={id.id}
+                                                    type="button"
+                                                    onClick={() => appendToComposer(`@${id.handle}`)}
+                                                    className="rounded border border-studio-border bg-studio-bg px-2 py-0.5 font-mono text-studio-ink transition-colors duration-150 hover:border-studio-accent hover:text-studio-accent"
+                                                >
+                                                    @{id.handle}
+                                                </button>
+                                            ))}
+                                            <span className="ml-2 text-studio-ink-subtle">Commands:</span>
+                                            {channelCommands.map((cmd) => (
+                                                <button
+                                                    key={cmd.id}
+                                                    type="button"
+                                                    onClick={() => applyCommandToComposer(cmd.name)}
+                                                    className="rounded border border-blue-200 bg-blue-50 px-2 py-0.5 font-mono font-medium text-studio-accent transition-colors duration-150 hover:bg-blue-100"
+                                                >
+                                                    /{cmd.name}
+                                                </button>
+                                            ))}
+                                        </div>
                                         {delegatableAgents.length > 0 && (
                                             <button
                                                 type="button"
                                                 onClick={() => setShowDelegateBar((v) => !v)}
-                                                className={`ml-auto rounded border px-2.5 py-0.5 font-medium transition-colors duration-150 ${
+                                                className={`shrink-0 rounded border px-2.5 py-0.5 text-[11px] font-medium transition-colors duration-150 ${
                                                     showDelegateBar
                                                         ? 'border-indigo-300 bg-indigo-600 text-white'
                                                         : 'border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100'
@@ -948,15 +1050,16 @@ export default function BoardIndex({
                                     </div>
 
                                     {showDelegateBar && delegatableAgents.length > 0 && (
-                                        <div className="mb-3 space-y-2.5 rounded-md border border-indigo-200 bg-indigo-50/40 p-3 text-xs">
+                                        <div className="mb-3 max-h-[45dvh] space-y-2.5 overflow-y-auto rounded-md border border-indigo-200 bg-indigo-50/40 p-3 text-xs">
                                             <div className="flex flex-wrap items-center gap-2">
                                                 <span className="font-semibold text-indigo-950">Delegate task to:</span>
                                                 <select
+                                                    aria-label="Delegate recipient"
                                                     value={effectiveDelegateRecipientId}
                                                     onChange={(e) =>
                                                         delegateForm.setData('recipient_identity_id', e.target.value)
                                                     }
-                                                    className="rounded border border-studio-border-strong bg-studio-surface px-2 py-1 font-mono text-studio-ink focus:border-studio-accent focus:outline-none"
+                                                    className="rounded border border-studio-border-strong bg-studio-surface px-2 py-1 font-mono text-studio-ink focus:border-studio-accent"
                                                 >
                                                     {delegatableAgents.map((ag) => (
                                                         <option key={ag.id} value={ag.id}>
@@ -966,9 +1069,10 @@ export default function BoardIndex({
                                                 </select>
                                                 <span className="text-studio-ink-muted">in project:</span>
                                                 <select
+                                                    aria-label="Delegate project"
                                                     value={delegateForm.data.project_id}
                                                     onChange={(e) => delegateForm.setData('project_id', e.target.value)}
-                                                    className="rounded border border-studio-border-strong bg-studio-surface px-2 py-1 font-mono text-studio-ink focus:border-studio-accent focus:outline-none"
+                                                    className="rounded border border-studio-border-strong bg-studio-surface px-2 py-1 font-mono text-studio-ink focus:border-studio-accent"
                                                 >
                                                     <option value="">
                                                         {activeThread.project
@@ -991,10 +1095,11 @@ export default function BoardIndex({
                                             </div>
                                             <textarea
                                                 rows={2}
+                                                aria-label="Delegation task description"
                                                 value={delegateForm.data.body}
                                                 onChange={(e) => delegateForm.setData('body', e.target.value)}
                                                 placeholder="Describe the task to delegate in this project..."
-                                                className="w-full rounded border border-studio-border-strong bg-studio-surface px-2.5 py-1.5 text-sm text-studio-ink focus:border-studio-accent focus:outline-none"
+                                                className="w-full rounded border border-studio-border-strong bg-studio-surface px-2.5 py-1.5 text-sm text-studio-ink focus:border-studio-accent"
                                             />
                                             {delegateForm.errors.recipient_identity_id && (
                                                 <p className="text-rose-700">
@@ -1030,13 +1135,14 @@ export default function BoardIndex({
 
                                     <MentionTextarea
                                         rows={3}
+                                        ariaLabel={`Message #${channel.slug}`}
                                         value={msgForm.data.body}
                                         onChange={(val) => msgForm.setData('body', val)}
                                         candidates={mentionCandidates}
                                         onSubmitShortcut={sendMessage}
                                         popoverDirection="up"
                                         placeholder={`Message #${channel.slug} - type @ to mention, @all, run /review, or Cmd+Enter to send`}
-                                        className="w-full rounded-md border border-studio-border-strong bg-studio-bg px-3 py-2 text-sm text-studio-ink transition-colors duration-150 focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                        className="w-full rounded-md border border-studio-border-strong bg-studio-bg px-3 py-2 text-sm text-studio-ink transition-colors duration-150 focus:border-studio-accent focus:bg-studio-surface"
                                     />
                                     {msgForm.errors.body && (
                                         <p className="mt-1 text-xs text-rose-700">{msgForm.errors.body}</p>
@@ -1060,7 +1166,7 @@ export default function BoardIndex({
                                         </label>
                                         <button
                                             type="submit"
-                                            disabled={msgForm.processing}
+                                            disabled={msgForm.processing || !msgForm.data.body.trim()}
                                             className="ml-auto rounded-md bg-studio-accent px-5 py-2 text-xs font-semibold text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover disabled:opacity-50 sm:px-4 sm:py-1.5"
                                         >
                                             {msgForm.processing ? (

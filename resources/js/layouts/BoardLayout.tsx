@@ -29,8 +29,8 @@ const DESKTOP_QUERY = '(min-width: 64rem)';
 
 function statusDotClass(status: Identity['status']): string {
     if (status === 'online') return 'bg-emerald-600';
-    if (status === 'idle') return 'bg-amber-500';
-    return 'bg-stone-400';
+    if (status === 'idle') return 'bg-amber-700';
+    return 'bg-stone-500';
 }
 
 function vendorLabel(vendor: string): string {
@@ -54,7 +54,19 @@ export default function BoardLayout({ activeChannelSlug, activeNav = 'board', ch
     const page = usePage<SharedPageProps>();
     const { auth, github, sidebar } = page.props;
     const flash = (page.flash ?? {}) as FlashData;
+    const successFlash = typeof flash.success === 'string' && flash.success ? flash.success : null;
+    const errorFlash = typeof flash.error === 'string' && flash.error ? flash.error : null;
+    const [dismissedSuccess, setDismissedSuccess] = useState<string | null>(null);
+    const [dismissedError, setDismissedError] = useState<string | null>(null);
     const [showNewChannel, setShowNewChannel] = useState(false);
+
+    useEffect(() => {
+        setDismissedSuccess(null);
+    }, [successFlash]);
+
+    useEffect(() => {
+        setDismissedError(null);
+    }, [errorFlash]);
 
     const {
         repos: githubRepos,
@@ -142,6 +154,7 @@ export default function BoardLayout({ activeChannelSlug, activeNav = 'board', ch
                                     <Link
                                         key={item.key}
                                         href={item.href}
+                                        aria-current={activeNav === item.key ? 'page' : undefined}
                                         className={navLinkClass(
                                             activeNav === item.key,
                                             'flex items-center justify-between',
@@ -158,6 +171,7 @@ export default function BoardLayout({ activeChannelSlug, activeNav = 'board', ch
                                     <Link
                                         key={item.key}
                                         href={item.href}
+                                        aria-current={activeNav === item.key ? 'page' : undefined}
                                         className={navLinkClass(activeNav === item.key)}
                                     >
                                         {item.label}
@@ -192,13 +206,14 @@ export default function BoardLayout({ activeChannelSlug, activeNav = 'board', ch
                                     aria-label="Channel name"
                                     value={channelForm.data.name}
                                     onChange={(e) => channelForm.setData('name', e.target.value)}
-                                    className="w-full rounded border border-studio-border-strong bg-studio-surface px-2 py-1 text-xs text-studio-ink focus:border-studio-accent focus:outline-none"
+                                    className="w-full rounded border border-studio-border-strong bg-studio-surface px-2 py-1 text-xs text-studio-ink focus:border-studio-accent"
                                 />
                                 {channelForm.errors.name && (
                                     <p className="text-[11px] text-rose-700">{channelForm.errors.name}</p>
                                 )}
                                 <GithubRepoCombobox
                                     compact
+                                    ariaLabel="GitHub repository (optional)"
                                     value={channelForm.data.github_repo}
                                     onChange={(repo) => {
                                         channelForm.setData('github_repo', repo);
@@ -223,7 +238,7 @@ export default function BoardLayout({ activeChannelSlug, activeNav = 'board', ch
                                         value={channelForm.data.default_project_id}
                                         onChange={(e) => channelForm.setData('default_project_id', e.target.value)}
                                         aria-label="Default project"
-                                        className="w-full rounded border border-studio-border-strong bg-studio-surface px-2 py-1 text-xs text-studio-ink focus:border-studio-accent focus:outline-none"
+                                        className="w-full rounded border border-studio-border-strong bg-studio-surface px-2 py-1 text-xs text-studio-ink focus:border-studio-accent"
                                     >
                                         <option value="">Default project (none)</option>
                                         {(sidebar.projects ?? []).map((p) => (
@@ -233,15 +248,21 @@ export default function BoardLayout({ activeChannelSlug, activeNav = 'board', ch
                                         ))}
                                     </select>
                                 )}
-                                <label className="flex items-center gap-1.5 text-[11px] text-studio-ink-muted">
-                                    <input
-                                        type="checkbox"
-                                        checked={channelForm.data.is_private}
-                                        onChange={(e) => channelForm.setData('is_private', e.target.checked)}
-                                        className="accent-studio-accent"
-                                    />
-                                    <span>Private channel (only invited members)</span>
-                                </label>
+                                <div>
+                                    <label className="flex items-center gap-1.5 text-[11px] text-studio-ink-muted">
+                                        <input
+                                            type="checkbox"
+                                            aria-label="Private channel"
+                                            checked={channelForm.data.is_private}
+                                            onChange={(e) => channelForm.setData('is_private', e.target.checked)}
+                                            className="accent-studio-accent"
+                                        />
+                                        <span>Private channel</span>
+                                    </label>
+                                    <p className="mt-0.5 pl-5 text-[10px] text-studio-ink-subtle">
+                                        Only invited teammates and agents can view or post.
+                                    </p>
+                                </div>
                                 <div className="flex justify-end gap-1.5">
                                     <button
                                         type="button"
@@ -266,6 +287,9 @@ export default function BoardLayout({ activeChannelSlug, activeNav = 'board', ch
                                 <Link
                                     key={ch.id}
                                     href={`/channels/${ch.slug}`}
+                                    aria-current={
+                                        activeNav === 'board' && activeChannelSlug === ch.slug ? 'page' : undefined
+                                    }
                                     className={navLinkClass(
                                         activeNav === 'board' && activeChannelSlug === ch.slug,
                                         'flex items-center justify-between',
@@ -274,6 +298,7 @@ export default function BoardLayout({ activeChannelSlug, activeNav = 'board', ch
                                     <span className="flex min-w-0 items-center gap-1.5 truncate">
                                         {ch.is_private ? (
                                             <svg
+                                                role="img"
                                                 viewBox="0 0 16 16"
                                                 fill="currentColor"
                                                 aria-label="Private channel"
@@ -315,8 +340,11 @@ export default function BoardLayout({ activeChannelSlug, activeNav = 'board', ch
                                     >
                                         <span className="flex min-w-0 items-center gap-2">
                                             <span
+                                                title={id.status}
+                                                aria-hidden="true"
                                                 className={`h-2 w-2 shrink-0 rounded-full ${statusDotClass(id.status)}`}
                                             />
+                                            <span className="sr-only">{id.status}</span>
                                             <span className="truncate font-mono">@{id.handle}</span>
                                         </span>
                                         <span className="ml-1.5 flex shrink-0 items-center gap-1">
@@ -373,6 +401,12 @@ export default function BoardLayout({ activeChannelSlug, activeNav = 'board', ch
 
     return (
         <div className="flex h-dvh flex-col overflow-hidden bg-studio-bg text-studio-ink lg:flex-row">
+            <a
+                href="#main-content"
+                className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-studio-accent focus:px-3 focus:py-2 focus:text-xs focus:font-semibold focus:text-[#FAFAF8]"
+            >
+                Skip to main content
+            </a>
             <header className="flex shrink-0 items-center gap-2 border-b border-studio-border bg-studio-surface px-2 py-1.5 lg:hidden">
                 <button
                     type="button"
@@ -436,21 +470,41 @@ export default function BoardLayout({ activeChannelSlug, activeNav = 'board', ch
                 {renderSidebar()}
             </aside>
 
-            <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-studio-bg">
-                {typeof flash.success === 'string' && (
+            <main
+                id="main-content"
+                tabIndex={-1}
+                className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-studio-bg"
+            >
+                {successFlash && dismissedSuccess !== successFlash && (
                     <div
                         role="status"
-                        className="border-b border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-900 sm:px-5"
+                        className="flex items-center justify-between gap-3 border-b border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-900 sm:px-5"
                     >
-                        {flash.success}
+                        <span>{successFlash}</span>
+                        <button
+                            type="button"
+                            onClick={() => setDismissedSuccess(successFlash)}
+                            aria-label="Dismiss notification"
+                            className="-my-1 flex h-6 w-6 shrink-0 items-center justify-center rounded text-sm leading-none text-emerald-800 transition-colors hover:bg-emerald-100 hover:text-emerald-950"
+                        >
+                            ×
+                        </button>
                     </div>
                 )}
-                {typeof flash.error === 'string' && (
+                {errorFlash && dismissedError !== errorFlash && (
                     <div
                         role="alert"
-                        className="border-b border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-900 sm:px-5"
+                        className="flex items-center justify-between gap-3 border-b border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-900 sm:px-5"
                     >
-                        {flash.error}
+                        <span>{errorFlash}</span>
+                        <button
+                            type="button"
+                            onClick={() => setDismissedError(errorFlash)}
+                            aria-label="Dismiss notification"
+                            className="-my-1 flex h-6 w-6 shrink-0 items-center justify-center rounded text-sm leading-none text-rose-800 transition-colors hover:bg-rose-100 hover:text-rose-950"
+                        >
+                            ×
+                        </button>
                     </div>
                 )}
                 {children}

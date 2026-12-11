@@ -20,6 +20,7 @@ interface MentionTextareaProps {
     candidates: MentionCandidate[];
     onSubmitShortcut?: () => void;
     placeholder?: string;
+    ariaLabel?: string;
     rows?: number;
     className?: string;
     popoverDirection?: 'up' | 'down';
@@ -47,15 +48,33 @@ export function MentionTextarea({
     candidates,
     onSubmitShortcut,
     placeholder,
+    ariaLabel,
     rows = 3,
     className = '',
     popoverDirection = 'up',
 }: MentionTextareaProps) {
     const listboxId = useId();
     const textareaRef = useRef<HTMLTextAreaElement>(null);
+    const suppressNextNewlineRef = useRef(false);
+    const suppressTimerRef = useRef<number | null>(null);
+    const lastInsertedRef = useRef<{
+        beforeLen: number;
+        inserted: string;
+        afterLen: number;
+        expectedPrefix: string;
+        expectedSuffix: string;
+    } | null>(null);
     const [activeMention, setActiveMention] = useState<ActiveMention | null>(null);
     const [dismissedStart, setDismissedStart] = useState<number | null>(null);
     const [highlightedIndex, setHighlightedIndex] = useState(0);
+
+    useEffect(() => {
+        return () => {
+            if (suppressTimerRef.current !== null) {
+                window.clearTimeout(suppressTimerRef.current);
+            }
+        };
+    }, []);
 
     const filteredCandidates = useMemo(() => {
         if (!activeMention) {
@@ -97,7 +116,7 @@ export function MentionTextarea({
         }
     }
 
-    function insertCandidate(candidate: MentionCandidate) {
+    function insertCandidate(candidate: MentionCandidate, fromEnter = false) {
         if (!activeMention) {
             return;
         }
@@ -106,6 +125,25 @@ export function MentionTextarea({
         const inserted = `@${candidate.handle} `;
         const nextValue = before + inserted + after;
         const nextCaret = before.length + inserted.length;
+
+        if (fromEnter) {
+            suppressNextNewlineRef.current = true;
+            lastInsertedRef.current = {
+                beforeLen: before.length,
+                inserted,
+                afterLen: after.length,
+                expectedPrefix: before + inserted,
+                expectedSuffix: after,
+            };
+            if (suppressTimerRef.current !== null) {
+                window.clearTimeout(suppressTimerRef.current);
+            }
+            suppressTimerRef.current = window.setTimeout(() => {
+                suppressNextNewlineRef.current = false;
+                lastInsertedRef.current = null;
+                suppressTimerRef.current = null;
+            }, 100);
+        }
 
         setActiveMention(null);
         setDismissedStart(null);
@@ -146,7 +184,7 @@ export function MentionTextarea({
             e.preventDefault();
             const chosen = filteredCandidates[highlightedIndex] ?? filteredCandidates[0];
             if (chosen) {
-                insertCandidate(chosen);
+                insertCandidate(chosen, e.key === 'Enter');
             }
             return;
         }
@@ -180,8 +218,8 @@ export function MentionTextarea({
                     id={listboxId}
                     role="listbox"
                     aria-label="Mention suggestions"
-                    className={`absolute left-0 right-0 z-30 max-h-64 overflow-y-auto rounded-lg border border-studio-border-strong bg-studio-surface p-1 shadow-lg ${
-                        popoverDirection === 'down' ? 'top-full mt-1.5' : 'bottom-full mb-1.5'
+                    className={`absolute left-0 right-0 z-30 overflow-y-auto rounded-lg border border-studio-border-strong bg-studio-surface p-1 shadow-lg ${
+                        popoverDirection === 'down' ? 'top-full mt-1.5 max-h-48' : 'bottom-full mb-1.5 max-h-64'
                     }`}
                 >
                     {filteredCandidates.map((item, idx) => {
@@ -232,10 +270,37 @@ export function MentionTextarea({
                 ref={textareaRef}
                 rows={rows}
                 value={value}
+                aria-label={ariaLabel}
                 onChange={(e) => {
-                    const nextVal = e.target.value;
+                    let nextVal = e.target.value;
+                    let nextCaret = e.target.selectionStart;
+                    if (suppressNextNewlineRef.current && lastInsertedRef.current) {
+                        const { beforeLen, inserted, afterLen, expectedPrefix, expectedSuffix } =
+                            lastInsertedRef.current;
+                        const splitIdx = beforeLen + inserted.length;
+                        if (
+                            nextVal.length === beforeLen + inserted.length + 1 + afterLen &&
+                            nextVal === expectedPrefix + '\n' + expectedSuffix
+                        ) {
+                            nextVal = expectedPrefix + expectedSuffix;
+                            nextCaret = splitIdx;
+                            suppressNextNewlineRef.current = false;
+                            lastInsertedRef.current = null;
+                            if (suppressTimerRef.current !== null) {
+                                window.clearTimeout(suppressTimerRef.current);
+                                suppressTimerRef.current = null;
+                            }
+                            requestAnimationFrame(() => {
+                                const el = textareaRef.current;
+                                if (el) {
+                                    el.focus();
+                                    el.setSelectionRange(splitIdx, splitIdx);
+                                }
+                            });
+                        }
+                    }
                     onChange(nextVal);
-                    updateMentionFromTextarea(nextVal, e.target.selectionStart);
+                    updateMentionFromTextarea(nextVal, nextCaret);
                 }}
                 onClick={(e) => updateMentionFromTextarea(e.currentTarget.value, e.currentTarget.selectionStart)}
                 onKeyUp={(e) => {

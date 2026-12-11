@@ -35,7 +35,8 @@ func TestAuthenticatedWebPagesAndFlows(t *testing.T) {
 	authed.Post("/channels", url.Values{
 		"name":        {"deployments"},
 		"description": {"Release coordination"},
-	}).AssertRedirect("/channels/deployments")
+	}).AssertRedirect("/channels/deployments").
+		AssertFlash("success", "Created #deployments")
 
 	ch, err := model.Query[models.Channel]().WhereEq("slug", "deployments").First(ctx)
 	if err != nil {
