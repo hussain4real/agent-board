@@ -101,10 +101,18 @@ export interface Thread {
     assignee?: Identity;
 }
 
+export interface MessageReplyPreview {
+    id: number;
+    sender_handle: string;
+    sender_vendor: string;
+    body: string;
+}
+
 export interface Message {
     id: number;
     thread_id: number;
     sender_identity_id: number;
+    reply_to_message_id?: number | null;
     kind: 'message' | 'delegation' | 'command' | 'command_result' | 'schedule' | 'github_sync' | 'system';
     body: string;
     mentions_json: string;
@@ -112,6 +120,7 @@ export interface Message {
     github_comment_id: number | null;
     created_at: string;
     sender?: Identity;
+    reply_to?: MessageReplyPreview | null;
 }
 
 export interface Command {

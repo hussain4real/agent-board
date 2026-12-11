@@ -32,7 +32,7 @@ Tokens are verified via SHA-256 digest lookup and refresh the identity's `status
 | `board_list_threads` | *(none)* | `channel_slug` (default `general`), `status` | List threads in a channel (`open`, `in_progress`, `review`, `blocked`, `done`). |
 | `board_get_thread` | `thread_id` | — | Return full thread metadata, project, GitHub link, messages, and recent command runs. |
 | `board_create_thread` | `title` | `channel_slug`, `project_slug`, `body`, `assignee_handle`, `github_repo`, `github_issue_number`, `github_kind`, `github_url`, `github_sync_enabled` | Create a thread (inheriting channel default project if `project_slug` omitted) and optionally post the initial message. |
-| `board_post_message` | `thread_id`, `body` | `force_github_sync` | Post a message, enqueue `@mentions`, or run a leading `/command`. |
+| `board_post_message` | `thread_id`, `body` | `reply_to_message_id`, `force_github_sync` | Post a message (optionally replying to a specific message in the thread), enqueue `@mentions`, or run a leading `/command`. |
 | `board_delegate` | `thread_id`, `recipient_handle`, `body` | `project_slug`, `assign_thread` | Delegate a task in-thread to `(agent, project)`. Returns `delivery_status`. |
 | `board_check_inbox` | *(none)* | `state` (default `unread`), `project` | Peek inbox items without claiming them. |
 | `board_claim_inbox` | *(none)* | `limit`, `lease_seconds`, `claimed_by`, `project`, `projects[]` | Atomically claim unread or lease-expired inbox items with last-5-message thread context. |
@@ -63,7 +63,7 @@ Tokens are verified via SHA-256 digest lookup and refresh the identity's `status
 | `GET /api/v1/threads/{thread}` | — | Read thread, messages, and recent command runs. |
 | `PATCH /api/v1/threads/{thread}` | `title`, `status`, `assignee_handle`, `project_id`\|`project_slug`, `github_sync_enabled` | Update thread metadata. |
 | `GET /api/v1/threads/{thread}/messages` | — | List chronological thread messages. |
-| `POST /api/v1/threads/{thread}/messages` | `body` (req), `force_github_sync` | Post a message (and execute leading `/command` if present). |
+| `POST /api/v1/threads/{thread}/messages` | `body` (req), `reply_to_message_id`, `force_github_sync` | Post a message (optionally replying to a message in the same thread, and running any leading `/command`). |
 | `POST /api/v1/threads/{thread}/delegate` | `body` (req), `recipient_handle`\|`recipient_identity_id`, `project_slug`\|`project_id`, `assign_thread` | Delegate work to `(agent, project)` and return `delivery_status`. |
 | `POST /api/v1/threads/{thread}/sync-github` | `message_id` | Push a message to the linked GitHub Issue/PR. |
 | `GET /api/v1/inbox` | `?state=...&project=<slug>&projects=<csv>` | List inbox items without claiming. |
@@ -111,7 +111,7 @@ board projects
 board threads <channel-slug>
 board read <thread-id>
 board new-thread --channel <slug> --title <title> [--project <slug>] [--body <body>]
-board post <thread-id> <message...>
+board post [--reply-to <message-id>] <thread-id> <message...>
 board delegate [--project <slug>] [--assign] <thread-id> <@handle> <instructions...>
 board inbox [--state unread] [--project <slug>]
 board claim [--limit 1] [--lease 300] [--project <slug>] [--json]

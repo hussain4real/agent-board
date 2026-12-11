@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -358,6 +359,9 @@ func ShowThread(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	if err := models.HydrateMessageReplies(r, messages); err != nil {
+		return web.Fail(err)
+	}
 	runs, err := model.Query[models.CommandRun]().
 		WhereEq("thread_id", thread.ID).
 		OrderByDesc("id").
@@ -485,12 +489,16 @@ func ListMessages(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	if err := models.HydrateMessageReplies(r, messages); err != nil {
+		return web.Fail(err)
+	}
 	return web.JSON(map[string]any{"messages": messages})
 }
 
 type postMessageInput struct {
-	Body            string `json:"body"`
-	ForceGitHubSync bool   `json:"force_github_sync"`
+	Body             string `json:"body"`
+	ReplyToMessageID *int64 `json:"reply_to_message_id"`
+	ForceGitHubSync  bool   `json:"force_github_sync"`
 }
 
 func (f *postMessageInput) Rules() validation.Rules {
@@ -519,10 +527,14 @@ func PostMessage(r *web.Request) *web.Response {
 	res, err := commands.PostMessageAndRun(r, board.PostMessageInput{
 		ThreadID:         thread.ID,
 		SenderIdentityID: actor.ID,
+		ReplyToMessageID: form.ReplyToMessageID,
 		Body:             form.Body,
 		ForceGitHubSync:  form.ForceGitHubSync,
 	})
 	if err != nil {
+		if errors.Is(err, board.ErrInvalidReplyTarget) {
+			return web.Invalid("reply_to_message_id", err.Error())
+		}
 		return web.Fail(err)
 	}
 	return web.Created(res)

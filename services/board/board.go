@@ -24,8 +24,9 @@ import (
 )
 
 var (
-	mentionPattern = regexp.MustCompile(`(?:^|[\s(\["'])@([a-z0-9][a-z0-9_-]{1,31})`)
-	commandPattern = regexp.MustCompile(`(?i)^/([a-z0-9][a-z0-9_-]{0,31})(?:\s+(.*))?$`)
+	mentionPattern        = regexp.MustCompile(`(?:^|[\s(\["'])@([a-z0-9][a-z0-9_-]{1,31})`)
+	commandPattern        = regexp.MustCompile(`(?i)^/([a-z0-9][a-z0-9_-]{0,31})(?:\s+(.*))?$`)
+	ErrInvalidReplyTarget = errors.New("reply_to_message_id must belong to this thread")
 )
 
 // ParseMentions extracts unique lowercase @handles from message text.
@@ -84,6 +85,7 @@ func ParseLeadingCommand(body string) (name string, args string, ok bool) {
 type PostMessageInput struct {
 	ThreadID              int64
 	SenderIdentityID      int64
+	ReplyToMessageID      *int64
 	Kind                  string
 	Body                  string
 	Metadata              map[string]any
@@ -143,9 +145,36 @@ func PostMessage(ctx context.Context, input PostMessageInput) (*PostMessageResul
 			return err
 		}
 
+		var (
+			replyToID     *int64
+			replyParent   *models.Message
+			replySenderID int64
+		)
+		if input.ReplyToMessageID != nil {
+			if *input.ReplyToMessageID <= 0 {
+				return ErrInvalidReplyTarget
+			}
+			parent, pErr := model.Find[models.Message](tx, *input.ReplyToMessageID)
+			if pErr != nil {
+				if db.IsNotFound(pErr) {
+					return ErrInvalidReplyTarget
+				}
+				return pErr
+			}
+			if parent.ThreadID != thread.ID {
+				return ErrInvalidReplyTarget
+			}
+			_ = model.Load(tx, &parent, "sender")
+			pid := parent.ID
+			replyToID = &pid
+			replyParent = &parent
+			replySenderID = parent.SenderIdentityID
+		}
+
 		msg := models.Message{
 			ThreadID:         thread.ID,
 			SenderIdentityID: input.SenderIdentityID,
+			ReplyToMessageID: replyToID,
 			Kind:             kind,
 			Body:             body,
 			MentionsJSON:     string(mentionsJSON),
@@ -154,6 +183,9 @@ func PostMessage(ctx context.Context, input PostMessageInput) (*PostMessageResul
 		}
 		if err := model.Create(tx, &msg); err != nil {
 			return err
+		}
+		if replyParent != nil {
+			msg.ReplyTo = models.BuildMessageReplyPreview(replyParent)
 		}
 
 		now := date.Now(tx).UTC()
@@ -211,7 +243,11 @@ func PostMessage(ctx context.Context, input PostMessageInput) (*PostMessageResul
 			return accessErr == nil && ok
 		}
 
-		recipientIDs := make([]int64, 0, len(mentions)+len(input.ExplicitRecipientIDs))
+		type inboxRecipient struct {
+			id     int64
+			reason string
+		}
+		recipients := make([]inboxRecipient, 0, len(mentions)+len(input.ExplicitRecipientIDs)+1)
 		seen := make(map[int64]bool)
 
 		for _, id := range input.ExplicitRecipientIDs {
@@ -221,7 +257,7 @@ func PostMessage(ctx context.Context, input PostMessageInput) (*PostMessageResul
 					continue
 				}
 				seen[id] = true
-				recipientIDs = append(recipientIDs, id)
+				recipients = append(recipients, inboxRecipient{id: id, reason: reason})
 			}
 		}
 
@@ -245,7 +281,7 @@ func PostMessage(ctx context.Context, input PostMessageInput) (*PostMessageResul
 					id := allIdentities[i]
 					if id.ID != input.SenderIdentityID && !seen[id.ID] && isBroadcastableIdentity(&id) && canReceive(&id) {
 						seen[id.ID] = true
-						recipientIDs = append(recipientIDs, id.ID)
+						recipients = append(recipients, inboxRecipient{id: id.ID, reason: reason})
 					}
 				}
 			}
@@ -259,21 +295,34 @@ func PostMessage(ctx context.Context, input PostMessageInput) (*PostMessageResul
 					id := matched[i]
 					if id.ID != input.SenderIdentityID && !seen[id.ID] && canReceive(&id) {
 						seen[id.ID] = true
-						recipientIDs = append(recipientIDs, id.ID)
+						recipients = append(recipients, inboxRecipient{id: id.ID, reason: reason})
 					}
 				}
 			}
 		}
 
-		createdInbox := make([]models.InboxItem, 0, len(recipientIDs))
-		for _, recipientID := range recipientIDs {
+		// Notify the parent message's sender on a direct reply when they aren't already notified.
+		if replySenderID > 0 && replySenderID != input.SenderIdentityID && !seen[replySenderID] {
+			if parentSender, findErr := model.Find[models.Identity](tx, replySenderID); findErr == nil &&
+				!parentSender.IsArchived && isBroadcastableIdentity(&parentSender) && canReceive(&parentSender) {
+				seen[replySenderID] = true
+				replyReason := "reply"
+				if input.Reason != "" {
+					replyReason = reason
+				}
+				recipients = append(recipients, inboxRecipient{id: replySenderID, reason: replyReason})
+			}
+		}
+
+		createdInbox := make([]models.InboxItem, 0, len(recipients))
+		for _, r := range recipients {
 			item := models.InboxItem{
-				RecipientIdentityID:   recipientID,
+				RecipientIdentityID:   r.id,
 				MessageID:             msg.ID,
 				ThreadID:              thread.ID,
 				ProjectID:             projectID,
 				DelegatedByIdentityID: input.DelegatedByIdentityID,
-				Reason:                reason,
+				Reason:                r.reason,
 				State:                 "unread",
 			}
 			if err := model.Create(tx, &item); err != nil {

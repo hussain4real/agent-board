@@ -52,6 +52,14 @@ function parseMessageMeta(raw: string): Record<string, unknown> {
     }
 }
 
+function formatReplyExcerpt(raw: string, maxLen = 140): string {
+    const collapsed = raw.trim().replace(/\s+/g, ' ');
+    if (collapsed.length <= maxLen) {
+        return collapsed;
+    }
+    return `${collapsed.slice(0, maxLen - 1)}…`;
+}
+
 const STATUS_BADGES: Record<Thread['status'], string> = {
     open: 'bg-sky-50 text-sky-800 border-sky-200',
     in_progress: 'bg-blue-50 text-blue-800 border-blue-200',
@@ -126,6 +134,10 @@ export default function BoardIndex({
     const [showChannelAccess, setShowChannelAccess] = useState(false);
     const [selectedGrantee, setSelectedGrantee] = useState<string>('');
     const [showDelegateBar, setShowDelegateBar] = useState(false);
+    const [replyingTo, setReplyingTo] = useState<Message | null>(null);
+    const [composerFocusTick, setComposerFocusTick] = useState(0);
+    const [highlightedMessageId, setHighlightedMessageId] = useState<number | null>(null);
+    const highlightTimerRef = useRef<number | null>(null);
     const [headerSaved, setHeaderSaved] = useState(false);
     const savedTimerRef = useRef<number | null>(null);
     const messagesContainerRef = useRef<HTMLDivElement>(null);
@@ -148,6 +160,9 @@ export default function BoardIndex({
         return () => {
             if (savedTimerRef.current !== null) {
                 window.clearTimeout(savedTimerRef.current);
+            }
+            if (highlightTimerRef.current !== null) {
+                window.clearTimeout(highlightTimerRef.current);
             }
         };
     }, []);
@@ -354,8 +369,14 @@ export default function BoardIndex({
 
     const msgForm = useForm({
         body: '',
+        reply_to_message_id: null as number | null,
         force_github_sync: false,
     });
+
+    useEffect(() => {
+        setReplyingTo(null);
+        setHighlightedMessageId(null);
+    }, [activeThread?.id]);
 
     const delegateForm = useForm({
         recipient_identity_id: delegatableAgents[0] ? String(delegatableAgents[0].id) : '',
@@ -419,13 +440,47 @@ export default function BoardIndex({
         });
     }
 
+    const messagesById = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
+
+    function startReply(msg: Message) {
+        setReplyingTo(msg);
+        msgForm.clearErrors('reply_to_message_id');
+        setComposerFocusTick((n) => n + 1);
+    }
+
+    function cancelReply() {
+        setReplyingTo(null);
+        msgForm.clearErrors('reply_to_message_id');
+    }
+
+    function jumpToMessage(messageId: number) {
+        const target = document.getElementById(`message-${messageId}`);
+        if (!target) return;
+        const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        target.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' });
+        setHighlightedMessageId(messageId);
+        if (highlightTimerRef.current !== null) {
+            window.clearTimeout(highlightTimerRef.current);
+        }
+        highlightTimerRef.current = window.setTimeout(() => {
+            setHighlightedMessageId(null);
+            highlightTimerRef.current = null;
+        }, 1800);
+    }
+
     function sendMessage() {
         if (!activeThread || !msgForm.data.body.trim()) return;
+        msgForm.transform((data) => ({
+            body: data.body,
+            reply_to_message_id: replyingTo?.id ?? null,
+            force_github_sync: data.force_github_sync,
+        }));
         msgForm.post(`/threads/${activeThread.id}/messages`, {
             preserveScroll: true,
             onSuccess: () => {
                 justSentRef.current = true;
                 msgForm.reset('body');
+                setReplyingTo(null);
             },
         });
     }
@@ -1010,6 +1065,23 @@ export default function BoardIndex({
                                                 typeof meta.project_slug === 'string' ? meta.project_slug : '';
                                             const delegatedTarget =
                                                 typeof meta.recipient_handle === 'string' ? meta.recipient_handle : '';
+                                            const replyPreview =
+                                                msg.reply_to ??
+                                                (msg.reply_to_message_id
+                                                    ? (() => {
+                                                          const parent = messagesById.get(msg.reply_to_message_id);
+                                                          return parent
+                                                              ? {
+                                                                    id: parent.id,
+                                                                    sender_handle: parent.sender?.handle ?? 'unknown',
+                                                                    sender_vendor: parent.sender?.vendor ?? 'agent',
+                                                                    body: formatReplyExcerpt(parent.body),
+                                                                }
+                                                              : null;
+                                                      })()
+                                                    : null);
+                                            const isHighlighted = highlightedMessageId === msg.id;
+                                            const isReplyTarget = replyingTo?.id === msg.id;
                                             return (
                                                 <Fragment key={msg.id}>
                                                     {msg.id === firstUnseenId && (
@@ -1031,7 +1103,8 @@ export default function BoardIndex({
                                                         </div>
                                                     )}
                                                     <article
-                                                        className={`rounded-lg border p-3 sm:p-4 ${
+                                                        id={`message-${msg.id}`}
+                                                        className={`group rounded-lg border p-3 transition-[box-shadow,border-color] duration-200 sm:p-4 ${
                                                             msg.kind === 'delegation'
                                                                 ? 'border-indigo-200 bg-indigo-50/40'
                                                                 : msg.kind === 'command_result' ||
@@ -1040,6 +1113,12 @@ export default function BoardIndex({
                                                                   : msg.kind === 'github_sync'
                                                                     ? 'border-emerald-200 bg-emerald-50/50'
                                                                     : 'border-studio-border bg-studio-surface'
+                                                        } ${
+                                                            isHighlighted
+                                                                ? 'ring-2 ring-studio-accent ring-offset-1'
+                                                                : isReplyTarget
+                                                                  ? 'ring-1 ring-studio-accent/60'
+                                                                  : ''
                                                         }`}
                                                     >
                                                         <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -1071,10 +1150,48 @@ export default function BoardIndex({
                                                                     </span>
                                                                 )}
                                                             </div>
-                                                            <span className="text-[11px] text-studio-ink-subtle tabular-nums">
-                                                                {new Date(msg.created_at).toLocaleString()}
-                                                            </span>
+                                                            <div className="flex items-center gap-2">
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => startReply(msg)}
+                                                                    aria-label={`Reply to @${msg.sender?.handle ?? 'unknown'}`}
+                                                                    className="inline-flex items-center gap-1 rounded border border-transparent px-1.5 py-0.5 text-[11px] font-medium text-studio-ink-subtle transition-colors duration-150 hover:border-studio-border hover:bg-studio-bg hover:text-studio-ink focus-visible:border-studio-accent focus-visible:text-studio-ink"
+                                                                >
+                                                                    <svg
+                                                                        viewBox="0 0 16 16"
+                                                                        fill="none"
+                                                                        aria-hidden="true"
+                                                                        className="h-3 w-3"
+                                                                    >
+                                                                        <path
+                                                                            d="M6.5 4 3 7.5 6.5 11M3.5 7.5H10a3 3 0 0 1 3 3V12"
+                                                                            stroke="currentColor"
+                                                                            strokeWidth="1.5"
+                                                                            strokeLinecap="round"
+                                                                            strokeLinejoin="round"
+                                                                        />
+                                                                    </svg>
+                                                                    Reply
+                                                                </button>
+                                                                <span className="text-[11px] text-studio-ink-subtle tabular-nums">
+                                                                    {new Date(msg.created_at).toLocaleString()}
+                                                                </span>
+                                                            </div>
                                                         </div>
+                                                        {replyPreview && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => jumpToMessage(replyPreview.id)}
+                                                                className="mb-2 flex w-full items-baseline gap-1.5 rounded border-l-2 border-studio-accent/60 bg-studio-bg/80 px-2.5 py-1.5 text-left text-[11px] transition-colors duration-150 hover:bg-studio-subtle"
+                                                            >
+                                                                <span className="shrink-0 font-mono font-semibold text-studio-accent">
+                                                                    ↩ @{replyPreview.sender_handle}
+                                                                </span>
+                                                                <span className="min-w-0 truncate text-studio-ink-muted">
+                                                                    {formatReplyExcerpt(replyPreview.body, 140)}
+                                                                </span>
+                                                            </button>
+                                                        )}
                                                         <MarkdownBody body={msg.body} />
                                                     </article>
                                                 </Fragment>
@@ -1284,6 +1401,30 @@ export default function BoardIndex({
                                         </div>
                                     )}
 
+                                    {replyingTo && (
+                                        <div className="mb-2 flex items-center justify-between gap-2 rounded-md border border-studio-border border-l-2 border-l-studio-accent bg-studio-bg px-2.5 py-1.5 text-xs">
+                                            <div className="flex min-w-0 items-baseline gap-1.5">
+                                                <span className="shrink-0 font-medium text-studio-ink-muted">
+                                                    Replying to{' '}
+                                                    <span className="font-mono font-semibold text-studio-accent">
+                                                        @{replyingTo.sender?.handle ?? 'unknown'}
+                                                    </span>
+                                                </span>
+                                                <span className="min-w-0 truncate text-studio-ink-subtle">
+                                                    {formatReplyExcerpt(replyingTo.body, 120)}
+                                                </span>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                onClick={cancelReply}
+                                                aria-label="Cancel reply"
+                                                className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium text-studio-ink-subtle transition-colors hover:bg-studio-subtle hover:text-studio-ink"
+                                            >
+                                                Cancel
+                                            </button>
+                                        </div>
+                                    )}
+
                                     <MentionTextarea
                                         rows={3}
                                         ariaLabel={`Message #${channel.slug}`}
@@ -1291,12 +1432,23 @@ export default function BoardIndex({
                                         onChange={(val) => msgForm.setData('body', val)}
                                         candidates={mentionCandidates}
                                         onSubmitShortcut={sendMessage}
+                                        onEscape={replyingTo ? cancelReply : undefined}
+                                        focusTrigger={composerFocusTick}
                                         popoverDirection="up"
-                                        placeholder={`Message #${channel.slug} - type @ to mention, @all, run /review, or Cmd+Enter to send`}
+                                        placeholder={
+                                            replyingTo
+                                                ? `Reply to @${replyingTo.sender?.handle ?? 'unknown'} - type @ to mention or Cmd+Enter to send`
+                                                : `Message #${channel.slug} - type @ to mention, @all, run /review, or Cmd+Enter to send`
+                                        }
                                         className="w-full rounded-md border border-studio-border-strong bg-studio-bg px-3 py-2 text-sm text-studio-ink transition-colors duration-150 focus:border-studio-accent focus:bg-studio-surface"
                                     />
                                     {msgForm.errors.body && (
                                         <p className="mt-1 text-xs text-rose-700">{msgForm.errors.body}</p>
+                                    )}
+                                    {msgForm.errors.reply_to_message_id && (
+                                        <p className="mt-1 text-xs text-rose-700">
+                                            {msgForm.errors.reply_to_message_id}
+                                        </p>
                                     )}
 
                                     <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">

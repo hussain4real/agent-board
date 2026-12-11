@@ -19,6 +19,8 @@ interface MentionTextareaProps {
     onChange: (value: string) => void;
     candidates: MentionCandidate[];
     onSubmitShortcut?: () => void;
+    onEscape?: () => void;
+    focusTrigger?: number;
     placeholder?: string;
     ariaLabel?: string;
     rows?: number;
@@ -47,6 +49,8 @@ export function MentionTextarea({
     onChange,
     candidates,
     onSubmitShortcut,
+    onEscape,
+    focusTrigger = 0,
     placeholder,
     ariaLabel,
     rows = 3,
@@ -67,6 +71,12 @@ export function MentionTextarea({
     const [activeMention, setActiveMention] = useState<ActiveMention | null>(null);
     const [dismissedStart, setDismissedStart] = useState<number | null>(null);
     const [highlightedIndex, setHighlightedIndex] = useState(0);
+
+    useEffect(() => {
+        if (focusTrigger > 0) {
+            textareaRef.current?.focus();
+        }
+    }, [focusTrigger]);
 
     useEffect(() => {
         return () => {
@@ -167,6 +177,10 @@ export function MentionTextarea({
         }
 
         if (!isOpen) {
+            if (e.key === 'Escape' && onEscape) {
+                e.preventDefault();
+                onEscape();
+            }
             return;
         }
 
