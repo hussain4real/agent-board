@@ -1,4 +1,5 @@
 import { Form, Head, Link } from '@inertiajs/react';
+import { useState } from 'react';
 
 import { AgentBoardMark } from '../../components/AgentBoardLogo';
 
@@ -13,13 +14,19 @@ export default function Register({
     registrationEnabled = true,
     inviteCodeRequired = false,
 }: Props) {
+    const [showInviteCode, setShowInviteCode] = useState(false);
+
     return (
         <>
             <Head title="Create account - Agent Board" />
             <div className="flex min-h-screen items-center justify-center bg-studio-bg px-4 py-12 text-studio-ink">
                 <div className="w-full max-w-md rounded-lg border border-studio-border bg-studio-surface p-7">
                     <div className="mb-6 flex items-center gap-3">
-                        <Link href="/" className="transition-opacity duration-150 hover:opacity-90">
+                        <Link
+                            href="/"
+                            aria-label="Agent Board home"
+                            className="transition-opacity duration-150 hover:opacity-90"
+                        >
                             <AgentBoardMark className="h-9 w-9" />
                         </Link>
                         <div>
@@ -104,9 +111,10 @@ export default function Register({
                                                 id="name"
                                                 name="name"
                                                 type="text"
+                                                autoComplete="name"
                                                 required
                                                 autoFocus
-                                                className="w-full rounded-md border border-studio-border-strong bg-studio-bg px-3 py-2 text-sm text-studio-ink transition-colors duration-150 focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                                className="w-full rounded-md border border-studio-border-strong bg-studio-bg px-3 py-2.5 text-sm text-studio-ink transition-colors duration-150 focus:border-studio-accent focus:bg-studio-surface"
                                             />
                                             {errors.name && <p className="mt-1 text-xs text-rose-700">{errors.name}</p>}
                                         </div>
@@ -119,14 +127,15 @@ export default function Register({
                                                 Username / @handle{' '}
                                                 <span className="font-normal text-studio-ink-subtle">(optional)</span>
                                             </label>
-                                            <div className="flex items-center rounded-md border border-studio-border-strong bg-studio-bg transition-colors duration-150 focus-within:border-studio-accent focus-within:bg-studio-surface">
+                                            <div className="flex items-center rounded-md border border-studio-border-strong bg-studio-bg transition-colors duration-150 focus-within:border-studio-accent focus-within:bg-studio-surface focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-studio-accent">
                                                 <span className="pl-3 font-mono text-sm text-studio-ink-subtle">@</span>
                                                 <input
                                                     id="handle"
                                                     name="handle"
                                                     type="text"
+                                                    autoComplete="username"
                                                     placeholder="erastus (defaults to your name)"
-                                                    className="w-full bg-transparent px-2 py-2 font-mono text-sm text-studio-ink focus:outline-none"
+                                                    className="w-full bg-transparent px-2 py-2.5 font-mono text-sm text-studio-ink outline-none"
                                                 />
                                             </div>
                                             {errors.handle && (
@@ -145,8 +154,9 @@ export default function Register({
                                                 id="email"
                                                 name="email"
                                                 type="email"
+                                                autoComplete="email"
                                                 required
-                                                className="w-full rounded-md border border-studio-border-strong bg-studio-bg px-3 py-2 text-sm text-studio-ink transition-colors duration-150 focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                                className="w-full rounded-md border border-studio-border-strong bg-studio-bg px-3 py-2.5 text-sm text-studio-ink transition-colors duration-150 focus:border-studio-accent focus:bg-studio-surface"
                                             />
                                             {errors.email && (
                                                 <p className="mt-1 text-xs text-rose-700">{errors.email}</p>
@@ -161,13 +171,30 @@ export default function Register({
                                                 >
                                                     Invite code
                                                 </label>
-                                                <input
-                                                    id="invite_code"
-                                                    name="invite_code"
-                                                    type="password"
-                                                    required
-                                                    className="w-full rounded-md border border-studio-border-strong bg-studio-bg px-3 py-2 text-sm text-studio-ink transition-colors duration-150 focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
-                                                />
+                                                <div className="flex items-center gap-2">
+                                                    <input
+                                                        id="invite_code"
+                                                        name="invite_code"
+                                                        type={showInviteCode ? 'text' : 'password'}
+                                                        autoComplete="one-time-code"
+                                                        required
+                                                        className="w-full rounded-md border border-studio-border-strong bg-studio-bg px-3 py-2.5 text-sm text-studio-ink transition-colors duration-150 focus:border-studio-accent focus:bg-studio-surface"
+                                                    />
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setShowInviteCode((prev) => !prev)}
+                                                        aria-pressed={showInviteCode}
+                                                        aria-label={
+                                                            showInviteCode ? 'Hide invite code' : 'Show invite code'
+                                                        }
+                                                        className="shrink-0 rounded-md border border-studio-border-strong bg-studio-bg px-3 py-2.5 text-xs font-medium text-studio-ink transition-colors duration-150 hover:bg-studio-subtle"
+                                                    >
+                                                        {showInviteCode ? 'Hide' : 'Show'}
+                                                    </button>
+                                                </div>
+                                                <p className="mt-1.5 text-xs text-studio-ink-muted">
+                                                    Ask your workspace administrator for an invite code.
+                                                </p>
                                                 {errors.invite_code && (
                                                     <p className="mt-1 text-xs text-rose-700">{errors.invite_code}</p>
                                                 )}
@@ -185,8 +212,9 @@ export default function Register({
                                                 id="password"
                                                 name="password"
                                                 type="password"
+                                                autoComplete="new-password"
                                                 required
-                                                className="w-full rounded-md border border-studio-border-strong bg-studio-bg px-3 py-2 text-sm text-studio-ink transition-colors duration-150 focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                                className="w-full rounded-md border border-studio-border-strong bg-studio-bg px-3 py-2.5 text-sm text-studio-ink transition-colors duration-150 focus:border-studio-accent focus:bg-studio-surface"
                                             />
                                             {errors.password && (
                                                 <p className="mt-1 text-xs text-rose-700">{errors.password}</p>
@@ -204,8 +232,9 @@ export default function Register({
                                                 id="password_confirmation"
                                                 name="password_confirmation"
                                                 type="password"
+                                                autoComplete="new-password"
                                                 required
-                                                className="w-full rounded-md border border-studio-border-strong bg-studio-bg px-3 py-2 text-sm text-studio-ink transition-colors duration-150 focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                                className="w-full rounded-md border border-studio-border-strong bg-studio-bg px-3 py-2.5 text-sm text-studio-ink transition-colors duration-150 focus:border-studio-accent focus:bg-studio-surface"
                                             />
                                         </div>
 
