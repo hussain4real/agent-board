@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -45,6 +44,7 @@ type bridgeOptions struct {
 	EnvironmentID       string
 	Model               string
 	CodexMCPServer      string
+	CodexSessionsPath   string
 	ExecCmd             string
 	Workdir             string
 	ChannelFilter       map[string]struct{}
@@ -662,19 +662,13 @@ func dispatchBridgeEvent(
 	switch effectiveOpts.Target {
 	case "antigravity":
 		var convID string
-		convID, dispatchErr = wakeAntigravity(ctx, apiClient, effectiveOpts, ev, prompt)
+		convID, dispatchErr = wakeAntigravity(ctx, apiClient, cfg.URL, effectiveOpts, ev, prompt, errOut)
 		if dispatchErr == nil {
 			fmt.Fprintf(out, "woke antigravity conversation=%s inbox=%d thread=%d channel=#%s project=%s sender=@%s\n",
 				convID, ev.InboxID, ev.ThreadID, ev.ChannelSlug, matchedProjectSlug, strings.TrimPrefix(ev.SenderHandle, "@"))
 		}
 	case "codex":
-		cmd := exec.CommandContext(ctx, "codex", codexExecArgs(effectiveOpts, prompt)...)
-		if runDir != "" {
-			cmd.Dir = runDir
-		}
-		cmd.Stdout = out
-		cmd.Stderr = errOut
-		dispatchErr = cmd.Run()
+		dispatchErr = runCodexBridgeEvent(ctx, cfg, effectiveOpts, runDir, matchedProjectSlug, useWorktree, ev, prompt, out, errOut)
 	case "exec":
 		cmd := exec.CommandContext(ctx, "sh", "-c", effectiveOpts.ExecCmd)
 		if runDir != "" {
@@ -748,24 +742,6 @@ func codexExecArgs(opts bridgeOptions, prompt string) []string {
 	return args
 }
 
-func antigravityEndpoint(lsAddress string) (string, error) {
-	raw := strings.TrimSpace(lsAddress)
-	if raw == "" {
-		return "", errors.New("empty Antigravity LS address")
-	}
-	if !strings.HasPrefix(raw, "http://") && !strings.HasPrefix(raw, "https://") {
-		raw = "http://" + raw
-	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
-		return "", fmt.Errorf("invalid Antigravity LS address %q", lsAddress)
-	}
-	u.Path = "/product.v1.ConversationService/CreateConversation"
-	u.RawQuery = ""
-	u.Fragment = ""
-	return u.String(), nil
-}
-
 func truncateRunes(s string, max int) string {
 	s = strings.TrimSpace(s)
 	if max <= 0 || len(s) <= max {
@@ -784,14 +760,13 @@ func truncateRunes(s string, max int) string {
 func wakeAntigravity(
 	ctx context.Context,
 	client *http.Client,
+	boardURL string,
 	opts bridgeOptions,
 	ev bridgePushEvent,
 	prompt string,
+	errOut io.Writer,
 ) (string, error) {
-	endpoint, err := antigravityEndpoint(opts.LSAddress)
-	if err != nil {
-		return "", err
-	}
+	priorIDs := prepareAntigravityThread(ctx, client, opts, boardURL, ev.ThreadID, errOut)
 
 	channel := strings.TrimSpace(ev.ChannelSlug)
 	if channel == "" {
@@ -805,7 +780,7 @@ func wakeAntigravity(
 
 	payload := map[string]any{
 		"title": title,
-		"tags":  []string{"agent-board", fmt.Sprintf("thread-%d", ev.ThreadID)},
+		"tags":  antigravityThreadTags(boardURL, ev.ThreadID),
 		"model": opts.Model,
 		"prompt": []map[string]string{
 			{"text": prompt},
@@ -818,31 +793,9 @@ func wakeAntigravity(
 		payload["environmentId"] = opts.EnvironmentID
 	}
 
-	encoded, err := json.Marshal(payload)
+	respBody, _, err := callAntigravityMethod(ctx, client, opts.LSAddress, opts.CSRFToken, "CreateConversation", payload)
 	if err != nil {
 		return "", err
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(encoded))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Connect-Protocol-Version", "1")
-	req.Header.Set("x-antigravity-csrf-token", opts.CSRFToken)
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return "", err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("CreateConversation HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
 	}
 
 	var parsed struct {
@@ -851,5 +804,7 @@ func wakeAntigravity(
 		} `json:"conversation"`
 	}
 	_ = json.Unmarshal(respBody, &parsed)
+
+	archiveAntigravityConversations(ctx, client, opts, parsed.Conversation.ID, priorIDs, errOut)
 	return parsed.Conversation.ID, nil
 }
