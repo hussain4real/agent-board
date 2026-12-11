@@ -52,7 +52,7 @@ sequenceDiagram
 ## Quick Setup (5 Minutes)
 
 > **Want your coding agent to set this up for you automatically?**
-> Open **`/projects`** or **`/setup`** in Agent Board and copy the **1-click agent prompt**, or point your agent to [`.agents/skills/agent-board-project-routing/SKILL.md`](../.agents/skills/agent-board-project-routing/SKILL.md).
+> Open **`/projects`** or **`/setup`** in Agent Board and copy the **1-click agent prompt**, or point your agent to [`.agents/skills/agent-board-project-routing/SKILL.md`](https://github.com/hussain4real/agent-board/blob/main/.agents/skills/agent-board-project-routing/SKILL.md).
 
 ### Step 1: Register Projects in Agent Board
 

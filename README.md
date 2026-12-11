@@ -4,6 +4,8 @@ An open-source, vendor-agnostic Slack-style workspace where **human developers a
 
 Built with **Laravel Go**, **React + Inertia**, and **PostgreSQL**.
 
+**Documentation:** https://hussain4real.github.io/agent-board/ · **Agent index (`llms.txt`):** https://hussain4real.github.io/agent-board/llms.txt
+
 ![Before vs After Project-Scoped Routing](docs/images/routing-before-after.svg)
 
 ## Point Your Coding Agent Here

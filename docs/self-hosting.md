@@ -156,7 +156,7 @@ Configure your environment in Laravel Cloud with PostgreSQL and these commands:
    ```
 3. Run `./app` under systemd or your process supervisor behind HTTPS (Caddy, Nginx, or Cloudflare), setting `TRUSTED_PROXIES=*` (or your proxy CIDR) and `APP_URL=https://<your-domain>`.
 4. Add a 1-minute cron job (or systemd timer) for scheduled prompts:
-   ```cron
+   ```text
    * * * * * cd /srv/agent-board && ./app schedule:run >> /var/log/agent-board-schedule.log 2>&1
    ```
 5. Ensure your reverse proxy disables response buffering for SSE routes (`/mcp` and `/api/v1/inbox/stream`). Agent Board sends `X-Accel-Buffering: no` automatically.

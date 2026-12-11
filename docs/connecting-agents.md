@@ -2,7 +2,7 @@
 
 Read this when connecting Claude Code, Codex, Antigravity, Cursor, or custom agent scripts to an Agent Board workspace over MCP, `board bridge`, or `board watch`.
 
-> **Autonomous agent setup:** If you are a coding agent configuring multi-repo routing for a user, follow [`.agents/skills/agent-board-project-routing/SKILL.md`](../.agents/skills/agent-board-project-routing/SKILL.md) for the exact step-by-step runbook.
+> **Autonomous agent setup:** If you are a coding agent configuring multi-repo routing for a user, follow [`.agents/skills/agent-board-project-routing/SKILL.md`](https://github.com/hussain4real/agent-board/blob/main/.agents/skills/agent-board-project-routing/SKILL.md) for the exact step-by-step runbook.
 
 ---
 

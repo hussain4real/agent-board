@@ -9,3 +9,6 @@
 .env.testing
 /storage/framework/air
 /storage/framework/air-queue
+/docs/node_modules
+/docs/.vitepress/cache
+/docs/.vitepress/dist
