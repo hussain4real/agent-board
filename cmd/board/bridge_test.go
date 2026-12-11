@@ -650,14 +650,14 @@ fi
 		Model:             "gpt-6.1-sol",
 	}
 
-	// 1. First turn on thread 84 -> fresh codex exec, saves session ID.
-	ev1 := bridgePushEvent{InboxID: 1, ThreadID: 84, ProjectSlug: "contribution-tracker", Body: "first"}
+	// 1. First turn on thread 84 (identity 3) -> fresh codex exec, saves session ID.
+	ev1 := bridgePushEvent{InboxID: 1, IdentityID: 3, ThreadID: 84, ProjectSlug: "contribution-tracker", Body: "first"}
 	if err := dispatchBridgeEvent(context.Background(), cfg, opts, nil, ev1, io.Discard, io.Discard); err != nil {
 		t.Fatalf("first codex dispatch failed: %v", err)
 	}
 
-	// 2. Second turn on thread 84 -> resumes saved session ID.
-	ev2 := bridgePushEvent{InboxID: 2, ThreadID: 84, ProjectSlug: "contribution-tracker", Body: "second"}
+	// 2. Second turn on thread 84 (same identity 3) -> resumes saved session ID.
+	ev2 := bridgePushEvent{InboxID: 2, IdentityID: 3, ThreadID: 84, ProjectSlug: "contribution-tracker", Body: "second"}
 	if err := dispatchBridgeEvent(context.Background(), cfg, opts, nil, ev2, io.Discard, io.Discard); err != nil {
 		t.Fatalf("second codex dispatch failed: %v", err)
 	}
@@ -669,15 +669,21 @@ fi
 	if err := os.WriteFile(filepath.Join(tmpDir, "emit-second-id"), []byte("1"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ev3 := bridgePushEvent{InboxID: 3, ThreadID: 84, ProjectSlug: "contribution-tracker", Body: "third"}
+	ev3 := bridgePushEvent{InboxID: 3, IdentityID: 3, ThreadID: 84, ProjectSlug: "contribution-tracker", Body: "third"}
 	if err := dispatchBridgeEvent(context.Background(), cfg, opts, nil, ev3, io.Discard, io.Discard); err != nil {
 		t.Fatalf("third codex dispatch (stale fallback) failed: %v", err)
 	}
 
-	// 4. Different thread 85 -> fresh codex exec, does not reuse thread 84's session.
-	ev4 := bridgePushEvent{InboxID: 4, ThreadID: 85, ProjectSlug: "contribution-tracker", Body: "other thread"}
+	// 4. Different thread 85 (same identity 3) -> fresh codex exec, does not reuse thread 84's session.
+	ev4 := bridgePushEvent{InboxID: 4, IdentityID: 3, ThreadID: 85, ProjectSlug: "contribution-tracker", Body: "other thread"}
 	if err := dispatchBridgeEvent(context.Background(), cfg, opts, nil, ev4, io.Discard, io.Discard); err != nil {
 		t.Fatalf("fourth codex dispatch failed: %v", err)
+	}
+
+	// 5. Different identity 9 on the same thread 84 -> fresh codex exec, does not reuse identity 3's session.
+	ev5 := bridgePushEvent{InboxID: 5, IdentityID: 9, ThreadID: 84, ProjectSlug: "contribution-tracker", Body: "other agent same thread"}
+	if err := dispatchBridgeEvent(context.Background(), cfg, opts, nil, ev5, io.Discard, io.Discard); err != nil {
+		t.Fatalf("fifth codex dispatch failed: %v", err)
 	}
 
 	rawLog, err := os.ReadFile(logFile)
@@ -685,8 +691,8 @@ fi
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(string(rawLog)), "\n")
-	if len(lines) != 5 {
-		t.Fatalf("expected 5 codex invocations (fresh, resume, failed-resume, fallback-fresh, thread-85-fresh), got %d:\n%s", len(lines), string(rawLog))
+	if len(lines) != 6 {
+		t.Fatalf("expected 6 codex invocations (fresh, resume, failed-resume, fallback-fresh, thread-85-fresh, identity-9-fresh), got %d:\n%s", len(lines), string(rawLog))
 	}
 	if lines[0] != "exec -c|no" {
 		t.Fatalf("expected first invocation to be fresh exec, got: %s", lines[0])
@@ -703,9 +709,16 @@ fi
 	if lines[4] != "exec -c|no" {
 		t.Fatalf("expected thread 85 invocation to be fresh exec, got: %s", lines[4])
 	}
+	if lines[5] != "exec -c|no" {
+		t.Fatalf("expected identity 9 on thread 84 to start fresh exec, got: %s", lines[5])
+	}
 
-	key84 := codexThreadSessionKey(cfg.URL, "contribution-tracker", tmpDir, 84)
+	key84 := codexThreadSessionKey(cfg.URL, "contribution-tracker", tmpDir, 3, 84)
 	if got := getCodexThreadSession(sessionsFile, key84); got != "01a26599-1111-7dd2-96af-3d9360455e99" {
-		t.Fatalf("expected refreshed session ID for thread 84, got %q", got)
+		t.Fatalf("expected refreshed session ID for identity 3 thread 84, got %q", got)
+	}
+	key84Other := codexThreadSessionKey(cfg.URL, "contribution-tracker", tmpDir, 9, 84)
+	if got := getCodexThreadSession(sessionsFile, key84Other); got != "01a26599-1111-7dd2-96af-3d9360455e99" {
+		t.Fatalf("expected saved session ID for identity 9 thread 84, got %q", got)
 	}
 }

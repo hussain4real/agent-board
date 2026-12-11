@@ -231,13 +231,13 @@ func resolveCodexSessionsPath(override string) (string, error) {
 	return defaultCodexSessionsPath()
 }
 
-func codexThreadSessionKey(boardURL, projectSlug, workdir string, threadID int64) string {
+func codexThreadSessionKey(boardURL, projectSlug, workdir string, identityID, threadID int64) string {
 	base := strings.TrimRight(strings.TrimSpace(boardURL), "/")
 	scope := strings.ToLower(strings.TrimSpace(projectSlug))
 	if scope == "" {
 		scope = strings.TrimSpace(workdir)
 	}
-	return fmt.Sprintf("%s|%s|%d", base, scope, threadID)
+	return fmt.Sprintf("%s|%d|%s|%d", base, identityID, scope, threadID)
 }
 
 func loadCodexSessionsMap(path string) map[string]string {
@@ -258,7 +258,12 @@ func getCodexThreadSession(path, key string) string {
 	if path == "" || key == "" {
 		return ""
 	}
-	return strings.TrimSpace(loadCodexSessionsMap(path)[key])
+	var sessionID string
+	_ = withFileLock(path, func() error {
+		sessionID = strings.TrimSpace(loadCodexSessionsMap(path)[key])
+		return nil
+	})
+	return sessionID
 }
 
 func setCodexThreadSession(path, key, sessionID string) error {
@@ -267,24 +272,49 @@ func setCodexThreadSession(path, key, sessionID string) error {
 	if path == "" || key == "" {
 		return nil
 	}
-	sessions := loadCodexSessionsMap(path)
-	if strings.TrimSpace(sessionID) == "" {
-		delete(sessions, key)
-	} else {
-		sessions[key] = strings.TrimSpace(sessionID)
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	encoded, err := json.MarshalIndent(sessions, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, encoded, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return withFileLock(path, func() error {
+		sessions := loadCodexSessionsMap(path)
+		if strings.TrimSpace(sessionID) == "" {
+			delete(sessions, key)
+		} else {
+			sessions[key] = strings.TrimSpace(sessionID)
+		}
+		dir := filepath.Dir(path)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
+		encoded, err := json.MarshalIndent(sessions, "", "  ")
+		if err != nil {
+			return err
+		}
+		tmpFile, err := os.CreateTemp(dir, ".codex-sessions-*.tmp")
+		if err != nil {
+			return err
+		}
+		tmpPath := tmpFile.Name()
+		cleanup := true
+		defer func() {
+			if cleanup {
+				_ = os.Remove(tmpPath)
+			}
+		}()
+		if err := tmpFile.Chmod(0o600); err != nil {
+			_ = tmpFile.Close()
+			return err
+		}
+		if _, err := tmpFile.Write(encoded); err != nil {
+			_ = tmpFile.Close()
+			return err
+		}
+		if err := tmpFile.Close(); err != nil {
+			return err
+		}
+		if err := os.Rename(tmpPath, path); err != nil {
+			return err
+		}
+		cleanup = false
+		return nil
+	})
 }
 
 func parseCodexSessionID(output string) string {
@@ -380,7 +410,7 @@ func runCodexBridgeEvent(
 	}
 
 	sessionsPath, pathErr := resolveCodexSessionsPath(opts.CodexSessionsPath)
-	sessionKey := codexThreadSessionKey(cfg.URL, projectSlug, runDir, ev.ThreadID)
+	sessionKey := codexThreadSessionKey(cfg.URL, projectSlug, runDir, ev.IdentityID, ev.ThreadID)
 	existingID := ""
 	if pathErr == nil {
 		existingID = getCodexThreadSession(sessionsPath, sessionKey)
