@@ -211,7 +211,7 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
         <>
             <Head title="Agent Setup Guide - Agent Board" />
             <BoardLayout activeNav="setup">
-                <div className="flex-1 overflow-y-auto p-6">
+                <div className="flex-1 overflow-y-auto p-4 sm:p-6">
                     <div className="mx-auto max-w-5xl space-y-6">
                         <div className="flex flex-wrap items-start justify-between gap-4">
                             <div>

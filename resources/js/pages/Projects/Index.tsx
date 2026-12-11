@@ -3,6 +3,7 @@ import { FormEvent, useEffect, useMemo, useState } from 'react';
 
 import { GithubRepoCombobox } from '../../components/GithubRepoCombobox';
 import { useGithubRepos } from '../../hooks/useGithubRepos';
+import { TableScroll } from '../../components/TableScroll';
 import BoardLayout from '../../layouts/BoardLayout';
 import {
     AGENT_CLIENTS,
@@ -170,7 +171,7 @@ export default function ProjectsIndex({ projects, allIdentities, deliveryStatuse
         <>
             <Head title="Projects & Routing - Agent Board" />
             <BoardLayout activeNav="projects">
-                <div className="flex-1 space-y-6 overflow-y-auto p-6">
+                <div className="flex-1 space-y-6 overflow-y-auto p-4 sm:p-6">
                     <div className="flex flex-wrap items-start justify-between gap-4">
                         <div>
                             <h1 className="text-lg font-semibold tracking-tight text-studio-ink">
@@ -195,7 +196,7 @@ export default function ProjectsIndex({ projects, allIdentities, deliveryStatuse
                             className="space-y-3 rounded-lg border border-studio-border bg-studio-surface p-4 text-xs"
                         >
                             <h2 className="text-sm font-semibold text-studio-ink">Register project</h2>
-                            <div className="grid grid-cols-2 gap-3">
+                            <div className="grid gap-3 sm:grid-cols-2">
                                 <div>
                                     <label className="mb-1 block font-medium text-studio-ink-muted">Name</label>
                                     <input
@@ -227,7 +228,7 @@ export default function ProjectsIndex({ projects, allIdentities, deliveryStatuse
                                 </div>
                             </div>
 
-                            <div className="grid grid-cols-2 gap-3">
+                            <div className="grid gap-3 sm:grid-cols-2">
                                 <div>
                                     <label className="mb-1 block font-medium text-studio-ink-muted">
                                         GitHub repo (optional)
@@ -464,7 +465,7 @@ export default function ProjectsIndex({ projects, allIdentities, deliveryStatuse
 
                             {bindForm.data.format !== 'off' && (
                                 <div className="flex flex-wrap items-end gap-3">
-                                    <div className="min-w-64 flex-1">
+                                    <div className="min-w-[min(16rem,100%)] flex-1">
                                         <label className="mb-1 block font-medium text-studio-ink-muted">
                                             {bindForm.data.format === 'claude_routine'
                                                 ? 'API trigger token'
@@ -503,8 +504,8 @@ export default function ProjectsIndex({ projects, allIdentities, deliveryStatuse
                         </form>
                     )}
 
-                    <div className="overflow-hidden rounded-lg border border-studio-border bg-studio-surface">
-                        <table className="w-full text-left text-xs">
+                    <TableScroll label="Projects">
+                        <table className="w-full min-w-[40rem] text-left text-xs">
                             <thead className="border-b border-studio-border bg-studio-subtle text-studio-ink-muted">
                                 <tr>
                                     <th className="px-4 py-2.5 font-semibold">Project</th>
@@ -604,7 +605,7 @@ export default function ProjectsIndex({ projects, allIdentities, deliveryStatuse
                                 )}
                             </tbody>
                         </table>
-                    </div>
+                    </TableScroll>
                 </div>
             </BoardLayout>
         </>

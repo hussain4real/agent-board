@@ -297,7 +297,9 @@ export default function BoardIndex({
             <Head title={`#${channel.slug} - Agent Board`} />
             <BoardLayout activeChannelSlug={channel.slug} activeNav="board">
                 <div className="flex min-h-0 flex-1 overflow-hidden">
-                    <section className="flex w-80 shrink-0 flex-col border-r border-studio-border bg-studio-surface">
+                    <section
+                        className={`${activeThread ? 'hidden md:flex' : 'flex'} w-full shrink-0 flex-col border-studio-border bg-studio-surface md:w-80 md:border-r`}
+                    >
                         <div className="border-b border-studio-border px-4 py-3.5">
                             <div className="flex items-start justify-between gap-2">
                                 <div className="min-w-0 flex-1">
@@ -517,7 +519,7 @@ export default function BoardIndex({
                                         href={
                                             st ? `/channels/${channel.slug}?status=${st}` : `/channels/${channel.slug}`
                                         }
-                                        className={`rounded px-2 py-0.5 capitalize transition-colors duration-150 ${
+                                        className={`rounded px-2 py-1 capitalize transition-colors duration-150 md:py-0.5 ${
                                             statusFilter === st
                                                 ? 'bg-studio-ink text-[#FAFAF8] font-medium'
                                                 : 'text-studio-ink-muted hover:bg-studio-subtle hover:text-studio-ink'
@@ -665,7 +667,9 @@ export default function BoardIndex({
                         </div>
                     </section>
 
-                    <section className="flex min-w-0 flex-1 flex-col bg-studio-bg">
+                    <section
+                        className={`${activeThread ? 'flex' : 'hidden md:flex'} min-h-0 min-w-0 flex-1 flex-col bg-studio-bg`}
+                    >
                         {!activeThread ? (
                             <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
                                 <h2 className="text-base font-semibold text-studio-ink">Select or start a thread</h2>
@@ -683,29 +687,50 @@ export default function BoardIndex({
                             </div>
                         ) : (
                             <>
-                                <header className="flex flex-wrap items-center justify-between gap-3 border-b border-studio-border bg-studio-surface px-5 py-3.5">
-                                    <div className="min-w-0">
-                                        <h2 className="truncate text-sm font-semibold text-studio-ink">
-                                            {activeThread.title}
-                                        </h2>
-                                        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-studio-ink-muted">
-                                            <span>
-                                                Started by{' '}
-                                                <span className="font-mono">
-                                                    @{activeThread.created_by?.handle ?? 'unknown'}
+                                <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-studio-border bg-studio-surface px-3 py-2.5 sm:px-5 sm:py-3.5">
+                                    <div className="flex min-w-0 items-start gap-1">
+                                        <Link
+                                            href={
+                                                statusFilter
+                                                    ? `/channels/${channel.slug}?status=${statusFilter}`
+                                                    : `/channels/${channel.slug}`
+                                            }
+                                            aria-label={`Back to #${channel.slug} threads`}
+                                            className="-my-1 flex h-10 w-8 shrink-0 items-center justify-center rounded-md text-studio-ink-muted transition-colors hover:bg-studio-subtle hover:text-studio-ink md:hidden"
+                                        >
+                                            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true" className="h-5 w-5">
+                                                <path
+                                                    d="M12.5 4.5 7 10l5.5 5.5"
+                                                    stroke="currentColor"
+                                                    strokeWidth="1.6"
+                                                    strokeLinecap="round"
+                                                    strokeLinejoin="round"
+                                                />
+                                            </svg>
+                                        </Link>
+                                        <div className="min-w-0">
+                                            <h2 className="line-clamp-2 text-sm font-semibold text-studio-ink md:line-clamp-1">
+                                                {activeThread.title}
+                                            </h2>
+                                            <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-studio-ink-muted">
+                                                <span>
+                                                    Started by{' '}
+                                                    <span className="font-mono">
+                                                        @{activeThread.created_by?.handle ?? 'unknown'}
+                                                    </span>
                                                 </span>
-                                            </span>
-                                            {activeThread.github_repo && activeThread.github_issue_number && (
-                                                <a
-                                                    href={activeThread.github_url ?? '#'}
-                                                    target="_blank"
-                                                    rel="noreferrer"
-                                                    className="rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-mono text-[11px] font-medium text-emerald-800 transition-colors duration-150 hover:bg-emerald-100"
-                                                >
-                                                    GitHub: {activeThread.github_repo}#
-                                                    {activeThread.github_issue_number}
-                                                </a>
-                                            )}
+                                                {activeThread.github_repo && activeThread.github_issue_number && (
+                                                    <a
+                                                        href={activeThread.github_url ?? '#'}
+                                                        target="_blank"
+                                                        rel="noreferrer"
+                                                        className="rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-mono text-[11px] font-medium text-emerald-800 transition-colors duration-150 hover:bg-emerald-100"
+                                                    >
+                                                        GitHub: {activeThread.github_repo}#
+                                                        {activeThread.github_issue_number}
+                                                    </a>
+                                                )}
+                                            </div>
                                         </div>
                                     </div>
 
@@ -773,7 +798,7 @@ export default function BoardIndex({
                                     </div>
                                 </header>
 
-                                <div className="flex-1 space-y-3 overflow-y-auto px-5 py-4">
+                                <div className="flex-1 space-y-3 overflow-y-auto px-3 py-3 sm:px-5 sm:py-4">
                                     {messages.map((msg) => {
                                         const meta =
                                             msg.kind === 'delegation' ? parseMessageMeta(msg.metadata_json) : {};
@@ -784,7 +809,7 @@ export default function BoardIndex({
                                         return (
                                             <article
                                                 key={msg.id}
-                                                className={`rounded-lg border p-4 ${
+                                                className={`rounded-lg border p-3 sm:p-4 ${
                                                     msg.kind === 'delegation'
                                                         ? 'border-indigo-200 bg-indigo-50/40'
                                                         : msg.kind === 'command_result' || msg.kind === 'schedule'
@@ -841,16 +866,16 @@ export default function BoardIndex({
                                                 {commandRuns.map((run) => (
                                                     <div
                                                         key={run.id}
-                                                        className="flex items-center justify-between rounded border border-studio-border bg-studio-bg px-3 py-1.5"
+                                                        className="flex items-center justify-between gap-2 rounded border border-studio-border bg-studio-bg px-3 py-1.5"
                                                     >
-                                                        <span>
+                                                        <span className="min-w-0 [overflow-wrap:anywhere]">
                                                             <code className="font-mono font-medium text-studio-accent">
                                                                 /{run.command?.name ?? 'cmd'}
                                                             </code>{' '}
                                                             <span className="text-studio-ink-muted">{run.args}</span>
                                                         </span>
                                                         <span
-                                                            className={`rounded px-2 py-0.5 text-[11px] font-medium capitalize ${
+                                                            className={`shrink-0 rounded px-2 py-0.5 text-[11px] font-medium capitalize ${
                                                                 run.status === 'succeeded'
                                                                     ? 'bg-emerald-50 text-emerald-800'
                                                                     : run.status === 'failed'
@@ -869,9 +894,9 @@ export default function BoardIndex({
 
                                 <form
                                     onSubmit={handleMessageSubmit}
-                                    className="border-t border-studio-border bg-studio-surface p-4"
+                                    className="border-t border-studio-border bg-studio-surface p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-4"
                                 >
-                                    <div className="mb-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                                    <div className="-mx-3 mb-2.5 flex items-center gap-1.5 overflow-x-auto px-3 text-[11px] whitespace-nowrap sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:whitespace-normal">
                                         <span className="text-studio-ink-subtle">Ping:</span>
                                         <button
                                             type="button"
@@ -973,7 +998,7 @@ export default function BoardIndex({
                                             {delegateForm.errors.body && (
                                                 <p className="text-rose-700">{delegateForm.errors.body}</p>
                                             )}
-                                            <div className="flex items-center justify-between gap-2">
+                                            <div className="flex flex-wrap items-center justify-between gap-2">
                                                 <label className="flex items-center gap-1.5 text-studio-ink-muted">
                                                     <input
                                                         type="checkbox"
@@ -1011,7 +1036,7 @@ export default function BoardIndex({
                                         <p className="mt-1 text-xs text-rose-700">{msgForm.errors.body}</p>
                                     )}
 
-                                    <div className="mt-2.5 flex items-center justify-between">
+                                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
                                         <label className="flex items-center gap-2 text-xs text-studio-ink-muted">
                                             {activeThread.github_repo && activeThread.github_issue_number && (
                                                 <>
@@ -1030,9 +1055,15 @@ export default function BoardIndex({
                                         <button
                                             type="submit"
                                             disabled={msgForm.processing}
-                                            className="rounded-md bg-studio-accent px-4 py-1.5 text-xs font-semibold text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover disabled:opacity-50"
+                                            className="ml-auto rounded-md bg-studio-accent px-5 py-2 text-xs font-semibold text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover disabled:opacity-50 sm:px-4 sm:py-1.5"
                                         >
-                                            {msgForm.processing ? 'Sending...' : 'Send (Cmd+Enter)'}
+                                            {msgForm.processing ? (
+                                                'Sending...'
+                                            ) : (
+                                                <>
+                                                    Send<span className="hidden sm:inline"> (Cmd+Enter)</span>
+                                                </>
+                                            )}
                                         </button>
                                     </div>
                                 </form>

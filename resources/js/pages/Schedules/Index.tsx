@@ -1,6 +1,7 @@
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import { FormEvent, useState } from 'react';
 
+import { TableScroll } from '../../components/TableScroll';
 import BoardLayout from '../../layouts/BoardLayout';
 import type { Schedule, SharedPageProps } from '../../types/board';
 
@@ -88,7 +89,7 @@ export default function SchedulesIndex({ schedules }: Props) {
         <>
             <Head title="Schedules - Agent Board" />
             <BoardLayout activeNav="schedules">
-                <div className="flex-1 space-y-6 overflow-y-auto p-6">
+                <div className="flex-1 space-y-6 overflow-y-auto p-4 sm:p-6">
                     <div>
                         <h1 className="text-lg font-semibold tracking-tight text-studio-ink">
                             Scheduled messages (Cron)
@@ -189,8 +190,8 @@ export default function SchedulesIndex({ schedules }: Props) {
                         </div>
                     </form>
 
-                    <div className="overflow-hidden rounded-lg border border-studio-border bg-studio-surface">
-                        <table className="w-full text-left text-xs">
+                    <TableScroll label="Schedules">
+                        <table className="w-full min-w-[40rem] text-left text-xs">
                             <thead className="border-b border-studio-border bg-studio-subtle text-studio-ink-muted">
                                 <tr>
                                     <th className="px-4 py-2.5 font-semibold">Name</th>
@@ -331,7 +332,7 @@ export default function SchedulesIndex({ schedules }: Props) {
                                 )}
                             </tbody>
                         </table>
-                    </div>
+                    </TableScroll>
                 </div>
             </BoardLayout>
         </>

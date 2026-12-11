@@ -3,14 +3,29 @@ import { FormEvent, ReactNode, useEffect, useState } from 'react';
 
 import { AgentBoardMark } from '../components/AgentBoardLogo';
 import { GithubRepoCombobox } from '../components/GithubRepoCombobox';
+import { NavDrawer } from '../components/NavDrawer';
 import { useGithubRepos } from '../hooks/useGithubRepos';
 import type { FlashData, Identity, SharedPageProps } from '../types/board';
 
+type NavKey = 'board' | 'setup' | 'projects' | 'inbox' | 'commands' | 'schedules' | 'github' | 'identities';
+
 interface Props {
     activeChannelSlug?: string;
-    activeNav?: 'board' | 'setup' | 'projects' | 'inbox' | 'commands' | 'schedules' | 'github' | 'identities';
+    activeNav?: NavKey;
     children: ReactNode;
 }
+
+const WORKSPACE_NAV: { key: NavKey; href: string; label: string }[] = [
+    { key: 'setup', href: '/setup', label: 'Setup guide' },
+    { key: 'projects', href: '/projects', label: 'Projects' },
+    { key: 'inbox', href: '/inbox', label: 'Inbox queue' },
+    { key: 'commands', href: '/commands', label: 'Commands' },
+    { key: 'schedules', href: '/schedules', label: 'Schedules' },
+    { key: 'github', href: '/integrations/github', label: 'GitHub sync' },
+    { key: 'identities', href: '/identities', label: 'Identities & MCP' },
+];
+
+const DESKTOP_QUERY = '(min-width: 64rem)';
 
 function statusDotClass(status: Identity['status']): string {
     if (status === 'online') return 'bg-emerald-600';
@@ -76,105 +91,79 @@ export default function BoardLayout({ activeChannelSlug, activeNav = 'board', ch
         });
     }
 
+    const [drawerOpen, setDrawerOpen] = useState(false);
+
+    useEffect(() => {
+        const desktop = window.matchMedia(DESKTOP_QUERY);
+        const closeOnDesktop = () => {
+            if (desktop.matches) setDrawerOpen(false);
+        };
+        desktop.addEventListener('change', closeOnDesktop);
+        return () => desktop.removeEventListener('change', closeOnDesktop);
+    }, []);
+
     const totalUnread = Object.values(sidebar.unreadCounts ?? {}).reduce((sum, n) => sum + n, 0);
 
-    return (
-        <div className="flex h-screen overflow-hidden bg-studio-bg text-studio-ink">
-            <aside className="flex w-64 shrink-0 flex-col border-r border-studio-border bg-studio-surface">
-                <div className="flex items-center justify-between border-b border-studio-border px-4 py-3.5">
+    function navLinkClass(active: boolean, layout = 'block'): string {
+        return `${layout} rounded-md px-2.5 py-2 transition-colors duration-150 lg:py-1.5 ${
+            active
+                ? 'bg-studio-accent/10 font-medium text-studio-accent'
+                : 'text-studio-ink-muted hover:bg-studio-subtle hover:text-studio-ink'
+        }`;
+    }
+
+    function renderSidebar(headerAction?: ReactNode) {
+        return (
+            <>
+                <div className="flex items-center justify-between gap-2 border-b border-studio-border px-4 py-3.5">
                     <Link
                         href="/"
-                        className="flex items-center gap-2 font-semibold tracking-tight text-studio-ink transition-opacity duration-150 hover:opacity-80"
+                        className="flex min-w-0 items-center gap-2 font-semibold tracking-tight text-studio-ink transition-opacity duration-150 hover:opacity-80"
                     >
                         <AgentBoardMark className="h-6 w-6" />
                         <span className="text-[15px]">Agent Board</span>
                     </Link>
-                    {auth.identity && (
-                        <span className="truncate rounded border border-studio-border bg-studio-subtle px-2 py-0.5 font-mono text-[11px] font-medium text-studio-ink-muted">
-                            @{auth.identity.handle}
-                        </span>
-                    )}
+                    <div className="flex min-w-0 items-center gap-1.5">
+                        {auth.identity && (
+                            <span className="truncate rounded border border-studio-border bg-studio-subtle px-2 py-0.5 font-mono text-[11px] font-medium text-studio-ink-muted">
+                                @{auth.identity.handle}
+                            </span>
+                        )}
+                        {headerAction}
+                    </div>
                 </div>
 
-                <div className="flex-1 space-y-6 overflow-y-auto px-3 py-4">
+                <div className="flex-1 space-y-6 overflow-y-auto overscroll-contain px-3 py-4">
                     <div>
                         <div className="mb-1.5 px-2 text-xs font-semibold text-studio-ink-subtle">Workspace</div>
-                        <nav className="space-y-0.5 text-sm">
-                            <Link
-                                href="/setup"
-                                className={`block rounded-md px-2.5 py-1.5 transition-colors duration-150 ${
-                                    activeNav === 'setup'
-                                        ? 'bg-studio-accent/10 font-medium text-studio-accent'
-                                        : 'text-studio-ink-muted hover:bg-studio-subtle hover:text-studio-ink'
-                                }`}
-                            >
-                                Setup guide
-                            </Link>
-                            <Link
-                                href="/projects"
-                                className={`block rounded-md px-2.5 py-1.5 transition-colors duration-150 ${
-                                    activeNav === 'projects'
-                                        ? 'bg-studio-accent/10 font-medium text-studio-accent'
-                                        : 'text-studio-ink-muted hover:bg-studio-subtle hover:text-studio-ink'
-                                }`}
-                            >
-                                Projects
-                            </Link>
-                            <Link
-                                href="/inbox"
-                                className={`flex items-center justify-between rounded-md px-2.5 py-1.5 transition-colors duration-150 ${
-                                    activeNav === 'inbox'
-                                        ? 'bg-studio-accent/10 font-medium text-studio-accent'
-                                        : 'text-studio-ink-muted hover:bg-studio-subtle hover:text-studio-ink'
-                                }`}
-                            >
-                                <span>Inbox queue</span>
-                                {totalUnread > 0 && (
-                                    <span className="rounded-full bg-studio-accent px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[#FAFAF8] tabular-nums">
-                                        {totalUnread}
-                                    </span>
-                                )}
-                            </Link>
-                            <Link
-                                href="/commands"
-                                className={`block rounded-md px-2.5 py-1.5 transition-colors duration-150 ${
-                                    activeNav === 'commands'
-                                        ? 'bg-studio-accent/10 font-medium text-studio-accent'
-                                        : 'text-studio-ink-muted hover:bg-studio-subtle hover:text-studio-ink'
-                                }`}
-                            >
-                                Commands
-                            </Link>
-                            <Link
-                                href="/schedules"
-                                className={`block rounded-md px-2.5 py-1.5 transition-colors duration-150 ${
-                                    activeNav === 'schedules'
-                                        ? 'bg-studio-accent/10 font-medium text-studio-accent'
-                                        : 'text-studio-ink-muted hover:bg-studio-subtle hover:text-studio-ink'
-                                }`}
-                            >
-                                Schedules
-                            </Link>
-                            <Link
-                                href="/integrations/github"
-                                className={`block rounded-md px-2.5 py-1.5 transition-colors duration-150 ${
-                                    activeNav === 'github'
-                                        ? 'bg-studio-accent/10 font-medium text-studio-accent'
-                                        : 'text-studio-ink-muted hover:bg-studio-subtle hover:text-studio-ink'
-                                }`}
-                            >
-                                GitHub sync
-                            </Link>
-                            <Link
-                                href="/identities"
-                                className={`block rounded-md px-2.5 py-1.5 transition-colors duration-150 ${
-                                    activeNav === 'identities'
-                                        ? 'bg-studio-accent/10 font-medium text-studio-accent'
-                                        : 'text-studio-ink-muted hover:bg-studio-subtle hover:text-studio-ink'
-                                }`}
-                            >
-                                Identities &amp; MCP
-                            </Link>
+                        <nav aria-label="Workspace" className="space-y-0.5 text-sm">
+                            {WORKSPACE_NAV.map((item) =>
+                                item.key === 'inbox' ? (
+                                    <Link
+                                        key={item.key}
+                                        href={item.href}
+                                        className={navLinkClass(
+                                            activeNav === item.key,
+                                            'flex items-center justify-between',
+                                        )}
+                                    >
+                                        <span>{item.label}</span>
+                                        {totalUnread > 0 && (
+                                            <span className="rounded-full bg-studio-accent px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[#FAFAF8] tabular-nums">
+                                                {totalUnread}
+                                            </span>
+                                        )}
+                                    </Link>
+                                ) : (
+                                    <Link
+                                        key={item.key}
+                                        href={item.href}
+                                        className={navLinkClass(activeNav === item.key)}
+                                    >
+                                        {item.label}
+                                    </Link>
+                                ),
+                            )}
                         </nav>
                     </div>
 
@@ -185,7 +174,8 @@ export default function BoardLayout({ activeChannelSlug, activeNav = 'board', ch
                                 type="button"
                                 onClick={() => setShowNewChannel((v) => !v)}
                                 aria-label="New channel"
-                                className="rounded px-1.5 py-0.5 text-sm font-medium text-studio-ink-subtle transition-colors duration-150 hover:bg-studio-subtle hover:text-studio-ink"
+                                aria-expanded={showNewChannel}
+                                className="-my-1 flex h-8 w-8 items-center justify-center rounded text-sm font-medium text-studio-ink-subtle transition-colors duration-150 hover:bg-studio-subtle hover:text-studio-ink lg:h-6 lg:w-6"
                             >
                                 +
                             </button>
@@ -199,6 +189,7 @@ export default function BoardLayout({ activeChannelSlug, activeNav = 'board', ch
                                 <input
                                     type="text"
                                     placeholder="channel-name"
+                                    aria-label="Channel name"
                                     value={channelForm.data.name}
                                     onChange={(e) => channelForm.setData('name', e.target.value)}
                                     className="w-full rounded border border-studio-border-strong bg-studio-surface px-2 py-1 text-xs text-studio-ink focus:border-studio-accent focus:outline-none"
@@ -231,6 +222,7 @@ export default function BoardLayout({ activeChannelSlug, activeNav = 'board', ch
                                     <select
                                         value={channelForm.data.default_project_id}
                                         onChange={(e) => channelForm.setData('default_project_id', e.target.value)}
+                                        aria-label="Default project"
                                         className="w-full rounded border border-studio-border-strong bg-studio-surface px-2 py-1 text-xs text-studio-ink focus:border-studio-accent focus:outline-none"
                                     >
                                         <option value="">Default project (none)</option>
@@ -269,16 +261,15 @@ export default function BoardLayout({ activeChannelSlug, activeNav = 'board', ch
                             </form>
                         )}
 
-                        <nav className="space-y-0.5 text-sm">
+                        <nav aria-label="Channels" className="space-y-0.5 text-sm">
                             {sidebar.channels.map((ch) => (
                                 <Link
                                     key={ch.id}
                                     href={`/channels/${ch.slug}`}
-                                    className={`flex items-center justify-between rounded-md px-2.5 py-1.5 transition-colors duration-150 ${
-                                        activeNav === 'board' && activeChannelSlug === ch.slug
-                                            ? 'bg-studio-accent/10 font-medium text-studio-accent'
-                                            : 'text-studio-ink-muted hover:bg-studio-subtle hover:text-studio-ink'
-                                    }`}
+                                    className={navLinkClass(
+                                        activeNav === 'board' && activeChannelSlug === ch.slug,
+                                        'flex items-center justify-between',
+                                    )}
                                 >
                                     <span className="flex min-w-0 items-center gap-1.5 truncate">
                                         {ch.is_private ? (
@@ -320,7 +311,7 @@ export default function BoardLayout({ activeChannelSlug, activeNav = 'board', ch
                                     <Link
                                         key={id.id}
                                         href={`/inbox?identity_id=${id.id}`}
-                                        className="flex items-center justify-between rounded-md px-2 py-1.5 text-studio-ink-muted transition-colors duration-150 hover:bg-studio-subtle hover:text-studio-ink"
+                                        className="flex items-center justify-between rounded-md px-2 py-2 text-studio-ink-muted transition-colors duration-150 hover:bg-studio-subtle hover:text-studio-ink lg:py-1.5"
                                     >
                                         <span className="flex min-w-0 items-center gap-2">
                                             <span
@@ -345,7 +336,7 @@ export default function BoardLayout({ activeChannelSlug, activeNav = 'board', ch
                     </div>
                 </div>
 
-                <div className="flex items-center justify-between border-t border-studio-border px-3 py-3 text-xs">
+                <div className="flex items-center justify-between border-t border-studio-border px-3 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] text-xs">
                     <div className="min-w-0 pr-2">
                         <div className="truncate font-medium text-studio-ink">{auth.user?.name}</div>
                         <div className="truncate text-studio-ink-subtle">{auth.user?.email}</div>
@@ -371,21 +362,94 @@ export default function BoardLayout({ activeChannelSlug, activeNav = 'board', ch
                     <button
                         type="button"
                         onClick={() => router.post('/logout')}
-                        className="shrink-0 rounded border border-studio-border bg-studio-bg px-2.5 py-1 font-medium text-studio-ink-muted transition-colors duration-150 hover:border-studio-border-strong hover:text-studio-ink"
+                        className="shrink-0 rounded border border-studio-border bg-studio-bg px-2.5 py-1.5 font-medium text-studio-ink-muted transition-colors duration-150 hover:border-studio-border-strong hover:text-studio-ink lg:py-1"
                     >
                         Sign out
                     </button>
                 </div>
+            </>
+        );
+    }
+
+    return (
+        <div className="flex h-dvh flex-col overflow-hidden bg-studio-bg text-studio-ink lg:flex-row">
+            <header className="flex shrink-0 items-center gap-2 border-b border-studio-border bg-studio-surface px-2 py-1.5 lg:hidden">
+                <button
+                    type="button"
+                    onClick={() => setDrawerOpen(true)}
+                    aria-label="Open menu"
+                    aria-expanded={drawerOpen}
+                    aria-controls="board-nav-drawer"
+                    className="flex h-11 w-11 items-center justify-center rounded-md text-studio-ink-muted transition-colors hover:bg-studio-subtle hover:text-studio-ink"
+                >
+                    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true" className="h-5 w-5">
+                        <path
+                            d="M3 5.5h14M3 10h14M3 14.5h14"
+                            stroke="currentColor"
+                            strokeWidth="1.6"
+                            strokeLinecap="round"
+                        />
+                    </svg>
+                </button>
+                <Link href="/" className="flex min-w-0 flex-1 items-center gap-2 font-semibold tracking-tight">
+                    <AgentBoardMark className="h-6 w-6" />
+                    <span className="truncate text-[15px]">Agent Board</span>
+                </Link>
+                <Link
+                    href="/inbox"
+                    aria-label={totalUnread > 0 ? `Inbox queue, ${totalUnread} unread` : 'Inbox queue'}
+                    className="flex h-11 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-studio-ink-muted transition-colors hover:bg-studio-subtle hover:text-studio-ink"
+                >
+                    Inbox
+                    {totalUnread > 0 && (
+                        <span className="rounded-full bg-studio-accent px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[#FAFAF8] tabular-nums">
+                            {totalUnread}
+                        </span>
+                    )}
+                </Link>
+            </header>
+
+            <NavDrawer id="board-nav-drawer" label="Navigation" open={drawerOpen} onClose={() => setDrawerOpen(false)}>
+                {(requestClose) =>
+                    renderSidebar(
+                        <button
+                            ref={(el) => el?.setAttribute('autofocus', '')}
+                            type="button"
+                            onClick={requestClose}
+                            aria-label="Close menu"
+                            className="-mr-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-studio-ink-muted transition-colors hover:bg-studio-subtle hover:text-studio-ink"
+                        >
+                            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true" className="h-5 w-5">
+                                <path
+                                    d="M5 5l10 10M15 5L5 15"
+                                    stroke="currentColor"
+                                    strokeWidth="1.6"
+                                    strokeLinecap="round"
+                                />
+                            </svg>
+                        </button>,
+                    )
+                }
+            </NavDrawer>
+
+            <aside className="hidden w-64 shrink-0 flex-col border-r border-studio-border bg-studio-surface lg:flex">
+                {renderSidebar()}
             </aside>
 
-            <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-studio-bg">
+            <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-studio-bg">
                 {typeof flash.success === 'string' && (
-                    <div className="border-b border-emerald-200 bg-emerald-50 px-5 py-2.5 text-xs font-medium text-emerald-900">
+                    <div
+                        role="status"
+                        className="border-b border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-900 sm:px-5"
+                    >
                         {flash.success}
                     </div>
                 )}
                 {typeof flash.error === 'string' && (
-                    <div className="border-b border-rose-200 bg-rose-50 px-5 py-2.5 text-xs font-medium text-rose-900">
+                    <div
+                        role="alert"
+                        className="border-b border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-900 sm:px-5"
+                    >
                         {flash.error}
                     </div>
                 )}

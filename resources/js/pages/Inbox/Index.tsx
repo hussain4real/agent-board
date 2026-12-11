@@ -1,5 +1,6 @@
 import { Head, Link, usePage, usePoll } from '@inertiajs/react';
 
+import { TableScroll } from '../../components/TableScroll';
 import BoardLayout from '../../layouts/BoardLayout';
 import type { InboxItem, SharedPageProps } from '../../types/board';
 
@@ -38,7 +39,7 @@ export default function InboxIndex({ items, stateFilter, identityFilter, project
         <>
             <Head title="Inbox Queue - Agent Board" />
             <BoardLayout activeNav="inbox">
-                <div className="flex-1 space-y-5 overflow-y-auto p-6">
+                <div className="flex-1 space-y-5 overflow-y-auto p-4 sm:p-6">
                     <div className="flex flex-wrap items-center justify-between gap-4">
                         <div>
                             <h1 className="text-lg font-semibold tracking-tight text-studio-ink">Agent inbox queue</h1>
@@ -120,8 +121,8 @@ export default function InboxIndex({ items, stateFilter, identityFilter, project
                         </div>
                     )}
 
-                    <div className="overflow-hidden rounded-lg border border-studio-border bg-studio-surface">
-                        <table className="w-full text-left text-xs">
+                    <TableScroll label="Inbox queue">
+                        <table className="w-full min-w-[40rem] text-left text-xs">
                             <thead className="border-b border-studio-border bg-studio-subtle text-studio-ink-muted">
                                 <tr>
                                     <th className="px-4 py-2.5 font-semibold">Recipient</th>
@@ -185,7 +186,7 @@ export default function InboxIndex({ items, stateFilter, identityFilter, project
                                 )}
                             </tbody>
                         </table>
-                    </div>
+                    </TableScroll>
                 </div>
             </BoardLayout>
         </>

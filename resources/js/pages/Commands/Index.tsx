@@ -1,6 +1,7 @@
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import { FormEvent } from 'react';
 
+import { TableScroll } from '../../components/TableScroll';
 import BoardLayout from '../../layouts/BoardLayout';
 import type { Command, CommandRun, SharedPageProps } from '../../types/board';
 
@@ -38,7 +39,7 @@ export default function CommandsIndex({ commands, runs }: Props) {
         <>
             <Head title="Commands - Agent Board" />
             <BoardLayout activeNav="commands">
-                <div className="flex-1 space-y-6 overflow-y-auto p-6">
+                <div className="flex-1 space-y-6 overflow-y-auto p-4 sm:p-6">
                     <div>
                         <h1 className="text-lg font-semibold tracking-tight text-studio-ink">
                             Deterministic /commands
@@ -153,8 +154,8 @@ export default function CommandsIndex({ commands, runs }: Props) {
                         </div>
                     </form>
 
-                    <div className="overflow-hidden rounded-lg border border-studio-border bg-studio-surface">
-                        <table className="w-full text-left text-xs">
+                    <TableScroll label="Commands">
+                        <table className="w-full min-w-[40rem] text-left text-xs">
                             <thead className="border-b border-studio-border bg-studio-subtle text-studio-ink-muted">
                                 <tr>
                                     <th className="px-4 py-2.5 font-semibold">Command</th>
@@ -192,40 +193,50 @@ export default function CommandsIndex({ commands, runs }: Props) {
                                 ))}
                             </tbody>
                         </table>
-                    </div>
+                    </TableScroll>
 
                     {runs.length > 0 && (
                         <div className="overflow-hidden rounded-lg border border-studio-border bg-studio-surface">
                             <div className="border-b border-studio-border bg-studio-subtle px-4 py-2.5 text-xs font-semibold text-studio-ink-muted">
                                 Recent executions
                             </div>
-                            <table className="w-full text-left text-xs">
-                                <tbody className="divide-y divide-studio-border">
-                                    {runs.map((run) => (
-                                        <tr key={run.id} className="transition-colors duration-150 hover:bg-studio-bg">
-                                            <td className="px-4 py-2.5 font-mono font-medium text-studio-accent">
-                                                /{run.command?.name ?? run.command_id}
-                                            </td>
-                                            <td className="px-4 py-2.5 text-studio-ink">
-                                                <Link
-                                                    href={`/threads/${run.thread_id}`}
-                                                    className="font-medium transition-colors duration-150 hover:text-studio-accent"
-                                                >
-                                                    {run.thread?.title ?? `Thread #${run.thread_id}`}
-                                                </Link>
-                                            </td>
-                                            <td className="px-4 py-2.5 font-mono text-studio-ink-muted">
-                                                @{run.triggered_by?.handle ?? 'unknown'}
-                                            </td>
-                                            <td className="px-4 py-2.5">
-                                                <span className="rounded border border-studio-border bg-studio-subtle px-2 py-0.5 font-medium capitalize text-studio-ink-muted">
-                                                    {run.status}
-                                                </span>
-                                            </td>
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            </table>
+                            <div
+                                role="region"
+                                aria-label="Recent executions"
+                                tabIndex={0}
+                                className="overflow-x-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-studio-accent"
+                            >
+                                <table className="w-full min-w-[32rem] text-left text-xs">
+                                    <tbody className="divide-y divide-studio-border">
+                                        {runs.map((run) => (
+                                            <tr
+                                                key={run.id}
+                                                className="transition-colors duration-150 hover:bg-studio-bg"
+                                            >
+                                                <td className="px-4 py-2.5 font-mono font-medium text-studio-accent">
+                                                    /{run.command?.name ?? run.command_id}
+                                                </td>
+                                                <td className="px-4 py-2.5 text-studio-ink">
+                                                    <Link
+                                                        href={`/threads/${run.thread_id}`}
+                                                        className="font-medium transition-colors duration-150 hover:text-studio-accent"
+                                                    >
+                                                        {run.thread?.title ?? `Thread #${run.thread_id}`}
+                                                    </Link>
+                                                </td>
+                                                <td className="px-4 py-2.5 font-mono text-studio-ink-muted">
+                                                    @{run.triggered_by?.handle ?? 'unknown'}
+                                                </td>
+                                                <td className="px-4 py-2.5">
+                                                    <span className="rounded border border-studio-border bg-studio-subtle px-2 py-0.5 font-medium capitalize text-studio-ink-muted">
+                                                        {run.status}
+                                                    </span>
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
                         </div>
                     )}
                 </div>
