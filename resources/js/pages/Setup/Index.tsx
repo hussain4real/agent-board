@@ -338,7 +338,7 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                                 agent.
                             </p>
 
-                            <div className="mt-4 grid gap-2.5 sm:grid-cols-5">
+                            <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-5">
                                 {AGENT_CLIENTS.map((client) => {
                                     const active = selectedClient === client.id;
                                     return (
@@ -384,12 +384,12 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                                 you lost the one-time token.
                             </p>
 
-                            <div className="mt-4 grid items-start gap-6 lg:grid-cols-2">
+                            <div className="mt-4 grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
                                 <form onSubmit={submitCreate} className="min-w-0 space-y-3 text-xs">
                                     <div className="font-semibold text-studio-ink">
                                         Create new {clientMeta.label} identity
                                     </div>
-                                    <div className="grid gap-3 sm:grid-cols-2">
+                                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                                         <div>
                                             <label className="mb-1 block font-medium text-studio-ink-muted">
                                                 Handle
@@ -649,7 +649,7 @@ export default function SetupIndex({ allIdentities, channels, appUrl }: Props) {
                                     : 'Run these quick checks to confirm the end-to-end inbox loop works:'}
                             </p>
 
-                            <div className="mt-4 grid gap-4 md:grid-cols-3">
+                            <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-3">
                                 <div className="min-w-0 rounded-md border border-studio-border bg-studio-bg p-3.5 text-xs">
                                     <div className="flex items-center justify-between gap-2">
                                         <span className="font-semibold text-studio-ink">1. Identity check</span>

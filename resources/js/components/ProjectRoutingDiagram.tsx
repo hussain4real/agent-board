@@ -59,7 +59,7 @@ export function ProjectRoutingDiagram({ activeHandle, projects }: Props) {
 
     return (
         <div className="space-y-4 rounded-lg border border-studio-border bg-studio-bg p-4">
-            <div className="grid items-center gap-3 md:grid-cols-[1fr_auto_1fr_auto_1fr]">
+            <div className="grid grid-cols-1 items-center gap-3 md:grid-cols-[1fr_auto_1fr_auto_1fr]">
                 <div className="rounded-md border border-studio-border bg-studio-surface p-3 text-xs">
                     <div className="text-[10px] font-semibold uppercase tracking-wide text-studio-ink-subtle">
                         1. Trigger
@@ -119,7 +119,7 @@ export function ProjectRoutingDiagram({ activeHandle, projects }: Props) {
                     </span>
                 </div>
 
-                <div className="grid gap-2.5 md:grid-cols-3">
+                <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
                     {TIERS.map((tier) => {
                         const active = tier.key === selectedTier;
                         return (

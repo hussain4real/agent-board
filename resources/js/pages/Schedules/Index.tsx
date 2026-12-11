@@ -102,7 +102,7 @@ export default function SchedulesIndex({ schedules }: Props) {
 
                     <form
                         onSubmit={submit}
-                        className="grid gap-3.5 rounded-lg border border-studio-border bg-studio-surface p-4 text-xs md:grid-cols-4"
+                        className="grid grid-cols-1 gap-3.5 rounded-lg border border-studio-border bg-studio-surface p-4 text-xs md:grid-cols-4"
                     >
                         <div>
                             <label className="mb-1 block font-medium text-studio-ink-muted">Schedule name</label>

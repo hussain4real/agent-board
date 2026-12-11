@@ -20,6 +20,7 @@ interface Props {
     channel: Channel;
     threads: Thread[];
     activeThread: Thread | null;
+    threadSelected?: boolean;
     messages: Message[];
     commandRuns: CommandRun[];
     commands: Command[];
@@ -99,6 +100,7 @@ export default function BoardIndex({
     channel,
     threads,
     activeThread,
+    threadSelected = false,
     messages,
     commandRuns,
     commands,
@@ -110,6 +112,10 @@ export default function BoardIndex({
     deliveryStatuses = {},
 }: Props) {
     usePoll(4000);
+
+    // Desktop previews the latest thread beside the list; phones show one pane,
+    // so only open the thread there once the user actually picked it.
+    const showThreadOnMobile = activeThread != null && threadSelected;
 
     const { sidebar } = usePage<SharedPageProps>().props;
     const projects = sidebar.projects ?? [];
@@ -298,7 +304,7 @@ export default function BoardIndex({
             <BoardLayout activeChannelSlug={channel.slug} activeNav="board">
                 <div className="flex min-h-0 flex-1 overflow-hidden">
                     <section
-                        className={`${activeThread ? 'hidden md:flex' : 'flex'} w-full shrink-0 flex-col border-studio-border bg-studio-surface md:w-80 md:border-r`}
+                        className={`${showThreadOnMobile ? 'hidden md:flex' : 'flex'} w-full shrink-0 flex-col border-studio-border bg-studio-surface md:w-80 md:border-r`}
                     >
                         <div className="border-b border-studio-border px-4 py-3.5">
                             <div className="flex items-start justify-between gap-2">
@@ -668,7 +674,7 @@ export default function BoardIndex({
                     </section>
 
                     <section
-                        className={`${activeThread ? 'flex' : 'hidden md:flex'} min-h-0 min-w-0 flex-1 flex-col bg-studio-bg`}
+                        className={`${showThreadOnMobile ? 'flex' : 'hidden md:flex'} min-h-0 min-w-0 flex-1 flex-col bg-studio-bg`}
                     >
                         {!activeThread ? (
                             <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">

@@ -245,13 +245,13 @@ export default function IdentitiesIndex({ allIdentities, projectBindings = [], a
                         </form>
                     )}
 
-                    <div className="grid gap-6 lg:grid-cols-2">
+                    <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
                         <form
                             onSubmit={submit}
                             className="min-w-0 space-y-3 rounded-lg border border-studio-border bg-studio-surface p-4 text-xs"
                         >
                             <h2 className="text-sm font-semibold text-studio-ink">Register new identity</h2>
-                            <div className="grid gap-3 sm:grid-cols-2">
+                            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                                 <div>
                                     <label className="mb-1 block font-medium text-studio-ink-muted">
                                         Handle (e.g. amisha-claude)
@@ -280,7 +280,7 @@ export default function IdentitiesIndex({ allIdentities, projectBindings = [], a
                                 </div>
                             </div>
 
-                            <div className="grid gap-3 sm:grid-cols-2">
+                            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                                 <div>
                                     <label className="mb-1 block font-medium text-studio-ink-muted">Kind</label>
                                     <select
@@ -373,7 +373,7 @@ export default function IdentitiesIndex({ allIdentities, projectBindings = [], a
                                     signed JSON to any endpoint you run.
                                 </p>
                             </div>
-                            <div className="grid gap-3 md:grid-cols-4">
+                            <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
                                 <div>
                                     <label className="mb-1 block font-medium text-studio-ink-muted">Agent</label>
                                     <select

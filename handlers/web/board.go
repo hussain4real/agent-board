@@ -139,6 +139,7 @@ func renderBoard(r *web.Request, slug string, explicitThreadID int64) *web.Respo
 			}
 		}
 	}
+	threadSelected := selectedID > 0
 	if selectedID == 0 && len(threads) > 0 {
 		selectedID = threads[0].ID
 	}
@@ -237,6 +238,7 @@ func renderBoard(r *web.Request, slug string, explicitThreadID int64) *web.Respo
 		"channel":           ch,
 		"threads":           threads,
 		"activeThread":      activeThread,
+		"threadSelected":    threadSelected,
 		"messages":          messages,
 		"commandRuns":       commandRuns,
 		"commands":          cmds,

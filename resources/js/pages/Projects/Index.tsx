@@ -190,13 +190,13 @@ export default function ProjectsIndex({ projects, allIdentities, deliveryStatuse
                         </Link>
                     </div>
 
-                    <div className="grid gap-6 lg:grid-cols-2">
+                    <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
                         <form
                             onSubmit={submitProject}
                             className="space-y-3 rounded-lg border border-studio-border bg-studio-surface p-4 text-xs"
                         >
                             <h2 className="text-sm font-semibold text-studio-ink">Register project</h2>
-                            <div className="grid gap-3 sm:grid-cols-2">
+                            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                                 <div>
                                     <label className="mb-1 block font-medium text-studio-ink-muted">Name</label>
                                     <input
@@ -228,7 +228,7 @@ export default function ProjectsIndex({ projects, allIdentities, deliveryStatuse
                                 </div>
                             </div>
 
-                            <div className="grid gap-3 sm:grid-cols-2">
+                            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                                 <div>
                                     <label className="mb-1 block font-medium text-studio-ink-muted">
                                         GitHub repo (optional)
@@ -407,7 +407,7 @@ export default function ProjectsIndex({ projects, allIdentities, deliveryStatuse
                                     for that project, Agent Board fires this endpoint automatically.
                                 </p>
                             </div>
-                            <div className="grid gap-3 md:grid-cols-4">
+                            <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
                                 <div>
                                     <label className="mb-1 block font-medium text-studio-ink-muted">Project</label>
                                     <select

@@ -66,7 +66,16 @@ func TestAuthenticatedWebPagesAndFlows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	authed.Get(fmt.Sprintf("/threads/%d", th.ID)).AssertOK().AssertInertia("Board/Index")
+	authed.Get(fmt.Sprintf("/threads/%d", th.ID)).AssertOK().
+		AssertInertia("Board/Index").
+		AssertProp("threadSelected", true)
+	authed.Get(fmt.Sprintf("/channels/deployments?thread=%d", th.ID)).AssertOK().
+		AssertProp("threadSelected", true)
+	// The channel page still previews the latest thread, but flags it as not chosen
+	// so phones can show the thread list first.
+	authed.Get("/channels/deployments").AssertOK().
+		AssertProp("activeThread.title", "Release v1").
+		AssertProp("threadSelected", false)
 
 	ops, err := model.Query[models.Identity]().WhereEq("handle", "ops-agent").First(ctx)
 	if err != nil {
