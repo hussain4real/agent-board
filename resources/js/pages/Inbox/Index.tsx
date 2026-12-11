@@ -1,5 +1,6 @@
 import { Head, Link, usePage, usePoll } from '@inertiajs/react';
 
+import { stripMarkdown } from '../../components/MarkdownBody';
 import { TableScroll } from '../../components/TableScroll';
 import BoardLayout from '../../layouts/BoardLayout';
 import type { InboxItem, SharedPageProps } from '../../types/board';
@@ -22,6 +23,7 @@ export default function InboxIndex({ items, stateFilter, identityFilter, project
     usePoll(4000);
     const { sidebar } = usePage<SharedPageProps>().props;
     const projects = sidebar.projects ?? [];
+    const hasActiveFilters = Boolean(stateFilter || identityFilter || projectFilter);
 
     function inboxURL(overrides: { state?: string; identity_id?: string; project_id?: string }) {
         const qs = new URLSearchParams();
@@ -54,7 +56,8 @@ export default function InboxIndex({ items, stateFilter, identityFilter, project
                                 <Link
                                     key={st || 'all'}
                                     href={inboxURL({ state: st })}
-                                    className={`rounded-md px-2.5 py-1 font-medium capitalize transition-colors duration-150 ${
+                                    aria-current={stateFilter === st ? 'page' : undefined}
+                                    className={`rounded-md px-2.5 py-1.5 font-medium capitalize transition-colors duration-150 sm:py-1 ${
                                         stateFilter === st
                                             ? 'bg-studio-accent text-[#FAFAF8]'
                                             : 'border border-studio-border bg-studio-surface text-studio-ink-muted hover:border-studio-border-strong hover:text-studio-ink'
@@ -69,10 +72,11 @@ export default function InboxIndex({ items, stateFilter, identityFilter, project
                     <div className="flex flex-wrap gap-1.5 text-xs">
                         <Link
                             href={inboxURL({ identity_id: '' })}
-                            className={`rounded-md px-2.5 py-1 transition-colors duration-150 ${
+                            aria-current={!identityFilter ? 'page' : undefined}
+                            className={`rounded-md px-2.5 py-1.5 transition-colors duration-150 sm:py-1 ${
                                 !identityFilter
                                     ? 'bg-studio-ink font-medium text-[#FAFAF8]'
-                                    : 'text-studio-ink-muted hover:bg-studio-subtle hover:text-studio-ink'
+                                    : 'border border-studio-border bg-studio-surface text-studio-ink-muted hover:border-studio-border-strong hover:text-studio-ink'
                             }`}
                         >
                             Everyone
@@ -81,10 +85,11 @@ export default function InboxIndex({ items, stateFilter, identityFilter, project
                             <Link
                                 key={id.id}
                                 href={inboxURL({ identity_id: String(id.id) })}
-                                className={`rounded-md px-2.5 py-1 font-mono transition-colors duration-150 ${
+                                aria-current={identityFilter === String(id.id) ? 'page' : undefined}
+                                className={`rounded-md px-2.5 py-1.5 font-mono transition-colors duration-150 sm:py-1 ${
                                     identityFilter === String(id.id)
                                         ? 'bg-studio-ink font-medium text-[#FAFAF8]'
-                                        : 'text-studio-ink-muted hover:bg-studio-subtle hover:text-studio-ink'
+                                        : 'border border-studio-border bg-studio-surface text-studio-ink-muted hover:border-studio-border-strong hover:text-studio-ink'
                                 }`}
                             >
                                 @{id.handle}
@@ -97,10 +102,11 @@ export default function InboxIndex({ items, stateFilter, identityFilter, project
                             <span className="text-studio-ink-subtle">Project:</span>
                             <Link
                                 href={inboxURL({ project_id: '' })}
-                                className={`rounded-md px-2.5 py-1 transition-colors duration-150 ${
+                                aria-current={!projectFilter ? 'page' : undefined}
+                                className={`rounded-md px-2.5 py-1.5 transition-colors duration-150 sm:py-1 ${
                                     !projectFilter
                                         ? 'bg-indigo-600 font-medium text-white'
-                                        : 'text-studio-ink-muted hover:bg-studio-subtle hover:text-studio-ink'
+                                        : 'border border-studio-border bg-studio-surface text-studio-ink-muted hover:border-studio-border-strong hover:text-studio-ink'
                                 }`}
                             >
                                 All projects
@@ -109,10 +115,11 @@ export default function InboxIndex({ items, stateFilter, identityFilter, project
                                 <Link
                                     key={p.id}
                                     href={inboxURL({ project_id: String(p.id) })}
-                                    className={`rounded-md px-2.5 py-1 font-mono transition-colors duration-150 ${
+                                    aria-current={projectFilter === String(p.id) ? 'page' : undefined}
+                                    className={`rounded-md px-2.5 py-1.5 font-mono transition-colors duration-150 sm:py-1 ${
                                         projectFilter === String(p.id)
                                             ? 'bg-indigo-600 font-medium text-white'
-                                            : 'text-studio-ink-muted hover:bg-studio-subtle hover:text-studio-ink'
+                                            : 'border border-studio-border bg-studio-surface text-studio-ink-muted hover:border-studio-border-strong hover:text-studio-ink'
                                     }`}
                                 >
                                     {p.slug}
@@ -136,7 +143,19 @@ export default function InboxIndex({ items, stateFilter, identityFilter, project
                                 {items.length === 0 ? (
                                     <tr>
                                         <td colSpan={5} className="px-4 py-8 text-center text-studio-ink-subtle">
-                                            Inbox queue is clear.
+                                            {hasActiveFilters ? (
+                                                <>
+                                                    <p>No inbox items match your current filters.</p>
+                                                    <Link
+                                                        href="/inbox"
+                                                        className="mt-2 inline-block font-medium text-studio-accent hover:underline"
+                                                    >
+                                                        Clear filters
+                                                    </Link>
+                                                </>
+                                            ) : (
+                                                'Inbox queue is clear.'
+                                            )}
                                         </td>
                                     </tr>
                                 ) : (
@@ -167,7 +186,7 @@ export default function InboxIndex({ items, stateFilter, identityFilter, project
                                                     )}
                                                 </div>
                                                 <p className="mt-0.5 line-clamp-2 text-studio-ink-muted">
-                                                    {item.message?.body ?? ''}
+                                                    {stripMarkdown(item.message?.body ?? '')}
                                                 </p>
                                             </td>
                                             <td className="px-4 py-3 font-mono text-studio-ink-muted">

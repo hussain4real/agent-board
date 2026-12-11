@@ -35,7 +35,7 @@ interface Props {
 export default function SchedulesIndex({ schedules }: Props) {
     const page = usePage<SharedPageProps>();
     const { sidebar } = page.props;
-    const errors = (page.props.errors ?? {}) as Record<string, string>;
+    const pageErrors = (page.props.errors ?? {}) as Record<string, string>;
 
     const detectedTz = detectBrowserTimezone();
     const timezoneOptions = BASE_TIMEZONES.includes(detectedTz) ? BASE_TIMEZONES : [detectedTz, ...BASE_TIMEZONES];
@@ -55,15 +55,20 @@ export default function SchedulesIndex({ schedules }: Props) {
 
     function submit(e: FormEvent) {
         e.preventDefault();
-        const payload: Record<string, unknown> = {
-            ...form.data,
-            channel_id: Number(form.data.channel_id),
-            target_identity_id: form.data.target_identity_id ? Number(form.data.target_identity_id) : null,
-        };
-        router.post('/schedules', payload as never, {
-            onSuccess: () => form.reset('name'),
+        form.transform((data) => ({
+            ...data,
+            channel_id: Number(data.channel_id),
+            target_identity_id: data.target_identity_id ? Number(data.target_identity_id) : null,
+        }));
+        form.post('/schedules', {
+            onSuccess: () => form.reset('name', 'cron_expr', 'message_template'),
         });
     }
+
+    const nameError = form.errors.name || pageErrors.name;
+    const cronError = form.errors.cron_expr || (editingId === null ? pageErrors.cron_expr : undefined);
+    const timezoneError = form.errors.timezone || (editingId === null ? pageErrors.timezone : undefined);
+    const messageTemplateError = form.errors.message_template || pageErrors.message_template;
 
     function startEdit(s: Schedule) {
         setEditingId(s.id);
@@ -105,33 +110,51 @@ export default function SchedulesIndex({ schedules }: Props) {
                         className="grid grid-cols-1 gap-3.5 rounded-lg border border-studio-border bg-studio-surface p-4 text-xs md:grid-cols-4"
                     >
                         <div>
-                            <label className="mb-1 block font-medium text-studio-ink-muted">Schedule name</label>
+                            <label htmlFor="schedule-name" className="mb-1 block font-medium text-studio-ink-muted">
+                                Schedule name
+                                <span aria-hidden="true" className="text-rose-700">
+                                    {' '}
+                                    *
+                                </span>
+                            </label>
                             <input
+                                id="schedule-name"
                                 type="text"
                                 required
                                 placeholder="Morning triage"
                                 value={form.data.name}
                                 onChange={(e) => form.setData('name', e.target.value)}
-                                className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-2 text-studio-ink focus:border-studio-accent focus:bg-studio-surface sm:py-1.5"
                             />
+                            {nameError && <p className="mt-1 text-rose-700">{nameError}</p>}
                         </div>
                         <div>
-                            <label className="mb-1 block font-medium text-studio-ink-muted">Cron (5-field)</label>
+                            <label htmlFor="schedule-cron" className="mb-1 block font-medium text-studio-ink-muted">
+                                Cron (5-field)
+                                <span aria-hidden="true" className="text-rose-700">
+                                    {' '}
+                                    *
+                                </span>
+                            </label>
                             <input
+                                id="schedule-cron"
                                 type="text"
                                 required
                                 value={form.data.cron_expr}
                                 onChange={(e) => form.setData('cron_expr', e.target.value)}
-                                className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 font-mono text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-2 font-mono text-studio-ink focus:border-studio-accent focus:bg-studio-surface sm:py-1.5"
                             />
-                            {errors.cron_expr && <p className="mt-1 text-rose-700">{errors.cron_expr}</p>}
+                            {cronError && <p className="mt-1 text-rose-700">{cronError}</p>}
                         </div>
                         <div>
-                            <label className="mb-1 block font-medium text-studio-ink-muted">Timezone</label>
+                            <label htmlFor="schedule-timezone" className="mb-1 block font-medium text-studio-ink-muted">
+                                Timezone
+                            </label>
                             <select
+                                id="schedule-timezone"
                                 value={form.data.timezone}
                                 onChange={(e) => form.setData('timezone', e.target.value)}
-                                className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-2 text-studio-ink focus:border-studio-accent focus:bg-studio-surface sm:py-1.5"
                             >
                                 {timezoneOptions.map((tz) => (
                                     <option key={tz} value={tz}>
@@ -139,14 +162,17 @@ export default function SchedulesIndex({ schedules }: Props) {
                                     </option>
                                 ))}
                             </select>
-                            {errors.timezone && <p className="mt-1 text-rose-700">{errors.timezone}</p>}
+                            {timezoneError && <p className="mt-1 text-rose-700">{timezoneError}</p>}
                         </div>
                         <div>
-                            <label className="mb-1 block font-medium text-studio-ink-muted">Channel</label>
+                            <label htmlFor="schedule-channel" className="mb-1 block font-medium text-studio-ink-muted">
+                                Channel
+                            </label>
                             <select
+                                id="schedule-channel"
                                 value={form.data.channel_id}
                                 onChange={(e) => form.setData('channel_id', Number(e.target.value))}
-                                className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-2 text-studio-ink focus:border-studio-accent focus:bg-studio-surface sm:py-1.5"
                             >
                                 {sidebar.channels.map((ch) => (
                                     <option key={ch.id} value={ch.id}>
@@ -156,11 +182,14 @@ export default function SchedulesIndex({ schedules }: Props) {
                             </select>
                         </div>
                         <div>
-                            <label className="mb-1 block font-medium text-studio-ink-muted">Target agent / human</label>
+                            <label htmlFor="schedule-target" className="mb-1 block font-medium text-studio-ink-muted">
+                                Target agent / human
+                            </label>
                             <select
+                                id="schedule-target"
                                 value={form.data.target_identity_id}
                                 onChange={(e) => form.setData('target_identity_id', e.target.value)}
-                                className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-2 text-studio-ink focus:border-studio-accent focus:bg-studio-surface sm:py-1.5"
                             >
                                 <option value="">Channel only (parse @mentions in template)</option>
                                 {sidebar.identities.map((id) => (
@@ -171,19 +200,28 @@ export default function SchedulesIndex({ schedules }: Props) {
                             </select>
                         </div>
                         <div className="md:col-span-3">
-                            <label className="mb-1 block font-medium text-studio-ink-muted">Message template</label>
+                            <label htmlFor="schedule-message" className="mb-1 block font-medium text-studio-ink-muted">
+                                Message template
+                                <span aria-hidden="true" className="text-rose-700">
+                                    {' '}
+                                    *
+                                </span>
+                            </label>
                             <input
+                                id="schedule-message"
                                 type="text"
                                 required
                                 value={form.data.message_template}
                                 onChange={(e) => form.setData('message_template', e.target.value)}
-                                className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-2 text-studio-ink focus:border-studio-accent focus:bg-studio-surface sm:py-1.5"
                             />
+                            {messageTemplateError && <p className="mt-1 text-rose-700">{messageTemplateError}</p>}
                         </div>
                         <div className="md:col-span-4 flex justify-end">
                             <button
                                 type="submit"
-                                className="rounded-md bg-studio-accent px-4 py-1.5 font-semibold text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover"
+                                disabled={form.processing}
+                                className="rounded-md bg-studio-accent px-4 py-2 font-semibold text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover disabled:opacity-50 sm:py-1.5"
                             >
                                 Create schedule
                             </button>
@@ -236,26 +274,34 @@ export default function SchedulesIndex({ schedules }: Props) {
                                                 </td>
                                                 <td className="px-4 py-3">
                                                     {isEditing ? (
-                                                        <div className="flex flex-wrap items-center gap-2">
-                                                            <input
-                                                                type="text"
-                                                                aria-label="Edit cron expression"
-                                                                value={editCron}
-                                                                onChange={(e) => setEditCron(e.target.value)}
-                                                                className="w-28 rounded border border-studio-border-strong bg-studio-bg px-2 py-1 font-mono text-[11px] text-studio-ink focus:border-studio-accent focus:outline-none"
-                                                            />
-                                                            <select
-                                                                aria-label="Edit timezone"
-                                                                value={editTimezone}
-                                                                onChange={(e) => setEditTimezone(e.target.value)}
-                                                                className="rounded border border-studio-border-strong bg-studio-bg px-2 py-1 text-[11px] text-studio-ink focus:border-studio-accent focus:outline-none"
-                                                            >
-                                                                {rowTimezoneOptions.map((tz) => (
-                                                                    <option key={tz} value={tz}>
-                                                                        {tz}
-                                                                    </option>
-                                                                ))}
-                                                            </select>
+                                                        <div className="space-y-1">
+                                                            <div className="flex flex-wrap items-center gap-2">
+                                                                <input
+                                                                    type="text"
+                                                                    aria-label="Edit cron expression"
+                                                                    value={editCron}
+                                                                    onChange={(e) => setEditCron(e.target.value)}
+                                                                    className="w-28 rounded border border-studio-border-strong bg-studio-bg px-2 py-2 font-mono text-[11px] text-studio-ink focus:border-studio-accent sm:py-1.5"
+                                                                />
+                                                                <select
+                                                                    aria-label="Edit timezone"
+                                                                    value={editTimezone}
+                                                                    onChange={(e) => setEditTimezone(e.target.value)}
+                                                                    className="rounded border border-studio-border-strong bg-studio-bg px-2 py-2 text-[11px] text-studio-ink focus:border-studio-accent sm:py-1.5"
+                                                                >
+                                                                    {rowTimezoneOptions.map((tz) => (
+                                                                        <option key={tz} value={tz}>
+                                                                            {tz}
+                                                                        </option>
+                                                                    ))}
+                                                                </select>
+                                                            </div>
+                                                            {pageErrors.cron_expr && (
+                                                                <p className="text-rose-700">{pageErrors.cron_expr}</p>
+                                                            )}
+                                                            {pageErrors.timezone && (
+                                                                <p className="text-rose-700">{pageErrors.timezone}</p>
+                                                            )}
                                                         </div>
                                                     ) : (
                                                         <div>
@@ -280,14 +326,14 @@ export default function SchedulesIndex({ schedules }: Props) {
                                                             <button
                                                                 type="button"
                                                                 onClick={() => saveEdit(s.id)}
-                                                                className="rounded bg-studio-accent px-2.5 py-1 font-medium text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover"
+                                                                className="rounded bg-studio-accent px-2.5 py-2 font-medium text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover sm:py-1.5"
                                                             >
                                                                 Save
                                                             </button>
                                                             <button
                                                                 type="button"
                                                                 onClick={() => setEditingId(null)}
-                                                                className="rounded border border-studio-border px-2.5 py-1 text-studio-ink-muted transition-colors duration-150 hover:text-studio-ink"
+                                                                className="rounded border border-studio-border px-2.5 py-2 text-studio-ink-muted transition-colors duration-150 hover:text-studio-ink sm:py-1.5"
                                                             >
                                                                 Cancel
                                                             </button>
@@ -297,7 +343,7 @@ export default function SchedulesIndex({ schedules }: Props) {
                                                             <button
                                                                 type="button"
                                                                 onClick={() => startEdit(s)}
-                                                                className="rounded border border-studio-border bg-studio-bg px-2.5 py-1 text-studio-ink transition-colors duration-150 hover:border-studio-border-strong"
+                                                                className="rounded border border-studio-border bg-studio-bg px-2.5 py-2 text-studio-ink transition-colors duration-150 hover:border-studio-border-strong sm:py-1.5"
                                                             >
                                                                 Edit
                                                             </button>
@@ -306,7 +352,7 @@ export default function SchedulesIndex({ schedules }: Props) {
                                                                 onClick={() =>
                                                                     router.post(`/schedules/${s.id}/trigger`)
                                                                 }
-                                                                className="rounded border border-blue-200 bg-blue-50 px-2.5 py-1 font-medium text-studio-accent transition-colors duration-150 hover:bg-blue-100"
+                                                                className="rounded border border-blue-200 bg-blue-50 px-2.5 py-2 font-medium text-studio-accent transition-colors duration-150 hover:bg-blue-100 sm:py-1.5"
                                                             >
                                                                 Trigger now
                                                             </button>
@@ -315,7 +361,7 @@ export default function SchedulesIndex({ schedules }: Props) {
                                                                 onClick={() =>
                                                                     router.patch(`/schedules/${s.id}/toggle`)
                                                                 }
-                                                                className={`rounded border px-2.5 py-1 font-medium transition-colors duration-150 ${
+                                                                className={`rounded border px-2.5 py-2 font-medium transition-colors duration-150 sm:py-1.5 ${
                                                                     s.is_enabled
                                                                         ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
                                                                         : 'border-studio-border bg-studio-subtle text-studio-ink-muted'

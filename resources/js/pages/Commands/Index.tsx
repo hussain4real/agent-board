@@ -11,7 +11,9 @@ interface Props {
 }
 
 export default function CommandsIndex({ commands, runs }: Props) {
-    const { sidebar } = usePage<SharedPageProps>().props;
+    const page = usePage<SharedPageProps>();
+    const { sidebar } = page.props;
+    const pageErrors = (page.props.errors ?? {}) as Record<string, string>;
 
     const form = useForm({
         name: '',
@@ -26,14 +28,21 @@ export default function CommandsIndex({ commands, runs }: Props) {
 
     function submit(e: FormEvent) {
         e.preventDefault();
-        const payload: Record<string, unknown> = {
-            ...form.data,
-            target_identity_id: form.data.target_identity_id ? Number(form.data.target_identity_id) : null,
-        };
-        router.post('/commands', payload as never, {
+        form.transform((data) => ({
+            ...data,
+            target_identity_id: data.target_identity_id ? Number(data.target_identity_id) : null,
+        }));
+        form.post('/commands', {
             onSuccess: () => form.reset('name', 'description', 'webhook_url', 'github_workflow'),
         });
     }
+
+    const nameError = form.errors.name || pageErrors.name;
+    const handlerTypeError = form.errors.handler_type || pageErrors.handler_type;
+    const targetIdentityError = form.errors.target_identity_id || pageErrors.target_identity_id;
+    const webhookUrlError = form.errors.webhook_url || pageErrors.webhook_url;
+    const githubWorkflowError = form.errors.github_workflow || pageErrors.github_workflow;
+    const promptTemplateError = form.errors.prompt_template || pageErrors.prompt_template;
 
     return (
         <>
@@ -58,96 +67,153 @@ export default function CommandsIndex({ commands, runs }: Props) {
                         className="grid grid-cols-1 gap-3.5 rounded-lg border border-studio-border bg-studio-surface p-4 text-xs md:grid-cols-3"
                     >
                         <div>
-                            <label className="mb-1 block font-medium text-studio-ink-muted">
+                            <label htmlFor="command-name" className="mb-1 block font-medium text-studio-ink-muted">
                                 Command name (without /)
+                                <span aria-hidden="true" className="text-rose-700">
+                                    {' '}
+                                    *
+                                </span>
                             </label>
                             <input
+                                id="command-name"
                                 type="text"
                                 required
                                 placeholder="qa-audit"
                                 value={form.data.name}
                                 onChange={(e) => form.setData('name', e.target.value)}
-                                className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 font-mono text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-2 font-mono text-studio-ink focus:border-studio-accent focus:bg-studio-surface sm:py-1.5"
                             />
+                            {nameError && <p className="mt-1 text-rose-700">{nameError}</p>}
                         </div>
                         <div>
-                            <label className="mb-1 block font-medium text-studio-ink-muted">Handler type</label>
+                            <label
+                                htmlFor="command-handler-type"
+                                className="mb-1 block font-medium text-studio-ink-muted"
+                            >
+                                Handler type
+                            </label>
                             <select
+                                id="command-handler-type"
                                 value={form.data.handler_type}
                                 onChange={(e) => form.setData('handler_type', e.target.value)}
-                                className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-2 text-studio-ink focus:border-studio-accent focus:bg-studio-surface sm:py-1.5"
                             >
                                 <option value="agent_dispatch">Agent Dispatch (enqueue target inbox)</option>
                                 <option value="builtin">Built-in</option>
                                 <option value="webhook">Signed HTTP Webhook</option>
                                 <option value="github_dispatch">GitHub Actions workflow_dispatch</option>
                             </select>
+                            {handlerTypeError && <p className="mt-1 text-rose-700">{handlerTypeError}</p>}
                         </div>
-                        <div>
-                            <label className="mb-1 block font-medium text-studio-ink-muted">
-                                Target agent / human (optional)
-                            </label>
-                            <select
-                                value={form.data.target_identity_id}
-                                onChange={(e) => form.setData('target_identity_id', e.target.value)}
-                                className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                        {(form.data.handler_type === 'agent_dispatch' || form.data.handler_type === 'builtin') && (
+                            <div>
+                                <label
+                                    htmlFor="command-target-identity"
+                                    className="mb-1 block font-medium text-studio-ink-muted"
+                                >
+                                    Target agent / human (optional)
+                                </label>
+                                <select
+                                    id="command-target-identity"
+                                    value={form.data.target_identity_id}
+                                    onChange={(e) => form.setData('target_identity_id', e.target.value)}
+                                    className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-2 text-studio-ink focus:border-studio-accent focus:bg-studio-surface sm:py-1.5"
+                                >
+                                    <option value="">None</option>
+                                    {sidebar.identities.map((id) => (
+                                        <option key={id.id} value={id.id}>
+                                            @{id.handle} ({id.vendor})
+                                        </option>
+                                    ))}
+                                </select>
+                                {targetIdentityError && <p className="mt-1 text-rose-700">{targetIdentityError}</p>}
+                            </div>
+                        )}
+                        {form.data.handler_type === 'webhook' && (
+                            <div>
+                                <label
+                                    htmlFor="command-webhook-url"
+                                    className="mb-1 block font-medium text-studio-ink-muted"
+                                >
+                                    Webhook URL
+                                    <span aria-hidden="true" className="text-rose-700">
+                                        {' '}
+                                        *
+                                    </span>
+                                </label>
+                                <input
+                                    id="command-webhook-url"
+                                    type="url"
+                                    required
+                                    placeholder="https://..."
+                                    value={form.data.webhook_url}
+                                    onChange={(e) => form.setData('webhook_url', e.target.value)}
+                                    className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-2 font-mono text-studio-ink focus:border-studio-accent focus:bg-studio-surface sm:py-1.5"
+                                />
+                                {webhookUrlError && <p className="mt-1 text-rose-700">{webhookUrlError}</p>}
+                            </div>
+                        )}
+                        {form.data.handler_type === 'github_dispatch' && (
+                            <div>
+                                <label
+                                    htmlFor="command-github-workflow"
+                                    className="mb-1 block font-medium text-studio-ink-muted"
+                                >
+                                    GitHub workflow filename
+                                    <span aria-hidden="true" className="text-rose-700">
+                                        {' '}
+                                        *
+                                    </span>
+                                </label>
+                                <input
+                                    id="command-github-workflow"
+                                    type="text"
+                                    required
+                                    placeholder="tests.yml"
+                                    value={form.data.github_workflow}
+                                    onChange={(e) => form.setData('github_workflow', e.target.value)}
+                                    className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-2 font-mono text-studio-ink focus:border-studio-accent focus:bg-studio-surface sm:py-1.5"
+                                />
+                                {githubWorkflowError && <p className="mt-1 text-rose-700">{githubWorkflowError}</p>}
+                            </div>
+                        )}
+                        <div className="md:col-span-3">
+                            <label
+                                htmlFor="command-description"
+                                className="mb-1 block font-medium text-studio-ink-muted"
                             >
-                                <option value="">None</option>
-                                {sidebar.identities.map((id) => (
-                                    <option key={id.id} value={id.id}>
-                                        @{id.handle} ({id.vendor})
-                                    </option>
-                                ))}
-                            </select>
-                        </div>
-                        <div className="md:col-span-2">
-                            <label className="mb-1 block font-medium text-studio-ink-muted">Description</label>
+                                Description
+                            </label>
                             <input
+                                id="command-description"
                                 type="text"
                                 placeholder="What this workflow does..."
                                 value={form.data.description}
                                 onChange={(e) => form.setData('description', e.target.value)}
-                                className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
-                            />
-                        </div>
-                        <div>
-                            <label className="mb-1 block font-medium text-studio-ink-muted">
-                                Webhook URL / GH workflow
-                            </label>
-                            <input
-                                type="text"
-                                placeholder="https://... or tests.yml"
-                                value={
-                                    form.data.handler_type === 'github_dispatch'
-                                        ? form.data.github_workflow
-                                        : form.data.webhook_url
-                                }
-                                onChange={(e) =>
-                                    form.setData(
-                                        form.data.handler_type === 'github_dispatch'
-                                            ? 'github_workflow'
-                                            : 'webhook_url',
-                                        e.target.value,
-                                    )
-                                }
-                                className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 font-mono text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-2 text-studio-ink focus:border-studio-accent focus:bg-studio-surface sm:py-1.5"
                             />
                         </div>
                         <div className="md:col-span-3">
-                            <label className="mb-1 block font-medium text-studio-ink-muted">
+                            <label
+                                htmlFor="command-prompt-template"
+                                className="mb-1 block font-medium text-studio-ink-muted"
+                            >
                                 Prompt template (supports {'{{args}}'}, {'{{thread_title}}'}, {'{{github_url}}'})
                             </label>
                             <input
+                                id="command-prompt-template"
                                 type="text"
                                 value={form.data.prompt_template}
                                 onChange={(e) => form.setData('prompt_template', e.target.value)}
-                                className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 font-mono text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-2 font-mono text-studio-ink focus:border-studio-accent focus:bg-studio-surface sm:py-1.5"
                             />
+                            {promptTemplateError && <p className="mt-1 text-rose-700">{promptTemplateError}</p>}
                         </div>
                         <div className="md:col-span-3 flex justify-end">
                             <button
                                 type="submit"
-                                className="rounded-md bg-studio-accent px-4 py-1.5 font-semibold text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover"
+                                disabled={form.processing}
+                                className="rounded-md bg-studio-accent px-4 py-2 font-semibold text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover disabled:opacity-50 sm:py-1.5"
                             >
                                 Register /command
                             </button>
@@ -180,7 +246,7 @@ export default function CommandsIndex({ commands, runs }: Props) {
                                             <button
                                                 type="button"
                                                 onClick={() => router.patch(`/commands/${cmd.id}/toggle`)}
-                                                className={`rounded border px-2.5 py-1 font-medium transition-colors duration-150 ${
+                                                className={`rounded border px-2.5 py-2 font-medium transition-colors duration-150 sm:py-1.5 ${
                                                     cmd.is_enabled
                                                         ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
                                                         : 'border-studio-border bg-studio-subtle text-studio-ink-muted hover:text-studio-ink'
