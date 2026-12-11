@@ -216,11 +216,9 @@ func PostMessage(ctx context.Context, input PostMessageInput) (*PostMessageResul
 
 		for _, id := range input.ExplicitRecipientIDs {
 			if id > 0 && id != input.SenderIdentityID && !seen[id] {
-				if channel.IsPrivate {
-					ident, findErr := model.Find[models.Identity](tx, id)
-					if findErr != nil || !canReceive(&ident) {
-						continue
-					}
+				ident, findErr := model.Find[models.Identity](tx, id)
+				if findErr != nil || ident.IsArchived || !canReceive(&ident) {
+					continue
 				}
 				seen[id] = true
 				recipientIDs = append(recipientIDs, id)
@@ -240,7 +238,7 @@ func PostMessage(ctx context.Context, input PostMessageInput) (*PostMessageResul
 
 			if hasAll {
 				var allIdentities []models.Identity
-				if err := db.Table("identities").OrderBy("id").GetInto(tx, &allIdentities); err != nil {
+				if err := db.Table("identities").WhereEq("is_archived", false).OrderBy("id").GetInto(tx, &allIdentities); err != nil {
 					return err
 				}
 				for i := range allIdentities {
@@ -254,7 +252,7 @@ func PostMessage(ctx context.Context, input PostMessageInput) (*PostMessageResul
 
 			if len(specificHandles) > 0 {
 				var matched []models.Identity
-				if err := db.Table("identities").WhereIn("handle", specificHandles).GetInto(tx, &matched); err != nil {
+				if err := db.Table("identities").WhereIn("handle", specificHandles).WhereEq("is_archived", false).GetInto(tx, &matched); err != nil {
 					return err
 				}
 				for i := range matched {

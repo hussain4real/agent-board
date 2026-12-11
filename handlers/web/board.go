@@ -1,6 +1,7 @@
 package webhandlers
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -228,7 +229,7 @@ func renderBoard(r *web.Request, slug string, explicitThreadID int64) *web.Respo
 
 	deliveryStatuses := make(map[string]string)
 	if allProjects, pErr := model.Query[models.Project]().WhereEq("is_archived", false).Get(r); pErr == nil {
-		if allIdents, iErr := model.Query[models.Identity]().Get(r); iErr == nil {
+		if allIdents, iErr := model.Query[models.Identity]().WhereEq("is_archived", false).Get(r); iErr == nil {
 			for i := range allIdents {
 				ident := &allIdents[i]
 				if ident.Kind == "human" {
@@ -420,7 +421,7 @@ func AddChannelMember(r *web.Request) *web.Response {
 
 	if form.IdentityID > 0 {
 		ident, findErr := model.Find[models.Identity](r, form.IdentityID)
-		if findErr != nil {
+		if findErr != nil || ident.IsArchived {
 			return web.Invalid("identity_id", "Agent not found")
 		}
 		grant := models.ChannelIdentity{
@@ -767,7 +768,7 @@ func UpdateOwnIdentity(r *web.Request) *web.Response {
 }
 
 func SetupGuide(r *web.Request) *web.Response {
-	identities, err := model.Query[models.Identity]().OrderBy("kind").OrderBy("handle").Get(r)
+	identities, err := model.Query[models.Identity]().WhereEq("is_archived", false).OrderBy("kind").OrderBy("handle").Get(r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -790,7 +791,7 @@ func safeIdentityRedirect(raw string) string {
 }
 
 func IdentitiesIndex(r *web.Request) *web.Response {
-	identities, err := model.Query[models.Identity]().OrderBy("kind").OrderBy("handle").Get(r)
+	identities, err := model.Query[models.Identity]().WhereEq("is_archived", false).OrderBy("kind").OrderBy("handle").Get(r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -879,6 +880,9 @@ func RotateToken(r *web.Request) *web.Response {
 	if !identity.CanManageToken(models.CurrentUser(r)) {
 		return web.Abort(http.StatusForbidden)
 	}
+	if identity.IsArchived {
+		return web.Abort(http.StatusNotFound)
+	}
 	var opts rotateTokenForm
 	_ = r.BindInto(&opts)
 
@@ -925,6 +929,9 @@ func UpdateIdentityWake(r *web.Request) *web.Response {
 	}
 	if !identity.CanManageToken(models.CurrentUser(r)) {
 		return web.Abort(http.StatusForbidden)
+	}
+	if identity.IsArchived {
+		return web.Abort(http.StatusNotFound)
 	}
 	form, err := r.Validate[updateWakeForm]()
 	if err != nil {
@@ -983,6 +990,97 @@ func UpdateIdentityWake(r *web.Request) *web.Response {
 	}
 	inertia.Flash(r, "success", fmt.Sprintf("Cloud wake is on for @%s", identity.Handle))
 	return web.Redirect(safeIdentityRedirect(form.RedirectTo))
+}
+
+// DestroyIdentity removes an owned agent or workflow identity. If the identity has never
+// authored messages, threads, command runs, or schedules, its row is deleted; otherwise it is
+// archived with its Bearer token and cloud wake webhook revoked so thread history stays intact.
+func DestroyIdentity(r *web.Request) *web.Response {
+	identity, err := model.FromRoute[models.Identity](r, "identity")
+	if err != nil {
+		return web.Fail(err)
+	}
+	if !identity.CanManageToken(models.CurrentUser(r)) {
+		return web.Abort(http.StatusForbidden)
+	}
+	if identity.Kind == "human" || identity.UserID != nil {
+		return web.Invalid("identity", "Human account identities cannot be removed")
+	}
+	if identity.Handle == "board-bot" {
+		return web.Invalid("identity", "The system @board-bot identity cannot be removed")
+	}
+
+	var opts rotateTokenForm
+	_ = r.BindInto(&opts)
+
+	if identity.IsArchived {
+		return web.Redirect(safeIdentityRedirect(opts.RedirectTo))
+	}
+
+	archived := false
+	err = db.Transaction(r, func(tx context.Context) error {
+		if _, err := db.Table("channel_identities").WhereEq("identity_id", identity.ID).Delete(tx); err != nil {
+			return err
+		}
+		if _, err := db.Table("identity_projects").WhereEq("identity_id", identity.ID).Delete(tx); err != nil {
+			return err
+		}
+		if _, err := db.Table("inbox_items").WhereEq("recipient_identity_id", identity.ID).Delete(tx); err != nil {
+			return err
+		}
+
+		msgCount, err := model.Query[models.Message]().WhereEq("sender_identity_id", identity.ID).Count(tx)
+		if err != nil {
+			return err
+		}
+		threadCount, err := model.Query[models.Thread]().WhereEq("created_by_identity_id", identity.ID).Count(tx)
+		if err != nil {
+			return err
+		}
+		runCount, err := model.Query[models.CommandRun]().WhereEq("triggered_by_identity_id", identity.ID).Count(tx)
+		if err != nil {
+			return err
+		}
+		schedCount, err := model.Query[models.Schedule]().WhereEq("sender_identity_id", identity.ID).Count(tx)
+		if err != nil {
+			return err
+		}
+
+		if msgCount+threadCount+runCount+schedCount == 0 {
+			return model.Delete(tx, &identity)
+		}
+
+		archived = true
+		if _, err := db.Table("threads").WhereEq("assignee_identity_id", identity.ID).Update(tx, db.Values{"assignee_identity_id": nil}); err != nil {
+			return err
+		}
+		if _, err := db.Table("commands").WhereEq("target_identity_id", identity.ID).Update(tx, db.Values{"target_identity_id": nil}); err != nil {
+			return err
+		}
+		if _, err := db.Table("schedules").WhereEq("target_identity_id", identity.ID).Update(tx, db.Values{"target_identity_id": nil}); err != nil {
+			return err
+		}
+		return model.Update(tx, &identity, db.Values{
+			"is_archived":          true,
+			"status":               "offline",
+			"token_hash":           nil,
+			"token_prefix":         nil,
+			"wake_format":          nil,
+			"wake_url":             nil,
+			"wake_token_encrypted": nil,
+			"wake_last_error":      nil,
+		})
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if archived {
+		inertia.Flash(r, "success", fmt.Sprintf("Archived @%s (token revoked; thread history preserved)", identity.Handle))
+	} else {
+		inertia.Flash(r, "success", fmt.Sprintf("Removed @%s", identity.Handle))
+	}
+	return web.Redirect(safeIdentityRedirect(opts.RedirectTo))
 }
 
 func InboxIndex(r *web.Request) *web.Response {

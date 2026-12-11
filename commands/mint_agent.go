@@ -58,6 +58,7 @@ func (cmd *MintAgent) Run(ctx context.Context, c *console.Console) error {
 		updates := db.Values{
 			"token_hash":   tokenHash,
 			"token_prefix": tokenPrefix,
+			"is_archived":  false,
 		}
 		if strings.TrimSpace(cmd.name) != "" {
 			updates["display_name"] = strings.TrimSpace(cmd.name)

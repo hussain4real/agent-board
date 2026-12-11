@@ -114,7 +114,7 @@ func ListProjectAgents(r *web.Request) *web.Response {
 	pid := project.ID
 	agents := make([]projectAgentSummary, 0, len(bindings))
 	for _, b := range bindings {
-		if b.Identity == nil {
+		if b.Identity == nil || b.Identity.IsArchived {
 			continue
 		}
 		agents = append(agents, projectAgentSummary{

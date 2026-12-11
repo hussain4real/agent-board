@@ -34,6 +34,7 @@ type Identity struct {
 	WakeTokenEncrypted *string    `json:"-"`
 	WakeLastFiredAt    *time.Time `json:"wake_last_fired_at"`
 	WakeLastError      *string    `json:"wake_last_error"`
+	IsArchived         bool       `json:"is_archived"`
 
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
@@ -71,9 +72,18 @@ func (i Identity) CanManageToken(user *User) bool {
 	return false
 }
 
+// CanRemove reports whether user is allowed to remove or archive this identity.
+// Human accounts and the system @board-bot workflow identity cannot be removed.
+func (i Identity) CanRemove(user *User) bool {
+	if i.IsArchived || i.Kind == "human" || i.UserID != nil || i.Handle == "board-bot" {
+		return false
+	}
+	return i.CanManageToken(user)
+}
+
 // HasWakeWebhook reports whether this identity has a default cloud wake webhook configured.
 func (i *Identity) HasWakeWebhook() bool {
-	return i != nil &&
+	return i != nil && !i.IsArchived &&
 		i.WakeFormat != nil && strings.TrimSpace(*i.WakeFormat) != "" &&
 		i.WakeURL != nil && strings.TrimSpace(*i.WakeURL) != ""
 }

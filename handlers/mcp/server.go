@@ -446,7 +446,7 @@ func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.
 		return map[string]any{"identity": actor, "unread_count": unread}, nil
 
 	case "board_list_identities":
-		ids, err := model.Query[models.Identity]().OrderBy("handle").Get(r)
+		ids, err := model.Query[models.Identity]().WhereEq("is_archived", false).OrderBy("handle").Get(r)
 		if err != nil {
 			return nil, err
 		}
@@ -468,7 +468,7 @@ func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.
 		if err != nil {
 			return nil, err
 		}
-		allIdentities, err := model.Query[models.Identity]().Get(r)
+		allIdentities, err := model.Query[models.Identity]().WhereEq("is_archived", false).Get(r)
 		if err != nil {
 			return nil, err
 		}
@@ -617,7 +617,10 @@ func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.
 		}
 		var assigneeID *int64
 		if strings.TrimSpace(args.AssigneeHandle) != "" {
-			a, err := model.Query[models.Identity]().WhereEq("handle", models.SanitizeHandle(args.AssigneeHandle)).First(r)
+			a, err := model.Query[models.Identity]().
+				WhereEq("handle", models.SanitizeHandle(args.AssigneeHandle)).
+				WhereEq("is_archived", false).
+				First(r)
 			if err != nil {
 				return nil, fmt.Errorf("assignee @%s not found", args.AssigneeHandle)
 			}

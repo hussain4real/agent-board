@@ -24,4 +24,5 @@ var All = []db.Migration{
 	{Name: "2026_12_10_000016_add_wake_webhook_to_identities_table", Run: addWakeWebhookToIdentitiesTable},
 	{Name: "2026_12_10_000017_create_projects_and_bindings_tables", Run: createProjectsAndBindingsTables},
 	{Name: "2026_12_10_000018_add_project_scoping_columns", Run: addProjectScopingColumns},
+	{Name: "2026_12_11_000019_add_is_archived_to_identities_table", Run: addIsArchivedToIdentitiesTable},
 }

@@ -19,7 +19,10 @@ func Identity(r *web.Request) (*models.Identity, error) {
 	}
 
 	hash := models.HashAPIToken(token)
-	identity, err := model.Query[models.Identity]().WhereEq("token_hash", hash).First(r)
+	identity, err := model.Query[models.Identity]().
+		WhereEq("token_hash", hash).
+		WhereEq("is_archived", false).
+		First(r)
 	found, err := auth.Found(&identity, err)
 	if err != nil || found == nil {
 		return found, err
