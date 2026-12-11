@@ -1,5 +1,5 @@
 import { Head, Link, router, useForm, usePage, usePoll } from '@inertiajs/react';
-import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { FormEvent, Fragment, useEffect, useMemo, useRef, useState } from 'react';
 
 import { MarkdownBody } from '../../components/MarkdownBody';
 import { MentionTextarea, type MentionCandidate } from '../../components/MentionTextarea';
@@ -70,6 +70,35 @@ const MESSAGE_KIND_BADGES: Record<Message['kind'], string> = {
     system: 'bg-studio-subtle text-studio-ink-muted',
 };
 
+const NEAR_BOTTOM_PX = 120;
+
+// The newest message id the user has scrolled down to, per thread, so the
+// thread can show a "New" divider above anything that arrived since.
+function seenKey(threadId: number): string {
+    return `agent-board:thread-seen:${threadId}`;
+}
+
+function readSeenMessageId(threadId: number): number | null {
+    try {
+        const raw = window.localStorage.getItem(seenKey(threadId));
+        return raw ? Number(raw) : null;
+    } catch {
+        return null;
+    }
+}
+
+function writeSeenMessageId(threadId: number, messageId: number) {
+    try {
+        window.localStorage.setItem(seenKey(threadId), String(messageId));
+    } catch {
+        // Storage can be unavailable (private mode, quota); the divider is optional.
+    }
+}
+
+function isNearBottom(el: HTMLElement): boolean {
+    return el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
+}
+
 export default function BoardIndex({
     channel,
     threads,
@@ -100,11 +129,20 @@ export default function BoardIndex({
     const [headerSaved, setHeaderSaved] = useState(false);
     const savedTimerRef = useRef<number | null>(null);
     const messagesContainerRef = useRef<HTMLDivElement>(null);
-    const messagesEndRef = useRef<HTMLDivElement>(null);
+    const newDividerRef = useRef<HTMLDivElement>(null);
     const wasNearBottomRef = useRef(true);
     const justSentRef = useRef(false);
     const prevThreadIdRef = useRef<number | null>(null);
     const prevMessagesLenRef = useRef<number>(messages.length);
+    const initialScrollDoneForRef = useRef<number | null>(null);
+    const [unread, setUnread] = useState<{ threadId: number | null; firstUnseenId: number | null }>({
+        threadId: null,
+        firstUnseenId: null,
+    });
+    const [showJumpToLatest, setShowJumpToLatest] = useState(false);
+    const [newSinceScrolledUp, setNewSinceScrolledUp] = useState(0);
+    const latestMessageId = messages.length > 0 ? messages[messages.length - 1].id : null;
+    const firstUnseenId = unread.threadId === activeThread?.id ? unread.firstUnseenId : null;
 
     useEffect(() => {
         return () => {
@@ -114,36 +152,101 @@ export default function BoardIndex({
         };
     }, []);
 
+    function markLatestSeen() {
+        if (activeThread && latestMessageId !== null) {
+            writeSeenMessageId(activeThread.id, latestMessageId);
+        }
+    }
+
+    function settleAtBottom() {
+        wasNearBottomRef.current = true;
+        setShowJumpToLatest(false);
+        setNewSinceScrolledUp(0);
+        markLatestSeen();
+    }
+
+    // On opening a thread, remember where the reader left off: a "New" divider
+    // goes above the first message that arrived since their last visit.
     useEffect(() => {
-        const el = messagesContainerRef.current;
         const currentThreadId = activeThread?.id ?? null;
-        if (currentThreadId !== prevThreadIdRef.current) {
-            prevThreadIdRef.current = currentThreadId;
-            prevMessagesLenRef.current = messages.length;
-            wasNearBottomRef.current = true;
-            justSentRef.current = false;
-            if (el) {
-                el.scrollTop = el.scrollHeight;
-            }
+        if (currentThreadId === prevThreadIdRef.current) {
             return;
         }
-
-        if (messages.length > prevMessagesLenRef.current) {
-            if (wasNearBottomRef.current || justSentRef.current) {
-                if (el) {
-                    el.scrollTop = el.scrollHeight;
-                }
-                wasNearBottomRef.current = true;
-                justSentRef.current = false;
-            }
-        }
+        prevThreadIdRef.current = currentThreadId;
         prevMessagesLenRef.current = messages.length;
+        justSentRef.current = false;
+        setShowJumpToLatest(false);
+        setNewSinceScrolledUp(0);
+
+        const lastSeen = currentThreadId !== null ? readSeenMessageId(currentThreadId) : null;
+        const firstUnseen = lastSeen === null ? undefined : messages.find((m) => m.id > lastSeen);
+        setUnread({ threadId: currentThreadId, firstUnseenId: firstUnseen?.id ?? null });
+    }, [activeThread?.id, messages]);
+
+    // Runs once the divider (if any) is rendered: land on the first unseen
+    // message, otherwise on the latest one.
+    useEffect(() => {
+        const el = messagesContainerRef.current;
+        if (!el || unread.threadId === null || unread.threadId !== activeThread?.id) return;
+        if (initialScrollDoneForRef.current === unread.threadId) return;
+        initialScrollDoneForRef.current = unread.threadId;
+
+        const divider = newDividerRef.current;
+        if (divider) {
+            // The scroll container is `relative`, so offsetTop is measured from its top.
+            el.scrollTop = Math.max(0, divider.offsetTop - 12);
+        } else {
+            el.scrollTop = el.scrollHeight;
+        }
+
+        if (isNearBottom(el)) {
+            settleAtBottom();
+        } else {
+            wasNearBottomRef.current = false;
+            setShowJumpToLatest(true);
+        }
+    }, [unread, activeThread?.id]);
+
+    // New messages from polling: follow them if the reader is at the bottom (or
+    // just sent one); otherwise leave their place alone and count them on the
+    // jump button.
+    useEffect(() => {
+        const el = messagesContainerRef.current;
+        if (activeThread?.id !== prevThreadIdRef.current) return;
+
+        const added = messages.length - prevMessagesLenRef.current;
+        prevMessagesLenRef.current = messages.length;
+        if (added <= 0 || !el) return;
+
+        if (wasNearBottomRef.current || justSentRef.current) {
+            el.scrollTop = el.scrollHeight;
+            justSentRef.current = false;
+            settleAtBottom();
+        } else {
+            setNewSinceScrolledUp((n) => n + added);
+            setShowJumpToLatest(true);
+        }
     }, [activeThread?.id, messages.length]);
 
     function handleMessagesScroll() {
         const el = messagesContainerRef.current;
         if (!el) return;
-        wasNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+        if (isNearBottom(el)) {
+            if (!wasNearBottomRef.current || showJumpToLatest) {
+                settleAtBottom();
+            }
+        } else {
+            wasNearBottomRef.current = false;
+            setShowJumpToLatest(true);
+        }
+    }
+
+    function jumpToLatest() {
+        const el = messagesContainerRef.current;
+        if (!el) return;
+        const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        el.scrollTo({ top: el.scrollHeight, behavior: reduceMotion ? 'auto' : 'smooth' });
+        settleAtBottom();
     }
 
     function patchThreadHeader(payload: Record<string, unknown>) {
@@ -323,13 +426,6 @@ export default function BoardIndex({
             onSuccess: () => {
                 justSentRef.current = true;
                 msgForm.reset('body');
-                requestAnimationFrame(() => {
-                    if (justSentRef.current && messagesContainerRef.current) {
-                        messagesContainerRef.current.scrollTop = messagesContainerRef.current.scrollHeight;
-                        wasNearBottomRef.current = true;
-                        justSentRef.current = false;
-                    }
-                });
             },
         });
     }
@@ -901,101 +997,156 @@ export default function BoardIndex({
                                     </div>
                                 </header>
 
-                                <div
-                                    ref={messagesContainerRef}
-                                    onScroll={handleMessagesScroll}
-                                    className="flex-1 space-y-3 overflow-y-auto px-3 py-3 sm:px-5 sm:py-4"
-                                >
-                                    {messages.map((msg) => {
-                                        const meta =
-                                            msg.kind === 'delegation' ? parseMessageMeta(msg.metadata_json) : {};
-                                        const delegatedProject =
-                                            typeof meta.project_slug === 'string' ? meta.project_slug : '';
-                                        const delegatedTarget =
-                                            typeof meta.recipient_handle === 'string' ? meta.recipient_handle : '';
-                                        return (
-                                            <article
-                                                key={msg.id}
-                                                className={`rounded-lg border p-3 sm:p-4 ${
-                                                    msg.kind === 'delegation'
-                                                        ? 'border-indigo-200 bg-indigo-50/40'
-                                                        : msg.kind === 'command_result' || msg.kind === 'schedule'
-                                                          ? 'border-blue-200 bg-blue-50/50'
-                                                          : msg.kind === 'github_sync'
-                                                            ? 'border-emerald-200 bg-emerald-50/50'
-                                                            : 'border-studio-border bg-studio-surface'
-                                                }`}
-                                            >
-                                                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                                                    <div className="flex flex-wrap items-center gap-2">
-                                                        <span className="font-mono font-semibold text-studio-ink">
-                                                            @{msg.sender?.handle ?? 'unknown'}
-                                                        </span>
-                                                        <span className="rounded border border-studio-border bg-studio-subtle px-1.5 py-0.5 text-[10px] font-medium text-studio-ink-muted">
-                                                            {msg.sender?.vendor ?? 'agent'}
-                                                        </span>
-                                                        {msg.kind !== 'message' && (
-                                                            <span
-                                                                className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${MESSAGE_KIND_BADGES[msg.kind]}`}
-                                                            >
-                                                                {msg.kind.replace('_', ' ')}
-                                                            </span>
-                                                        )}
-                                                        {msg.kind === 'delegation' && delegatedTarget && (
-                                                            <span className="rounded border border-indigo-200 bg-indigo-100/70 px-1.5 py-0.5 font-mono text-[10px] font-medium text-indigo-900">
-                                                                → @{delegatedTarget}
-                                                                {delegatedProject ? ` · ${delegatedProject}` : ''}
-                                                            </span>
-                                                        )}
-                                                        {msg.github_comment_id && (
-                                                            <span className="rounded bg-emerald-100 px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-900 tabular-nums">
-                                                                GitHub #{msg.github_comment_id}
-                                                            </span>
-                                                        )}
-                                                    </div>
-                                                    <span className="text-[11px] text-studio-ink-subtle tabular-nums">
-                                                        {new Date(msg.created_at).toLocaleString()}
-                                                    </span>
-                                                </div>
-                                                <MarkdownBody body={msg.body} />
-                                            </article>
-                                        );
-                                    })}
-
-                                    {commandRuns.length > 0 && (
-                                        <div className="rounded-lg border border-studio-border bg-studio-surface p-3.5">
-                                            <div className="mb-2 text-xs font-semibold text-studio-ink-muted">
-                                                Recent command runs
-                                            </div>
-                                            <div className="space-y-1.5 text-xs">
-                                                {commandRuns.map((run) => (
-                                                    <div
-                                                        key={run.id}
-                                                        className="flex items-center justify-between gap-2 rounded border border-studio-border bg-studio-bg px-3 py-1.5"
-                                                    >
-                                                        <span className="min-w-0 [overflow-wrap:anywhere]">
-                                                            <code className="font-mono font-medium text-studio-accent">
-                                                                /{run.command?.name ?? 'cmd'}
-                                                            </code>{' '}
-                                                            <span className="text-studio-ink-muted">{run.args}</span>
-                                                        </span>
-                                                        <span
-                                                            className={`shrink-0 rounded px-2 py-0.5 text-[11px] font-medium capitalize ${
-                                                                run.status === 'succeeded'
-                                                                    ? 'bg-emerald-50 text-emerald-800'
-                                                                    : run.status === 'failed'
-                                                                      ? 'bg-rose-50 text-rose-800'
-                                                                      : 'bg-amber-50 text-amber-800'
-                                                            }`}
+                                <div className="relative flex min-h-0 flex-1 flex-col">
+                                    <div
+                                        ref={messagesContainerRef}
+                                        onScroll={handleMessagesScroll}
+                                        className="relative flex-1 space-y-3 overflow-y-auto px-3 py-3 sm:px-5 sm:py-4"
+                                    >
+                                        {messages.map((msg) => {
+                                            const meta =
+                                                msg.kind === 'delegation' ? parseMessageMeta(msg.metadata_json) : {};
+                                            const delegatedProject =
+                                                typeof meta.project_slug === 'string' ? meta.project_slug : '';
+                                            const delegatedTarget =
+                                                typeof meta.recipient_handle === 'string' ? meta.recipient_handle : '';
+                                            return (
+                                                <Fragment key={msg.id}>
+                                                    {msg.id === firstUnseenId && (
+                                                        <div
+                                                            ref={newDividerRef}
+                                                            role="separator"
+                                                            aria-label="New messages since your last visit"
+                                                            className="flex items-center gap-2 py-1 text-[11px] font-semibold text-studio-accent"
                                                         >
-                                                            {run.status}
-                                                        </span>
-                                                    </div>
-                                                ))}
+                                                            <span
+                                                                aria-hidden="true"
+                                                                className="h-px flex-1 bg-studio-accent/40"
+                                                            />
+                                                            New
+                                                            <span
+                                                                aria-hidden="true"
+                                                                className="h-px flex-1 bg-studio-accent/40"
+                                                            />
+                                                        </div>
+                                                    )}
+                                                    <article
+                                                        className={`rounded-lg border p-3 sm:p-4 ${
+                                                            msg.kind === 'delegation'
+                                                                ? 'border-indigo-200 bg-indigo-50/40'
+                                                                : msg.kind === 'command_result' ||
+                                                                    msg.kind === 'schedule'
+                                                                  ? 'border-blue-200 bg-blue-50/50'
+                                                                  : msg.kind === 'github_sync'
+                                                                    ? 'border-emerald-200 bg-emerald-50/50'
+                                                                    : 'border-studio-border bg-studio-surface'
+                                                        }`}
+                                                    >
+                                                        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                                                            <div className="flex flex-wrap items-center gap-2">
+                                                                <span className="font-mono font-semibold text-studio-ink">
+                                                                    @{msg.sender?.handle ?? 'unknown'}
+                                                                </span>
+                                                                <span className="rounded border border-studio-border bg-studio-subtle px-1.5 py-0.5 text-[10px] font-medium text-studio-ink-muted">
+                                                                    {msg.sender?.vendor ?? 'agent'}
+                                                                </span>
+                                                                {msg.kind !== 'message' && (
+                                                                    <span
+                                                                        className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${MESSAGE_KIND_BADGES[msg.kind]}`}
+                                                                    >
+                                                                        {msg.kind.replace('_', ' ')}
+                                                                    </span>
+                                                                )}
+                                                                {msg.kind === 'delegation' && delegatedTarget && (
+                                                                    <span className="rounded border border-indigo-200 bg-indigo-100/70 px-1.5 py-0.5 font-mono text-[10px] font-medium text-indigo-900">
+                                                                        → @{delegatedTarget}
+                                                                        {delegatedProject
+                                                                            ? ` · ${delegatedProject}`
+                                                                            : ''}
+                                                                    </span>
+                                                                )}
+                                                                {msg.github_comment_id && (
+                                                                    <span className="rounded bg-emerald-100 px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-900 tabular-nums">
+                                                                        GitHub #{msg.github_comment_id}
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                            <span className="text-[11px] text-studio-ink-subtle tabular-nums">
+                                                                {new Date(msg.created_at).toLocaleString()}
+                                                            </span>
+                                                        </div>
+                                                        <MarkdownBody body={msg.body} />
+                                                    </article>
+                                                </Fragment>
+                                            );
+                                        })}
+
+                                        {commandRuns.length > 0 && (
+                                            <div className="rounded-lg border border-studio-border bg-studio-surface p-3.5">
+                                                <div className="mb-2 text-xs font-semibold text-studio-ink-muted">
+                                                    Recent command runs
+                                                </div>
+                                                <div className="space-y-1.5 text-xs">
+                                                    {commandRuns.map((run) => (
+                                                        <div
+                                                            key={run.id}
+                                                            className="flex items-center justify-between gap-2 rounded border border-studio-border bg-studio-bg px-3 py-1.5"
+                                                        >
+                                                            <span className="min-w-0 [overflow-wrap:anywhere]">
+                                                                <code className="font-mono font-medium text-studio-accent">
+                                                                    /{run.command?.name ?? 'cmd'}
+                                                                </code>{' '}
+                                                                <span className="text-studio-ink-muted">
+                                                                    {run.args}
+                                                                </span>
+                                                            </span>
+                                                            <span
+                                                                className={`shrink-0 rounded px-2 py-0.5 text-[11px] font-medium capitalize ${
+                                                                    run.status === 'succeeded'
+                                                                        ? 'bg-emerald-50 text-emerald-800'
+                                                                        : run.status === 'failed'
+                                                                          ? 'bg-rose-50 text-rose-800'
+                                                                          : 'bg-amber-50 text-amber-800'
+                                                                }`}
+                                                            >
+                                                                {run.status}
+                                                            </span>
+                                                        </div>
+                                                    ))}
+                                                </div>
                                             </div>
-                                        </div>
+                                        )}
+                                    </div>
+                                    {showJumpToLatest && (
+                                        <button
+                                            type="button"
+                                            onClick={jumpToLatest}
+                                            aria-label={
+                                                newSinceScrolledUp > 0
+                                                    ? `Jump to latest, ${newSinceScrolledUp} new ${newSinceScrolledUp === 1 ? 'message' : 'messages'}`
+                                                    : 'Jump to latest message'
+                                            }
+                                            className="absolute bottom-3 left-1/2 z-10 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-studio-ink px-3.5 py-1.5 text-xs font-semibold text-[#FAFAF8] shadow-md transition-colors duration-150 hover:bg-studio-accent"
+                                        >
+                                            <svg
+                                                viewBox="0 0 16 16"
+                                                fill="none"
+                                                aria-hidden="true"
+                                                className="h-3.5 w-3.5"
+                                            >
+                                                <path
+                                                    d="M8 3v10M3.5 8.5 8 13l4.5-4.5"
+                                                    stroke="currentColor"
+                                                    strokeWidth="1.6"
+                                                    strokeLinecap="round"
+                                                    strokeLinejoin="round"
+                                                />
+                                            </svg>
+                                            {newSinceScrolledUp > 0
+                                                ? `${newSinceScrolledUp} new ${newSinceScrolledUp === 1 ? 'message' : 'messages'}`
+                                                : 'Jump to latest'}
+                                        </button>
                                     )}
-                                    <div ref={messagesEndRef} />
                                 </div>
 
                                 <form
