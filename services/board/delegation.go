@@ -92,13 +92,19 @@ func Delegate(ctx context.Context, input DelegateInput) (*DelegationResult, erro
 
 	var recipient models.Identity
 	if input.RecipientIdentityID > 0 {
-		recipient, err = model.Find[models.Identity](ctx, input.RecipientIdentityID)
+		recipient, err = model.Query[models.Identity]().
+			WhereEq("id", input.RecipientIdentityID).
+			WhereEq("is_archived", false).
+			First(ctx)
 	} else {
 		handle := models.SanitizeHandle(input.RecipientHandle)
 		if handle == "" || handle == "all" {
 			return nil, errors.New("recipient handle is required")
 		}
-		recipient, err = model.Query[models.Identity]().WhereEq("handle", handle).First(ctx)
+		recipient, err = model.Query[models.Identity]().
+			WhereEq("handle", handle).
+			WhereEq("is_archived", false).
+			First(ctx)
 	}
 	if err != nil {
 		return nil, err

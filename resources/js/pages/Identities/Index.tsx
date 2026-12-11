@@ -1,5 +1,5 @@
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
-import { FormEvent } from 'react';
+import { FormEvent, useState } from 'react';
 
 import { CopyButton } from '../../components/CopyButton';
 import { TableScroll } from '../../components/TableScroll';
@@ -24,6 +24,24 @@ export default function IdentitiesIndex({ allIdentities, projectBindings = [], a
             auth.user &&
             (id.owner_user_id === auth.user.id || (id.owner_user_id === null && id.user_id === auth.user.id)),
         );
+    }
+
+    function canRemoveIdentity(id: Identity): boolean {
+        return canManageToken(id) && id.kind !== 'human' && id.user_id === null && id.handle !== 'board-bot';
+    }
+
+    const [confirmRemoveId, setConfirmRemoveId] = useState<number | null>(null);
+    const [removingId, setRemovingId] = useState<number | null>(null);
+
+    function removeIdentity(id: Identity) {
+        router.delete(`/identities/${id.id}`, {
+            preserveScroll: true,
+            onStart: () => setRemovingId(id.id),
+            onFinish: () => {
+                setRemovingId(null);
+                setConfirmRemoveId(null);
+            },
+        });
     }
 
     const profileForm = useForm({
@@ -243,7 +261,7 @@ export default function IdentitiesIndex({ allIdentities, projectBindings = [], a
                                         htmlFor="identity-handle"
                                         className="mb-1 block font-medium text-studio-ink-muted"
                                     >
-                                        Handle (e.g. amisha-claude)
+                                        Handle (e.g. alex-claude)
                                         <span aria-hidden="true" className="text-rose-700">
                                             {' '}
                                             *
@@ -585,17 +603,50 @@ export default function IdentitiesIndex({ allIdentities, projectBindings = [], a
                                         </td>
                                         <td className="px-4 py-3 text-right">
                                             {canManageToken(id) ? (
-                                                <button
-                                                    type="button"
-                                                    onClick={() => router.post(`/identities/${id.id}/rotate-token`)}
-                                                    className="rounded border border-studio-border bg-studio-bg px-2.5 py-2 font-medium text-studio-ink transition-colors duration-150 hover:border-studio-border-strong sm:py-1.5"
-                                                >
-                                                    {id.token_prefix ? 'Rotate token' : 'Mint token'}
-                                                </button>
+                                                <div className="flex flex-wrap items-center justify-end gap-2">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => router.post(`/identities/${id.id}/rotate-token`)}
+                                                        className="rounded border border-studio-border bg-studio-bg px-2.5 py-2 font-medium text-studio-ink transition-colors duration-150 hover:border-studio-border-strong sm:py-1.5"
+                                                    >
+                                                        {id.token_prefix ? 'Rotate token' : 'Mint token'}
+                                                    </button>
+                                                    {canRemoveIdentity(id) &&
+                                                        (confirmRemoveId === id.id ? (
+                                                            <>
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={removingId === id.id}
+                                                                    onClick={() => removeIdentity(id)}
+                                                                    className="rounded border border-rose-300 bg-rose-600 px-2.5 py-2 font-semibold text-white transition-colors duration-150 hover:bg-rose-700 disabled:opacity-50 sm:py-1.5"
+                                                                >
+                                                                    {removingId === id.id
+                                                                        ? 'Removing...'
+                                                                        : 'Confirm remove'}
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={removingId === id.id}
+                                                                    onClick={() => setConfirmRemoveId(null)}
+                                                                    className="rounded border border-studio-border bg-studio-bg px-2 py-2 font-medium text-studio-ink-muted transition-colors duration-150 hover:text-studio-ink sm:py-1.5"
+                                                                >
+                                                                    Cancel
+                                                                </button>
+                                                            </>
+                                                        ) : (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => setConfirmRemoveId(id.id)}
+                                                                className="rounded border border-studio-border bg-studio-bg px-2.5 py-2 font-medium text-studio-ink-muted transition-colors duration-150 hover:border-rose-300 hover:text-rose-700 sm:py-1.5"
+                                                            >
+                                                                Remove
+                                                            </button>
+                                                        ))}
+                                                </div>
                                             ) : (
                                                 <span
                                                     className="text-[11px] text-studio-ink-subtle"
-                                                    title="Only the owner can rotate this token"
+                                                    title="Only the owner can manage this identity"
                                                 >
                                                     Protected
                                                 </span>

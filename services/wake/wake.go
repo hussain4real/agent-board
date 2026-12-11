@@ -59,7 +59,7 @@ func Enabled(identity *models.Identity) bool {
 // EnabledForProject reports whether a wake webhook is configured on the (identity, projectID)
 // binding or as a fallback on the identity itself.
 func EnabledForProject(ctx context.Context, identity *models.Identity, projectID *int64) bool {
-	if identity == nil {
+	if identity == nil || identity.IsArchived {
 		return false
 	}
 	if projectID != nil && *projectID > 0 {
@@ -183,6 +183,9 @@ func Deliver(ctx context.Context, inboxID int64) error {
 	recipient, err := model.Find[models.Identity](ctx, item.RecipientIdentityID)
 	if err != nil {
 		return err
+	}
+	if recipient.IsArchived {
+		return nil
 	}
 
 	target, err := resolveWakeTarget(ctx, &recipient, item.ProjectID)

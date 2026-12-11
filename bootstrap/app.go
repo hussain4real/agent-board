@@ -138,6 +138,7 @@ func share(r *web.Request) (inertia.Props, error) {
 		}
 
 		identities, err := model.Query[models.Identity]().
+			WhereEq("is_archived", false).
 			OrderBy("kind").
 			OrderBy("handle").
 			Get(ctx)

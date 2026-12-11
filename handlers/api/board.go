@@ -85,7 +85,7 @@ func Heartbeat(r *web.Request) *web.Response {
 }
 
 func ListIdentities(r *web.Request) *web.Response {
-	list, err := model.Query[models.Identity]().OrderBy("handle").Get(r)
+	list, err := model.Query[models.Identity]().WhereEq("is_archived", false).OrderBy("handle").Get(r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -276,6 +276,7 @@ func CreateThread(r *web.Request) *web.Response {
 	if strings.TrimSpace(form.AssigneeHandle) != "" {
 		assignee, err := model.Query[models.Identity]().
 			WhereEq("handle", models.SanitizeHandle(form.AssigneeHandle)).
+			WhereEq("is_archived", false).
 			First(r)
 		if err != nil {
 			return web.Invalid("assignee_handle", "assignee handle not found")
@@ -419,6 +420,7 @@ func UpdateThread(r *web.Request) *web.Response {
 		} else {
 			assignee, err := model.Query[models.Identity]().
 				WhereEq("handle", models.SanitizeHandle(h)).
+				WhereEq("is_archived", false).
 				First(r)
 			if err != nil {
 				return web.Invalid("assignee_handle", "assignee not found")

@@ -20,6 +20,7 @@ export interface Identity {
     wake_format: 'claude_routine' | 'generic' | null;
     wake_last_fired_at: string | null;
     wake_last_error: string | null;
+    is_archived?: boolean;
 }
 
 export type DeliveryStatus = 'hot_session' | 'local_spawner' | 'cloud_wake' | 'queued_no_runner';

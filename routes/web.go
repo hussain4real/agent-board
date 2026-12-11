@@ -54,6 +54,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 		app.Get("/setup", webhandlers.SetupGuide).Name("setup.index")
 		app.Patch("/profile/identity", webhandlers.UpdateOwnIdentity).Name("profile.identity.update")
 		app.Post("/identities", webhandlers.CreateIdentity)
+		app.Delete("/identities/{identity}", webhandlers.DestroyIdentity)
 		app.Post("/identities/{identity}/rotate-token", webhandlers.RotateToken)
 		app.Patch("/identities/{identity}/wake", webhandlers.UpdateIdentityWake)
 

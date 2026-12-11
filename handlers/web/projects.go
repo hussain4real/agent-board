@@ -29,6 +29,7 @@ func ProjectsIndex(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	identities, err := model.Query[models.Identity]().
+		WhereEq("is_archived", false).
 		OrderBy("kind").
 		OrderBy("handle").
 		Get(r)
@@ -212,7 +213,7 @@ func UpsertProjectBinding(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	identity, err := model.Find[models.Identity](r, form.IdentityID)
-	if err != nil {
+	if err != nil || identity.IsArchived {
 		return web.Invalid("identity_id", "Agent identity not found")
 	}
 	if !identity.CanManageToken(models.CurrentUser(r)) {
