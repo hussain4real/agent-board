@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -100,17 +102,35 @@ func isAntigravityRunning(runState string) bool {
 	}
 }
 
+func antigravityBoardTag(boardURL string) string {
+	norm := strings.ToLower(strings.TrimRight(strings.TrimSpace(boardURL), "/"))
+	if norm == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(norm))
+	return "board-" + hex.EncodeToString(sum[:6])
+}
+
+func antigravityThreadTags(boardURL string, threadID int64) []string {
+	tags := []string{"agent-board", fmt.Sprintf("thread-%d", threadID)}
+	if boardTag := antigravityBoardTag(boardURL); boardTag != "" {
+		tags = append(tags, boardTag)
+	}
+	return tags
+}
+
 func listAntigravityThreadConversations(
 	ctx context.Context,
 	client *http.Client,
 	opts bridgeOptions,
+	boardURL string,
 	threadID int64,
 ) ([]antigravityConversation, error) {
 	if threadID <= 0 {
 		return nil, nil
 	}
 	payload := map[string]any{
-		"tags":            []string{"agent-board", fmt.Sprintf("thread-%d", threadID)},
+		"tags":            antigravityThreadTags(boardURL, threadID),
 		"includeArchived": false,
 		"pageSize":        20,
 	}
@@ -137,6 +157,7 @@ func prepareAntigravityThread(
 	ctx context.Context,
 	client *http.Client,
 	opts bridgeOptions,
+	boardURL string,
 	threadID int64,
 	errOut io.Writer,
 ) []string {
@@ -145,7 +166,7 @@ func prepareAntigravityThread(
 	}
 	deadline := time.Now().Add(antigravityWaitTimeout)
 	for {
-		convs, err := listAntigravityThreadConversations(ctx, client, opts, threadID)
+		convs, err := listAntigravityThreadConversations(ctx, client, opts, boardURL, threadID)
 		if err != nil {
 			if errOut != nil {
 				fmt.Fprintf(errOut, "warning: ListConversations for thread #%d failed (%v); continuing\n", threadID, err)

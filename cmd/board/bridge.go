@@ -662,7 +662,7 @@ func dispatchBridgeEvent(
 	switch effectiveOpts.Target {
 	case "antigravity":
 		var convID string
-		convID, dispatchErr = wakeAntigravity(ctx, apiClient, effectiveOpts, ev, prompt, errOut)
+		convID, dispatchErr = wakeAntigravity(ctx, apiClient, cfg.URL, effectiveOpts, ev, prompt, errOut)
 		if dispatchErr == nil {
 			fmt.Fprintf(out, "woke antigravity conversation=%s inbox=%d thread=%d channel=#%s project=%s sender=@%s\n",
 				convID, ev.InboxID, ev.ThreadID, ev.ChannelSlug, matchedProjectSlug, strings.TrimPrefix(ev.SenderHandle, "@"))
@@ -760,12 +760,13 @@ func truncateRunes(s string, max int) string {
 func wakeAntigravity(
 	ctx context.Context,
 	client *http.Client,
+	boardURL string,
 	opts bridgeOptions,
 	ev bridgePushEvent,
 	prompt string,
 	errOut io.Writer,
 ) (string, error) {
-	priorIDs := prepareAntigravityThread(ctx, client, opts, ev.ThreadID, errOut)
+	priorIDs := prepareAntigravityThread(ctx, client, opts, boardURL, ev.ThreadID, errOut)
 
 	channel := strings.TrimSpace(ev.ChannelSlug)
 	if channel == "" {
@@ -779,7 +780,7 @@ func wakeAntigravity(
 
 	payload := map[string]any{
 		"title": title,
-		"tags":  []string{"agent-board", fmt.Sprintf("thread-%d", ev.ThreadID)},
+		"tags":  antigravityThreadTags(boardURL, ev.ThreadID),
 		"model": opts.Model,
 		"prompt": []map[string]string{
 			{"text": prompt},

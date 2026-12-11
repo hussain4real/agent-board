@@ -519,6 +519,8 @@ func TestWakeAntigravityWaitsForRunningAndArchivesPriorThreadConversations(t *te
 		archivedIDs []string
 	)
 
+	expectedBoardTag := antigravityBoardTag("https://board-a.example")
+
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		w.Header().Set("Content-Type", "application/json")
@@ -534,7 +536,7 @@ func TestWakeAntigravityWaitsForRunningAndArchivesPriorThreadConversations(t *te
 				Tags      []string `json:"tags"`
 			}
 			_ = json.Unmarshal(raw, &body)
-			if body.ProjectID != "proj-ct" || len(body.Tags) != 2 || body.Tags[1] != "thread-84" {
+			if body.ProjectID != "proj-ct" || len(body.Tags) != 3 || body.Tags[1] != "thread-84" || body.Tags[2] != expectedBoardTag {
 				t.Errorf("unexpected ListConversations request: %+v", body)
 			}
 			if listCalls == 1 {
@@ -545,6 +547,13 @@ func TestWakeAntigravityWaitsForRunningAndArchivesPriorThreadConversations(t *te
 
 		case "/product.v1.ConversationService/CreateConversation":
 			createCalls++
+			var body struct {
+				Tags []string `json:"tags"`
+			}
+			_ = json.Unmarshal(raw, &body)
+			if len(body.Tags) != 3 || body.Tags[2] != expectedBoardTag {
+				t.Errorf("expected board tag %q in CreateConversation tags, got %v", expectedBoardTag, body.Tags)
+			}
 			if listCalls < 2 {
 				t.Errorf("CreateConversation called before running conversation finished (listCalls=%d)", listCalls)
 			}
@@ -588,7 +597,7 @@ func TestWakeAntigravityWaitsForRunningAndArchivesPriorThreadConversations(t *te
 	}
 
 	var out, errOut bytes.Buffer
-	if err := dispatchBridgeEvent(context.Background(), Config{}, opts, srv.Client(), ev, &out, &errOut); err != nil {
+	if err := dispatchBridgeEvent(context.Background(), Config{URL: "https://board-a.example/"}, opts, srv.Client(), ev, &out, &errOut); err != nil {
 		t.Fatalf("dispatchBridgeEvent failed: %v (stderr: %s)", err, errOut.String())
 	}
 
