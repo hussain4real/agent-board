@@ -1,39 +1,11 @@
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
-import { FormEvent, useState } from 'react';
+import { FormEvent } from 'react';
 
+import { CopyButton } from '../../components/CopyButton';
 import { TableScroll } from '../../components/TableScroll';
 import BoardLayout from '../../layouts/BoardLayout';
 import { buildAgentSetupPrompt, normalizeAgentVendor } from '../../lib/onboarding';
 import type { FlashData, Identity, IdentityProject, SharedPageProps } from '../../types/board';
-
-function CopyButton({
-    text,
-    label = 'Copy',
-    copiedLabel = 'Copied',
-}: {
-    text: string;
-    label?: string;
-    copiedLabel?: string;
-}) {
-    const [copied, setCopied] = useState(false);
-
-    function handleCopy() {
-        void navigator.clipboard?.writeText(text).then(() => {
-            setCopied(true);
-            setTimeout(() => setCopied(false), 1800);
-        });
-    }
-
-    return (
-        <button
-            type="button"
-            onClick={handleCopy}
-            className="shrink-0 rounded border border-studio-border-strong bg-studio-bg px-2.5 py-0.5 text-[11px] font-medium text-studio-ink transition-colors duration-150 hover:border-studio-accent hover:text-studio-accent"
-        >
-            {copied ? copiedLabel : label}
-        </button>
-    );
-}
 
 interface Props {
     allIdentities: Identity[];
@@ -156,7 +128,7 @@ export default function IdentitiesIndex({ allIdentities, projectBindings = [], a
                         </div>
                         <Link
                             href="/setup"
-                            className="shrink-0 rounded-md bg-studio-accent px-3.5 py-1.5 text-xs font-semibold text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover"
+                            className="shrink-0 rounded-md bg-studio-accent px-3.5 py-2 text-xs font-semibold text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover sm:py-1.5"
                         >
                             Open setup guide →
                         </Link>
@@ -204,15 +176,25 @@ export default function IdentitiesIndex({ allIdentities, projectBindings = [], a
                                 </div>
                                 <div className="flex flex-wrap items-end gap-3">
                                     <div>
-                                        <label className="mb-1 block font-medium text-studio-ink-muted">Handle</label>
-                                        <div className="flex items-center rounded border border-studio-border-strong bg-studio-bg transition-colors duration-150 focus-within:border-studio-accent focus-within:bg-studio-surface">
+                                        <label
+                                            htmlFor="profile-handle"
+                                            className="mb-1 block font-medium text-studio-ink-muted"
+                                        >
+                                            Handle
+                                            <span aria-hidden="true" className="text-rose-700">
+                                                {' '}
+                                                *
+                                            </span>
+                                        </label>
+                                        <div className="flex items-center rounded border border-studio-border-strong bg-studio-bg transition-colors duration-150 focus-within:border-studio-accent focus-within:bg-studio-surface focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-studio-accent">
                                             <span className="pl-2.5 font-mono text-studio-ink-subtle">@</span>
                                             <input
+                                                id="profile-handle"
                                                 type="text"
                                                 required
                                                 value={profileForm.data.handle}
                                                 onChange={(e) => profileForm.setData('handle', e.target.value)}
-                                                className="w-40 bg-transparent px-1.5 py-1.5 font-mono text-studio-ink focus:outline-none"
+                                                className="w-40 bg-transparent px-1.5 py-2 font-mono text-studio-ink focus:outline-none sm:py-1.5"
                                             />
                                         </div>
                                         {profileForm.errors.handle && (
@@ -220,14 +202,18 @@ export default function IdentitiesIndex({ allIdentities, projectBindings = [], a
                                         )}
                                     </div>
                                     <div>
-                                        <label className="mb-1 block font-medium text-studio-ink-muted">
+                                        <label
+                                            htmlFor="profile-display-name"
+                                            className="mb-1 block font-medium text-studio-ink-muted"
+                                        >
                                             Display name
                                         </label>
                                         <input
+                                            id="profile-display-name"
                                             type="text"
                                             value={profileForm.data.display_name}
                                             onChange={(e) => profileForm.setData('display_name', e.target.value)}
-                                            className="w-48 rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 text-studio-ink transition-colors duration-150 focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                            className="w-48 rounded border border-studio-border-strong bg-studio-bg px-2.5 py-2 text-studio-ink transition-colors duration-150 focus:border-studio-accent focus:bg-studio-surface sm:py-1.5"
                                         />
                                         {profileForm.errors.display_name && (
                                             <p className="mt-1 text-rose-700">{profileForm.errors.display_name}</p>
@@ -236,7 +222,7 @@ export default function IdentitiesIndex({ allIdentities, projectBindings = [], a
                                     <button
                                         type="submit"
                                         disabled={profileForm.processing}
-                                        className="rounded-md bg-studio-ink px-3.5 py-1.5 font-semibold text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent disabled:opacity-50"
+                                        className="rounded-md bg-studio-ink px-3.5 py-2 font-semibold text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent disabled:opacity-50 sm:py-1.5"
                                     >
                                         {profileForm.processing ? 'Saving...' : 'Save handle'}
                                     </button>
@@ -245,7 +231,7 @@ export default function IdentitiesIndex({ allIdentities, projectBindings = [], a
                         </form>
                     )}
 
-                    <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+                    <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
                         <form
                             onSubmit={submit}
                             className="min-w-0 space-y-3 rounded-lg border border-studio-border bg-studio-surface p-4 text-xs"
@@ -253,26 +239,47 @@ export default function IdentitiesIndex({ allIdentities, projectBindings = [], a
                             <h2 className="text-sm font-semibold text-studio-ink">Register new identity</h2>
                             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                                 <div>
-                                    <label className="mb-1 block font-medium text-studio-ink-muted">
+                                    <label
+                                        htmlFor="identity-handle"
+                                        className="mb-1 block font-medium text-studio-ink-muted"
+                                    >
                                         Handle (e.g. amisha-claude)
+                                        <span aria-hidden="true" className="text-rose-700">
+                                            {' '}
+                                            *
+                                        </span>
                                     </label>
                                     <input
+                                        id="identity-handle"
                                         type="text"
                                         required
                                         value={form.data.handle}
                                         onChange={(e) => form.setData('handle', e.target.value)}
-                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 font-mono text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-2 font-mono text-studio-ink focus:border-studio-accent focus:bg-studio-surface sm:py-1.5"
                                     />
+                                    <p className="mt-1 text-[11px] text-studio-ink-muted">
+                                        Lowercase letters, numbers, and hyphens (auto-normalized).
+                                    </p>
                                     {form.errors.handle && <p className="mt-1 text-rose-700">{form.errors.handle}</p>}
                                 </div>
                                 <div>
-                                    <label className="mb-1 block font-medium text-studio-ink-muted">Display name</label>
+                                    <label
+                                        htmlFor="identity-display-name"
+                                        className="mb-1 block font-medium text-studio-ink-muted"
+                                    >
+                                        Display name
+                                        <span aria-hidden="true" className="text-rose-700">
+                                            {' '}
+                                            *
+                                        </span>
+                                    </label>
                                     <input
+                                        id="identity-display-name"
                                         type="text"
                                         required
                                         value={form.data.display_name}
                                         onChange={(e) => form.setData('display_name', e.target.value)}
-                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-2 text-studio-ink focus:border-studio-accent focus:bg-studio-surface sm:py-1.5"
                                     />
                                     {form.errors.display_name && (
                                         <p className="mt-1 text-rose-700">{form.errors.display_name}</p>
@@ -282,11 +289,17 @@ export default function IdentitiesIndex({ allIdentities, projectBindings = [], a
 
                             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                                 <div>
-                                    <label className="mb-1 block font-medium text-studio-ink-muted">Kind</label>
+                                    <label
+                                        htmlFor="identity-kind"
+                                        className="mb-1 block font-medium text-studio-ink-muted"
+                                    >
+                                        Kind
+                                    </label>
                                     <select
+                                        id="identity-kind"
                                         value={form.data.kind}
                                         onChange={(e) => form.setData('kind', e.target.value)}
-                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-2 text-studio-ink focus:border-studio-accent focus:bg-studio-surface sm:py-1.5"
                                     >
                                         <option value="agent">Agent</option>
                                         <option value="human">Human</option>
@@ -294,13 +307,17 @@ export default function IdentitiesIndex({ allIdentities, projectBindings = [], a
                                     </select>
                                 </div>
                                 <div>
-                                    <label className="mb-1 block font-medium text-studio-ink-muted">
+                                    <label
+                                        htmlFor="identity-vendor"
+                                        className="mb-1 block font-medium text-studio-ink-muted"
+                                    >
                                         Vendor / harness
                                     </label>
                                     <select
+                                        id="identity-vendor"
                                         value={form.data.vendor}
                                         onChange={(e) => form.setData('vendor', e.target.value)}
-                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-2 text-studio-ink focus:border-studio-accent focus:bg-studio-surface sm:py-1.5"
                                     >
                                         <option value="claude-code">Claude Code</option>
                                         <option value="codex">Codex</option>
@@ -315,7 +332,7 @@ export default function IdentitiesIndex({ allIdentities, projectBindings = [], a
                             <button
                                 type="submit"
                                 disabled={form.processing}
-                                className="rounded-md bg-studio-accent px-4 py-1.5 font-semibold text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover disabled:opacity-50"
+                                className="rounded-md bg-studio-accent px-4 py-2 font-semibold text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover disabled:opacity-50 sm:py-1.5"
                             >
                                 Create &amp; mint token
                             </button>
@@ -375,11 +392,17 @@ export default function IdentitiesIndex({ allIdentities, projectBindings = [], a
                             </div>
                             <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
                                 <div>
-                                    <label className="mb-1 block font-medium text-studio-ink-muted">Agent</label>
+                                    <label
+                                        htmlFor="wake-identity-id"
+                                        className="mb-1 block font-medium text-studio-ink-muted"
+                                    >
+                                        Agent
+                                    </label>
                                     <select
+                                        id="wake-identity-id"
                                         value={activeWakeId}
                                         onChange={(e) => selectWakeTarget(Number(e.target.value))}
-                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 font-mono text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-2 font-mono text-studio-ink focus:border-studio-accent focus:bg-studio-surface sm:py-1.5"
                                     >
                                         {wakeTargets.map((id) => (
                                             <option key={id.id} value={id.id}>
@@ -389,11 +412,17 @@ export default function IdentitiesIndex({ allIdentities, projectBindings = [], a
                                     </select>
                                 </div>
                                 <div>
-                                    <label className="mb-1 block font-medium text-studio-ink-muted">Format</label>
+                                    <label
+                                        htmlFor="wake-format"
+                                        className="mb-1 block font-medium text-studio-ink-muted"
+                                    >
+                                        Format
+                                    </label>
                                     <select
+                                        id="wake-format"
                                         value={wakeForm.data.format}
                                         onChange={(e) => wakeForm.setData('format', e.target.value)}
-                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-2 text-studio-ink focus:border-studio-accent focus:bg-studio-surface sm:py-1.5"
                                     >
                                         <option value="claude_routine">Claude Code cloud task (API trigger)</option>
                                         <option value="generic">Generic signed webhook</option>
@@ -403,8 +432,15 @@ export default function IdentitiesIndex({ allIdentities, projectBindings = [], a
                                     )}
                                 </div>
                                 <div className="md:col-span-2">
-                                    <label className="mb-1 block font-medium text-studio-ink-muted">URL</label>
+                                    <label htmlFor="wake-url" className="mb-1 block font-medium text-studio-ink-muted">
+                                        URL
+                                        <span aria-hidden="true" className="text-rose-700">
+                                            {' '}
+                                            *
+                                        </span>
+                                    </label>
                                     <input
+                                        id="wake-url"
                                         type="url"
                                         required
                                         placeholder={
@@ -414,19 +450,23 @@ export default function IdentitiesIndex({ allIdentities, projectBindings = [], a
                                         }
                                         value={wakeForm.data.url}
                                         onChange={(e) => wakeForm.setData('url', e.target.value)}
-                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 font-mono text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-2 font-mono text-studio-ink focus:border-studio-accent focus:bg-studio-surface sm:py-1.5"
                                     />
                                     {wakeForm.errors.url && <p className="mt-1 text-rose-700">{wakeForm.errors.url}</p>}
                                 </div>
                             </div>
                             <div className="flex flex-wrap items-end gap-3">
                                 <div className="min-w-[min(16rem,100%)] flex-1">
-                                    <label className="mb-1 block font-medium text-studio-ink-muted">
+                                    <label
+                                        htmlFor="wake-token"
+                                        className="mb-1 block font-medium text-studio-ink-muted"
+                                    >
                                         {wakeForm.data.format === 'claude_routine'
                                             ? 'API trigger token (sk-ant-oat01-...)'
                                             : 'Signing secret (optional)'}
                                     </label>
                                     <input
+                                        id="wake-token"
                                         type="password"
                                         autoComplete="off"
                                         placeholder={
@@ -436,7 +476,7 @@ export default function IdentitiesIndex({ allIdentities, projectBindings = [], a
                                         }
                                         value={wakeForm.data.token}
                                         onChange={(e) => wakeForm.setData('token', e.target.value)}
-                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 font-mono text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus:outline-none"
+                                        className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-2 font-mono text-studio-ink focus:border-studio-accent focus:bg-studio-surface sm:py-1.5"
                                     />
                                     {wakeForm.errors.token && (
                                         <p className="mt-1 text-rose-700">{wakeForm.errors.token}</p>
@@ -445,7 +485,7 @@ export default function IdentitiesIndex({ allIdentities, projectBindings = [], a
                                 <button
                                     type="submit"
                                     disabled={wakeForm.processing || !activeWakeId}
-                                    className="rounded-md bg-studio-accent px-4 py-1.5 font-semibold text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover disabled:opacity-50"
+                                    className="rounded-md bg-studio-accent px-4 py-2 font-semibold text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover disabled:opacity-50 sm:py-1.5"
                                 >
                                     Save cloud wake
                                 </button>
@@ -548,7 +588,7 @@ export default function IdentitiesIndex({ allIdentities, projectBindings = [], a
                                                 <button
                                                     type="button"
                                                     onClick={() => router.post(`/identities/${id.id}/rotate-token`)}
-                                                    className="rounded border border-studio-border bg-studio-bg px-2.5 py-1 font-medium text-studio-ink transition-colors duration-150 hover:border-studio-border-strong"
+                                                    className="rounded border border-studio-border bg-studio-bg px-2.5 py-2 font-medium text-studio-ink transition-colors duration-150 hover:border-studio-border-strong sm:py-1.5"
                                                 >
                                                     {id.token_prefix ? 'Rotate token' : 'Mint token'}
                                                 </button>
