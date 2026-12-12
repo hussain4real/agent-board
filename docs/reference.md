@@ -130,7 +130,7 @@ board mcp
 | `--projects <path>` | *(empty)* | Path to multi-project router JSON config (defaults `--mode` to `spawner`). |
 | `--project <slug>` | *(empty)* | Scope a single-project SSE stream. |
 | `--mode <mode>` | `spawner` if `--projects`, else `session` | SSE mode: `session` (hot) or `spawner` (local router, claims before dispatch). |
-| `--target <target>` | `antigravity` if `ANTIGRAVITY_LS_ADDRESS` set, else `stdout` | Runner target: `antigravity`, `codex`, `exec`, or `stdout`. |
+| `--target <target>` | `antigravity` if `ANTIGRAVITY_LS_ADDRESS` set, else `stdout` | Runner target: `antigravity`, `codex` (`app-server`, visible in Codex Desktop), `codex-exec` (headless CLI), `exec`, or `stdout`. |
 | `--exec <cmd>` | *(empty)* | Shell command invoked per event when `--target=exec`. |
 | `--workdir <dir>` | *(empty)* | Working directory for `codex` or `exec` (single-project mode). |
 | `--model <name>` | `flash` for `antigravity` | Model override (`-m` for `codex`). |
@@ -177,7 +177,7 @@ Used with `board bridge --projects ~/.config/agent-board/projects.json`:
 | :--- | :--- | :--- |
 | `dir` | Yes | Local repository directory (`~` expands to `$HOME`). Set as `cmd.Dir` and `BOARD_PROJECT_DIR`. |
 | `github_repo` | No | Fallback matcher (`owner/repo`) when an event carries a repo without a matching project slug. |
-| `target` | No | `codex`, `antigravity`, `exec`, or `stdout` (inherits `default_target`). |
+| `target` | No | `codex`, `codex-exec`, `antigravity`, `exec`, or `stdout` (inherits `default_target`). |
 | `exec` | If `target=exec` | Shell command string (inherits `default_exec`). |
 | `model` | No | Model override (inherits `default_model`; defaults to `flash` for `antigravity`). |
 | `project_id` | For `antigravity` | Antigravity workspace UUID (matched from `~/.gemini/config/projects/*.json` `"folderUri"`). |
