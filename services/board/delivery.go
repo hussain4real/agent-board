@@ -109,7 +109,7 @@ func RetryInboxAttempt(ctx context.Context, identityID, itemID int64, worker str
 		if !current.CanRetry() {
 			return ErrInboxNotRetryable
 		}
-		if worker != "" && (current.RetryCount >= 2 || current.ClaimedBy == nil || *current.ClaimedBy != worker) {
+		if worker != "" && (current.RetryCount >= models.MaxInboxRetries-1 || current.ClaimedBy == nil || *current.ClaimedBy != worker) {
 			return ErrInboxNotRetryable
 		}
 		if err := checkInboxAccess(tx, current); err != nil {

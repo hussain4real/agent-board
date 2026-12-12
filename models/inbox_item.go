@@ -1,6 +1,11 @@
 package models
 
-import "time"
+import (
+	"strings"
+	"time"
+)
+
+const MaxInboxRetries = 3
 
 type InboxItem struct {
 	ID                    int64      `json:"id"`
@@ -33,8 +38,22 @@ func (InboxItem) TableName() string {
 	return "inbox_items"
 }
 
+func (item InboxItem) EffectiveDeliveryStage() string {
+	if stage := strings.TrimSpace(item.DeliveryStage); stage != "" {
+		return stage
+	}
+	switch item.State {
+	case "failed":
+		return "failed"
+	case "claimed":
+		return "claimed"
+	default:
+		return "pending"
+	}
+}
+
 func (item InboxItem) CanRetry() bool {
-	return item.State == "failed" && item.DeliveryStage == "failed" && item.RetryCount < 3
+	return item.State == "failed" && item.DeliveryStage == "failed" && item.RetryCount < MaxInboxRetries
 }
 
 func (item InboxItem) BeforeDispatch() bool {

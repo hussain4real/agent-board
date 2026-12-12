@@ -323,6 +323,9 @@ func runCodexAppServerTurn(
 			// Codex Desktop currently has this thread open and holds its writer lock:
 			// queue the follow-up directly into the live open desktop thread.
 			if _, qErr := runCodexCommand(ctx, runDir, codexQueueArgs(opts, existingID, prompt), out, errOut); qErr != nil {
+				if errors.Is(qErr, errCodexStart) {
+					return "failed", qErr
+				}
 				return "uncertain", fmt.Errorf("codex queue for open thread %s: %w", existingID, qErr)
 			}
 			if out != nil {

@@ -2,21 +2,14 @@ package webhandlers
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"net/http"
 	"strings"
 	"time"
 
-	"go.laravel.com/inertia"
 	"go.laravel.com/model"
-	"go.laravel.com/web"
 
 	"app/models"
-	"app/services/board"
 )
-
-const maxInboxRetries = 3
 
 type messageRecipientDelivery struct {
 	InboxItemID         int64      `json:"inbox_item_id"`
@@ -75,20 +68,6 @@ func safePublicLastError(raw *string) *string {
 		return &v
 	default:
 		return nil
-	}
-}
-
-func effectiveDeliveryStage(item models.InboxItem) string {
-	if stage := strings.TrimSpace(item.DeliveryStage); stage != "" {
-		return stage
-	}
-	switch item.State {
-	case "failed":
-		return "failed"
-	case "claimed":
-		return "claimed"
-	default:
-		return "pending"
 	}
 }
 
@@ -164,7 +143,7 @@ func buildBoardMessages(ctx context.Context, threadID int64, messages []models.M
 			CanManage:           canManage,
 			Reason:              item.Reason,
 			State:               item.State,
-			DeliveryStage:       effectiveDeliveryStage(item),
+			DeliveryStage:       item.EffectiveDeliveryStage(),
 			ClaimedAt:           item.ClaimedAt,
 			DispatchedAt:        item.DispatchedAt,
 			AckedAt:             item.AckedAt,
@@ -281,7 +260,7 @@ func buildInboxQueueItems(ctx context.Context, items []models.InboxItem, user *m
 		}
 		item.LastError = safePublicLastError(item.LastError)
 		retryable := item.CanRetry() && !replied
-		item.DeliveryStage = effectiveDeliveryStage(item)
+		item.DeliveryStage = item.EffectiveDeliveryStage()
 
 		entry := inboxQueueItem{
 			InboxItem:      item,
@@ -293,78 +272,4 @@ func buildInboxQueueItems(ctx context.Context, items []models.InboxItem, user *m
 		result[i] = entry
 	}
 	return result, nil
-}
-
-func safeDeliveryReturnRedirect(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if strings.HasPrefix(trimmed, "//") || strings.ContainsAny(trimmed, "\r\n") {
-		return "/inbox"
-	}
-	if strings.HasPrefix(trimmed, "/inbox") ||
-		strings.HasPrefix(trimmed, "/threads/") ||
-		strings.HasPrefix(trimmed, "/channels/") {
-		return trimmed
-	}
-	return "/inbox"
-}
-
-func retryConflictMessage(item models.InboxItem, handle string, replied bool) string {
-	stage := effectiveDeliveryStage(item)
-	switch {
-	case replied:
-		return fmt.Sprintf("Cannot retry @%s because a reply already exists", handle)
-	case item.State == "failed" && stage == "failed" && item.RetryCount >= maxInboxRetries:
-		return fmt.Sprintf("Retry limit reached (%d/%d) for @%s", item.RetryCount, maxInboxRetries, handle)
-	case stage == "queued" || stage == "dispatching" || stage == "uncertain":
-		return fmt.Sprintf("Cannot retry @%s while delivery stage is %s — check status instead", handle, stage)
-	default:
-		return fmt.Sprintf("Inbox item for @%s cannot be retried in its current state (%s / %s)", handle, item.State, stage)
-	}
-}
-
-func RetryInboxItem(r *web.Request) *web.Response {
-	item, err := model.FromRoute[models.InboxItem](r, "item")
-	if err != nil {
-		return web.Fail(err)
-	}
-	thread, err := model.Find[models.Thread](r, item.ThreadID)
-	if err != nil {
-		return web.Fail(err)
-	}
-	if err := ensureChannelAccess(r, thread.ChannelID); err != nil {
-		return web.Fail(err)
-	}
-	recipient, err := model.Find[models.Identity](r, item.RecipientIdentityID)
-	if err != nil {
-		return web.Fail(err)
-	}
-	if !recipient.CanManageToken(models.CurrentUser(r)) {
-		return web.Abort(http.StatusForbidden)
-	}
-	if recipient.IsArchived {
-		return web.Abort(http.StatusNotFound)
-	}
-
-	type retryItemForm struct {
-		ReturnTo string `json:"return_to"`
-	}
-	form, _ := r.Bind[retryItemForm]()
-	redirectTo := safeDeliveryReturnRedirect(form.ReturnTo)
-
-	updated, err := board.RetryInbox(r, item.RecipientIdentityID, item.ID)
-	if err != nil {
-		if errors.Is(err, board.ErrInboxNotRetryable) {
-			replied, _ := model.Query[models.Message]().
-				WhereEq("thread_id", item.ThreadID).
-				WhereEq("sender_identity_id", item.RecipientIdentityID).
-				WhereEq("reply_to_message_id", item.MessageID).
-				Exists(r)
-			inertia.Flash(r, "error", retryConflictMessage(item, recipient.Handle, replied))
-			return web.Redirect(redirectTo)
-		}
-		return web.Fail(err)
-	}
-
-	inertia.Flash(r, "success", fmt.Sprintf("Requeued @%s inbox item (retry %d/%d)", recipient.Handle, updated.RetryCount, maxInboxRetries))
-	return web.Redirect(redirectTo)
 }

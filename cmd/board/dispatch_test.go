@@ -118,6 +118,28 @@ func TestBridgeRetriesOnlyBeforeHandoffAndRenewsLongTurn(t *testing.T) {
 	}
 }
 
+func TestCodexExecFailureStage(t *testing.T) {
+	original := codexBinary
+	t.Cleanup(func() { codexBinary = original })
+	dir := t.TempDir()
+	for _, test := range []struct {
+		name, binary, workdir, stage string
+	}{
+		{"missing executable", dir + "/missing", dir, "failed"},
+		{"missing directory", "false", dir + "/missing", "failed"},
+		{"nonzero exit", "false", dir, "uncertain"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			codexBinary = test.binary
+			opts := bridgeOptions{Target: "codex-exec", Workdir: test.workdir}
+			stage, err := runBridgeTarget(t.Context(), Config{}, opts, nil, bridgePushEvent{}, "", false, io.Discard, io.Discard)
+			if err == nil || stage != test.stage {
+				t.Fatalf("expected %s, got %s (%v)", test.stage, stage, err)
+			}
+		})
+	}
+}
+
 func TestBridgeReservesLastRetryForManualRecovery(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, req *http.Request) {
 		if req.URL.Path == "/api/v1/inbox/9/retry" {

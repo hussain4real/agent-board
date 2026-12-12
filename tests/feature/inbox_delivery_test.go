@@ -16,6 +16,47 @@ import (
 	"app/tests"
 )
 
+func TestInboxReconnectWithFullRetryPage(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+	if err := seeders.BoardDefaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+	sender, _ := createAgentWithToken(t, client, "replay-sender", "codex")
+	agent, _ := createAgentWithToken(t, client, "replay-worker", "codex")
+	channel, err := model.Query[models.Channel]().WhereEq("slug", "engineering").First(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread := client.Create(factories.Thread, func(thread *models.Thread) {
+		thread.ChannelID = channel.ID
+		thread.CreatedByIdentityID = sender.ID
+	})
+	post := func() models.InboxItem {
+		t.Helper()
+		result, err := board.PostMessage(ctx, board.PostMessageInput{
+			ThreadID: thread.ID, SenderIdentityID: sender.ID, Body: "@replay-worker catch up",
+		})
+		if err != nil || len(result.InboxItems) != 1 {
+			t.Fatalf("expected one inbox item: %v", err)
+		}
+		return result.InboxItems[0]
+	}
+	var cursor int64
+	for range 50 {
+		item := post()
+		if err := model.Update(ctx, &item, db.Values{"retry_count": 1}); err != nil {
+			t.Fatal(err)
+		}
+		cursor = item.ID
+	}
+	fresh := post()
+	events, err := board.ListUnreadPushEventsAfter(ctx, &agent, cursor)
+	if err != nil || len(events) != 51 || events[0].RetryCount != 1 || events[50].InboxID != fresh.ID {
+		t.Fatalf("expected 50 retries followed by the new item, got %d events (%v)", len(events), err)
+	}
+}
+
 func TestInboxDeliveryRecovery(t *testing.T) {
 	client := tests.New(t)
 	ctx := client.Context()

@@ -947,8 +947,7 @@ func BuildPushEventForInboxItem(ctx context.Context, item *models.InboxItem) (in
 	}, nil
 }
 
-// ListUnreadPushEventsAfter returns unread inbox push events for actor with id > afterID,
-// filtered to channels visible to actor's owning user.
+// ListUnreadPushEventsAfter includes unread retries at or below the resume cursor.
 func ListUnreadPushEventsAfter(ctx context.Context, actor *models.Identity, afterID int64) ([]inboxhub.InboxPushEvent, error) {
 	return ListUnreadPushEventsAfterForProjects(ctx, actor, afterID, nil)
 }
@@ -958,20 +957,25 @@ func ListUnreadPushEventsAfterForProjects(ctx context.Context, actor *models.Ide
 	if actor == nil {
 		return nil, nil
 	}
-	q := model.Query[models.InboxItem]().
-		WhereEq("recipient_identity_id", actor.ID).
-		WhereEq("state", "unread")
-	if afterID > 0 {
-		q = q.WhereGroup(func(query *model.Builder[models.InboxItem]) *model.Builder[models.InboxItem] {
-			return query.Where("id", ">", afterID).OrWhere("retry_count", ">", 0)
-		})
+	unread := func() *model.Builder[models.InboxItem] {
+		query := model.Query[models.InboxItem]().
+			WhereEq("recipient_identity_id", actor.ID).
+			WhereEq("state", "unread")
+		if len(projectIDs) > 0 {
+			query = query.WhereIn("project_id", projectIDs)
+		}
+		return query.OrderBy("id").Limit(50)
 	}
-	if len(projectIDs) > 0 {
-		q = q.WhereIn("project_id", projectIDs)
-	}
-	items, err := q.OrderBy("id").Limit(50).Get(ctx)
+	items, err := unread().Where("id", ">", afterID).Get(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if afterID > 0 {
+		retries, err := unread().Where("id", "<=", afterID).Where("retry_count", ">", 0).Get(ctx)
+		if err != nil {
+			return nil, err
+		}
+		items = append(retries, items...)
 	}
 	if len(items) == 0 {
 		return nil, nil

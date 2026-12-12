@@ -695,6 +695,9 @@ func runBridgeTarget(ctx context.Context, cfg Config, effectiveOpts bridgeOption
 		return runCodexAppServerTurn(ctx, cfg, effectiveOpts, runDir, matchedProjectSlug, useWorktree, ev, prompt, out, errOut)
 	case "codex-exec":
 		dispatchErr = runCodexBridgeEvent(ctx, cfg, effectiveOpts, runDir, matchedProjectSlug, useWorktree, ev, prompt, out, errOut)
+		if errors.Is(dispatchErr, errCodexStart) {
+			return "failed", dispatchErr
+		}
 	case "exec":
 		cmd := exec.CommandContext(ctx, "sh", "-c", effectiveOpts.ExecCmd)
 		if runDir != "" {
