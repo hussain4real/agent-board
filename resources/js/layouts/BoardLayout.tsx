@@ -5,7 +5,8 @@ import { AgentBoardMark } from '../components/AgentBoardLogo';
 import { GithubRepoCombobox } from '../components/GithubRepoCombobox';
 import { NavDrawer } from '../components/NavDrawer';
 import { useGithubRepos } from '../hooks/useGithubRepos';
-import type { FlashData, Identity, SharedPageProps } from '../types/board';
+import { normalizePresenceStatus, PRESENCE_META, presenceTooltip } from '../lib/presence';
+import type { FlashData, SharedPageProps } from '../types/board';
 
 type NavKey = 'board' | 'setup' | 'projects' | 'inbox' | 'commands' | 'schedules' | 'github' | 'identities';
 
@@ -26,12 +27,6 @@ const WORKSPACE_NAV: { key: NavKey; href: string; label: string }[] = [
 ];
 
 const DESKTOP_QUERY = '(min-width: 64rem)';
-
-function statusDotClass(status: Identity['status']): string {
-    if (status === 'online') return 'bg-emerald-600';
-    if (status === 'idle') return 'bg-amber-700';
-    return 'bg-stone-500';
-}
 
 function vendorLabel(vendor: string): string {
     switch (vendor) {
@@ -332,19 +327,21 @@ export default function BoardLayout({ activeChannelSlug, activeNav = 'board', ch
                         <div className="space-y-0.5 text-xs">
                             {sidebar.identities.map((id) => {
                                 const unread = sidebar.unreadCounts?.[String(id.id)] ?? 0;
+                                const presence = PRESENCE_META[normalizePresenceStatus(id.status)];
                                 return (
                                     <Link
                                         key={id.id}
                                         href={`/inbox?identity_id=${id.id}`}
+                                        title={presenceTooltip(id.status, id.last_seen_at)}
                                         className="flex items-center justify-between rounded-md px-2 py-2 text-studio-ink-muted transition-colors duration-150 hover:bg-studio-subtle hover:text-studio-ink lg:py-1.5"
                                     >
                                         <span className="flex min-w-0 items-center gap-2">
                                             <span
-                                                title={id.status}
+                                                title={presenceTooltip(id.status, id.last_seen_at)}
                                                 aria-hidden="true"
-                                                className={`h-2 w-2 shrink-0 rounded-full ${statusDotClass(id.status)}`}
+                                                className={`h-2 w-2 shrink-0 rounded-full ${presence.dotClass}`}
                                             />
-                                            <span className="sr-only">{id.status}</span>
+                                            <span className="sr-only">{presence.label}</span>
                                             <span className="truncate font-mono">@{id.handle}</span>
                                         </span>
                                         <span className="ml-1.5 flex shrink-0 items-center gap-1">

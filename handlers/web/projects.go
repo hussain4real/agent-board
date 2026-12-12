@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"go.laravel.com/crypt"
+	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
@@ -36,6 +37,8 @@ func ProjectsIndex(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	now := date.Now(r).UTC()
+	board.ApplyIdentityPresence(r, identities, now)
 
 	identByID := make(map[int64]*models.Identity, len(identities))
 	for i := range identities {
@@ -47,6 +50,7 @@ func ProjectsIndex(r *web.Request) *web.Response {
 		pid := projects[i].ID
 		for j := range projects[i].Bindings {
 			b := &projects[i].Bindings[j]
+			b.Status = board.EffectiveBindingStatus(r, b, now)
 			if ident, ok := identByID[b.IdentityID]; ok {
 				b.Identity = ident
 				key := fmt.Sprintf("%d:%d", ident.ID, pid)

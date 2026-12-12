@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"go.laravel.com/crypt"
+	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
@@ -26,6 +27,13 @@ import (
 	"app/services/schedules"
 	"app/services/wake"
 )
+
+func applyPresenceToIdentity(ctx context.Context, ident *models.Identity, now time.Time) {
+	if ident == nil {
+		return
+	}
+	ident.Status = board.EffectiveIdentityStatus(ctx, ident, now)
+}
 
 func currentActor(r *web.Request) (models.Identity, error) {
 	user := models.CurrentUser(r)
@@ -131,6 +139,18 @@ func renderBoard(r *web.Request, slug string, explicitThreadID int64) *web.Respo
 	if err != nil {
 		return web.Fail(err)
 	}
+	now := date.Now(r).UTC()
+	for i := range threads {
+		applyPresenceToIdentity(r, threads[i].CreatedBy, now)
+		applyPresenceToIdentity(r, threads[i].Assignee, now)
+	}
+
+	var actorIdentityID int64
+	if user := models.CurrentUser(r); user != nil {
+		if humanID, idErr := models.EnsureHumanIdentity(r, user); idErr == nil {
+			actorIdentityID = humanID.ID
+		}
+	}
 
 	selectedID := explicitThreadID
 	if selectedID == 0 {
@@ -147,6 +167,7 @@ func renderBoard(r *web.Request, slug string, explicitThreadID int64) *web.Respo
 
 	var activeThread *models.Thread
 	messages := make([]boardMessage, 0)
+	threadWaitingOn := make([]threadWaitingRecipient, 0)
 	commandRuns := make([]models.CommandRun, 0)
 	if selectedID > 0 {
 		t, err := model.Query[models.Thread]().
@@ -155,6 +176,8 @@ func renderBoard(r *web.Request, slug string, explicitThreadID int64) *web.Respo
 			With("channel", "project", "created_by", "assignee").
 			First(r)
 		if err == nil {
+			applyPresenceToIdentity(r, t.CreatedBy, now)
+			applyPresenceToIdentity(r, t.Assignee, now)
 			activeThread = &t
 			rawMessages, err := model.Query[models.Message]().
 				WhereEq("thread_id", t.ID).
@@ -163,6 +186,9 @@ func renderBoard(r *web.Request, slug string, explicitThreadID int64) *web.Respo
 				Get(r)
 			if err != nil {
 				return web.Fail(err)
+			}
+			for i := range rawMessages {
+				applyPresenceToIdentity(r, rawMessages[i].Sender, now)
 			}
 			if err := models.HydrateMessageReplies(r, rawMessages); err != nil {
 				return web.Fail(err)
@@ -178,14 +204,10 @@ func renderBoard(r *web.Request, slug string, explicitThreadID int64) *web.Respo
 			}
 			// Mark the signed-in user's own unread mentions in this thread as read
 			// only when they explicitly opened it (not when merely previewing a channel).
-			if threadSelected {
-				if user := models.CurrentUser(r); user != nil {
-					if humanID, idErr := models.EnsureHumanIdentity(r, user); idErr == nil {
-						_, _ = board.AckThreadInboxForIdentity(r, humanID.ID, t.ID)
-					}
-				}
+			if threadSelected && actorIdentityID > 0 {
+				_, _ = board.AckThreadInboxForIdentity(r, actorIdentityID, t.ID)
 			}
-			messages, err = buildBoardMessages(r, t.ID, rawMessages, models.CurrentUser(r))
+			messages, threadWaitingOn, err = buildBoardMessages(r, t.ID, rawMessages, models.CurrentUser(r), actorIdentityID)
 			if err != nil {
 				return web.Fail(err)
 			}
@@ -223,6 +245,9 @@ func renderBoard(r *web.Request, slug string, explicitThreadID int64) *web.Respo
 		if err != nil {
 			return web.Fail(err)
 		}
+		for i := range channelIdentities {
+			applyPresenceToIdentity(r, channelIdentities[i].Identity, now)
+		}
 	}
 	workspaceUsers := make([]models.User, 0)
 	if canManageChannel {
@@ -257,6 +282,7 @@ func renderBoard(r *web.Request, slug string, explicitThreadID int64) *web.Respo
 		"activeThread":      activeThread,
 		"threadSelected":    threadSelected,
 		"messages":          messages,
+		"threadWaitingOn":   threadWaitingOn,
 		"commandRuns":       commandRuns,
 		"commands":          cmds,
 		"statusFilter":      statusFilter,
@@ -784,6 +810,7 @@ func SetupGuide(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	board.ApplyIdentityPresence(r, identities, date.Now(r).UTC())
 	channels, err := models.VisibleChannels(r, currentUserID(r))
 	if err != nil {
 		return web.Fail(err)
@@ -807,9 +834,14 @@ func IdentitiesIndex(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	now := date.Now(r).UTC()
+	board.ApplyIdentityPresence(r, identities, now)
 	bindings, err := model.Query[models.IdentityProject]().OrderBy("id").With("project").Get(r)
 	if err != nil {
 		return web.Fail(err)
+	}
+	for i := range bindings {
+		bindings[i].Status = board.EffectiveBindingStatus(r, &bindings[i], now)
 	}
 	return inertia.Render("Identities/Index", inertia.Props{
 		"allIdentities":   identities,
@@ -1132,7 +1164,13 @@ func InboxIndex(r *web.Request) *web.Response {
 		}
 		filteredItems = append(filteredItems, items[i])
 	}
-	queueItems, err := buildInboxQueueItems(r, filteredItems, models.CurrentUser(r))
+	var actorIdentityID int64
+	if user := models.CurrentUser(r); user != nil {
+		if humanID, idErr := models.EnsureHumanIdentity(r, user); idErr == nil {
+			actorIdentityID = humanID.ID
+		}
+	}
+	queueItems, err := buildInboxQueueItems(r, filteredItems, models.CurrentUser(r), actorIdentityID)
 	if err != nil {
 		return web.Fail(err)
 	}

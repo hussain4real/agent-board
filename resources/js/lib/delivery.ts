@@ -1,6 +1,7 @@
 import type { DeliveryStage, InboxItem } from '../types/board';
 
 export const MAX_INBOX_RETRIES = 3;
+export const MAX_NUDGE_NOTE_LENGTH = 500;
 
 export const DELIVERY_STAGE_META: Record<DeliveryStage, { label: string; className: string; hint: string }> = {
     pending: {

@@ -161,6 +161,12 @@ func TestPrivateChannelIsolationAcrossWebAPIMCPAndMentions(t *testing.T) {
 	callMCPTool(client, erastusToken, 4, "board_get_thread", map[string]any{
 		"thread_id": thread.ID,
 	}).AssertOK().AssertJSONPath("result.isError", true)
+	callMCPTool(client, erastusToken, 7, "board_update_thread", map[string]any{
+		"thread_id": thread.ID, "title": "not permitted",
+	}).AssertOK().AssertJSONPath("result.isError", true)
+	callMCPTool(client, amishaToken, 8, "board_update_thread", map[string]any{
+		"thread_id": thread.ID, "assignee_handle": erastusAgent.Handle,
+	}).AssertOK().AssertJSONPath("result.isError", true)
 
 	// Non-member cannot privatize or add members to owner's channel.
 	erastusAuthed.PostJSON(fmt.Sprintf("/channels/%d/members", ch.ID), map[string]any{

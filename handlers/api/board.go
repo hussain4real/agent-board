@@ -27,6 +27,7 @@ import (
 
 func Me(r *web.Request) *web.Response {
 	id := r.User[models.Identity]()
+	id.Status = board.EffectiveIdentityStatus(r, id, date.Now(r))
 	unread, err := model.Query[models.InboxItem]().
 		WhereEq("recipient_identity_id", id.ID).
 		WhereEq("state", "unread").
@@ -63,9 +64,13 @@ func Heartbeat(r *web.Request) *web.Response {
 	if status == "" {
 		status = "online"
 	}
-	now := time.Now().UTC()
+	now := date.Now(r).UTC()
+	identityStatus := status
+	if status == "offline" {
+		identityStatus = board.EffectiveIdentityStatus(r, &models.Identity{ID: id.ID, Status: "offline"}, now)
+	}
 	updates := db.Values{
-		"status":       status,
+		"status":       identityStatus,
 		"last_seen_at": now,
 	}
 	if len(form.Metadata) > 0 {
@@ -78,7 +83,13 @@ func Heartbeat(r *web.Request) *web.Response {
 	}
 	for _, ref := range form.Projects {
 		if proj, pErr := models.ResolveProject(r, nil, ref); pErr == nil && proj != nil {
-			_, _ = models.UpsertIdentityProjectBinding(r, id.ID, proj.ID, status, form.Metadata)
+			bindingStatus := status
+			if status == "offline" {
+				bindingStatus = board.EffectiveBindingStatus(r, &models.IdentityProject{IdentityID: id.ID, ProjectID: proj.ID, Status: "offline"}, now)
+			}
+			if _, err := models.UpsertIdentityProjectBinding(r, id.ID, proj.ID, bindingStatus, form.Metadata); err != nil {
+				return web.Fail(err)
+			}
 		}
 	}
 	refreshed, _ := model.Find[models.Identity](r, id.ID)
@@ -90,6 +101,7 @@ func ListIdentities(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	board.ApplyIdentityPresence(r, list, date.Now(r))
 	return web.JSON(map[string]any{"identities": list})
 }
 
@@ -604,15 +616,7 @@ func StreamInbox(r *web.Request) *web.Response {
 		}
 	}
 
-	var subCh <-chan inboxhub.InboxPushEvent
-	unsubscribe := func() {}
-	if svcs := services.From(r); svcs != nil && svcs.InboxHub != nil {
-		subCh, unsubscribe = svcs.InboxHub.SubscribeWithFilter(actor.ID, filter)
-	} else {
-		closed := make(chan inboxhub.InboxPushEvent)
-		close(closed)
-		subCh = closed
-	}
+	subCh, unsubscribe := board.SubscribeInbox(r, actor.ID, filter)
 
 	catchUp, err := board.ListUnreadPushEventsAfterForProjects(r, actor, afterID, projectIDs)
 	if err != nil {

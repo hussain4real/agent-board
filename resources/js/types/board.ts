@@ -116,8 +116,10 @@ export interface MessageRecipientDelivery {
     recipient_handle: string;
     recipient_vendor: string;
     recipient_kind: string;
+    recipient_status: Identity['status'];
     can_manage: boolean;
     reason: string;
+    is_request: boolean;
     state: InboxItem['state'];
     delivery_stage: DeliveryStage;
     claimed_at: string | null;
@@ -126,10 +128,43 @@ export interface MessageRecipientDelivery {
     retry_count: number;
     last_error: string | null;
     can_retry: boolean;
+    can_nudge: boolean;
+    nudge_count: number;
+    last_nudged_at: string | null;
+    nudge_cooldown_until: string | null;
     replied: boolean;
     reply_message_id: number | null;
     replied_at: string | null;
     updated_at: string;
+}
+
+export interface MessageWaitingOn {
+    total_count: number;
+    replied_count: number;
+    pending_count: number;
+}
+
+export interface MessageNudgeInfo {
+    for_message_id: number;
+    nudged_identity_id: number;
+    nudged_handle?: string;
+}
+
+export interface ThreadWaitingRecipient {
+    inbox_item_id: number;
+    message_id: number;
+    recipient_identity_id: number;
+    recipient_handle: string;
+    recipient_vendor: string;
+    recipient_status: Identity['status'];
+    reason: string;
+    state: InboxItem['state'];
+    delivery_stage: DeliveryStage;
+    can_nudge: boolean;
+    nudge_count: number;
+    last_nudged_at: string | null;
+    nudge_cooldown_until: string | null;
+    requested_at: string;
 }
 
 export interface Message {
@@ -146,6 +181,8 @@ export interface Message {
     sender?: Identity;
     reply_to?: MessageReplyPreview | null;
     deliveries?: MessageRecipientDelivery[];
+    waiting_on?: MessageWaitingOn | null;
+    nudge?: MessageNudgeInfo | null;
 }
 
 export interface Command {
@@ -196,7 +233,12 @@ export interface InboxItem {
     acked_at: string | null;
     retry_count: number;
     last_error: string | null;
+    is_request: boolean;
     can_retry: boolean;
+    can_nudge: boolean;
+    nudge_count: number;
+    last_nudged_at: string | null;
+    nudge_cooldown_until: string | null;
     replied: boolean;
     reply_message_id: number | null;
     replied_at: string | null;

@@ -96,6 +96,7 @@ type PostMessageInput struct {
 	GithubCommentID       *int64
 	ForceGitHubSync       bool
 	SkipGitHubSync        bool
+	nudgeItemID           int64
 }
 
 type PostMessageResult struct {
@@ -122,6 +123,9 @@ func PostMessage(ctx context.Context, input PostMessageInput) (*PostMessageResul
 	}
 
 	mentions := ParseMentions(body)
+	if input.nudgeItemID != 0 {
+		mentions = nil
+	}
 	mentionsJSON, _ := json.Marshal(mentions)
 	if mentions == nil {
 		mentionsJSON = []byte("[]")
@@ -140,6 +144,11 @@ func PostMessage(ctx context.Context, input PostMessageInput) (*PostMessageResul
 	var resolvedGithubRepo string
 
 	err := db.Transaction(ctx, func(tx context.Context) error {
+		if input.nudgeItemID != 0 {
+			if err := checkNudge(tx, input.ExplicitRecipientIDs[0], input.nudgeItemID); err != nil {
+				return err
+			}
+		}
 		thread, err := model.Find[models.Thread](tx, input.ThreadID)
 		if err != nil {
 			return err
@@ -302,7 +311,7 @@ func PostMessage(ctx context.Context, input PostMessageInput) (*PostMessageResul
 		}
 
 		// Notify the parent message's sender on a direct reply when they aren't already notified.
-		if replySenderID > 0 && replySenderID != input.SenderIdentityID && !seen[replySenderID] {
+		if input.nudgeItemID == 0 && replySenderID > 0 && replySenderID != input.SenderIdentityID && !seen[replySenderID] {
 			if parentSender, findErr := model.Find[models.Identity](tx, replySenderID); findErr == nil &&
 				!parentSender.IsArchived && isBroadcastableIdentity(&parentSender) && canReceive(&parentSender) {
 				seen[replySenderID] = true
@@ -314,6 +323,9 @@ func PostMessage(ctx context.Context, input PostMessageInput) (*PostMessageResul
 			}
 		}
 
+		if input.nudgeItemID != 0 && len(recipients) != 1 {
+			return ErrInboxNotNudgeable
+		}
 		createdInbox := make([]models.InboxItem, 0, len(recipients))
 		for _, r := range recipients {
 			item := models.InboxItem{

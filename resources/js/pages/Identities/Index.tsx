@@ -5,6 +5,7 @@ import { CopyButton } from '../../components/CopyButton';
 import { TableScroll } from '../../components/TableScroll';
 import BoardLayout from '../../layouts/BoardLayout';
 import { buildAgentSetupPrompt, normalizeAgentVendor } from '../../lib/onboarding';
+import { formatLastSeenLabel, normalizePresenceStatus, PRESENCE_META, presenceTooltip } from '../../lib/presence';
 import type { FlashData, Identity, IdentityProject, SharedPageProps } from '../../types/board';
 
 interface Props {
@@ -536,9 +537,26 @@ export default function IdentitiesIndex({ allIdentities, projectBindings = [], a
                                             {id.kind} · {id.vendor}
                                         </td>
                                         <td className="px-4 py-3">
-                                            <span className="rounded border border-studio-border bg-studio-subtle px-2 py-0.5 font-medium capitalize text-studio-ink">
-                                                {id.status}
-                                            </span>
+                                            {(() => {
+                                                const presence = PRESENCE_META[normalizePresenceStatus(id.status)];
+                                                return (
+                                                    <div className="space-y-0.5">
+                                                        <span
+                                                            title={presenceTooltip(id.status, id.last_seen_at)}
+                                                            className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 font-medium ${presence.badgeClass}`}
+                                                        >
+                                                            <span
+                                                                aria-hidden="true"
+                                                                className={`h-1.5 w-1.5 shrink-0 rounded-full ${presence.dotClass}`}
+                                                            />
+                                                            {presence.label}
+                                                        </span>
+                                                        <div className="text-[10px] text-studio-ink-subtle tabular-nums">
+                                                            {formatLastSeenLabel(id.last_seen_at)}
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })()}
                                         </td>
                                         <td className="px-4 py-3">
                                             {(() => {
@@ -548,15 +566,24 @@ export default function IdentitiesIndex({ allIdentities, projectBindings = [], a
                                                 }
                                                 return (
                                                     <div className="flex flex-wrap gap-1">
-                                                        {bindings.map((b) => (
-                                                            <Link
-                                                                key={b.id}
-                                                                href="/projects"
-                                                                className="rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-indigo-800 hover:bg-indigo-100"
-                                                            >
-                                                                {b.project?.slug ?? `#${b.project_id}`}
-                                                            </Link>
-                                                        ))}
+                                                        {bindings.map((b) => {
+                                                            const bPresence =
+                                                                PRESENCE_META[normalizePresenceStatus(b.status)];
+                                                            return (
+                                                                <Link
+                                                                    key={b.id}
+                                                                    href="/projects"
+                                                                    title={`${b.project?.slug ?? `#${b.project_id}`} · ${presenceTooltip(b.status, b.last_seen_at)}`}
+                                                                    className="inline-flex items-center gap-1 rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-indigo-800 hover:bg-indigo-100"
+                                                                >
+                                                                    <span
+                                                                        aria-hidden="true"
+                                                                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${bPresence.dotClass}`}
+                                                                    />
+                                                                    {b.project?.slug ?? `#${b.project_id}`}
+                                                                </Link>
+                                                            );
+                                                        })}
                                                     </div>
                                                 );
                                             })()}

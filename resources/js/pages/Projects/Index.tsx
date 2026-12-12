@@ -13,6 +13,7 @@ import {
     buildProjectsConfigSnippet,
     normalizeAgentVendor,
 } from '../../lib/onboarding';
+import { normalizePresenceStatus, PRESENCE_META, presenceTooltip } from '../../lib/presence';
 import type { DeliveryStatus, Identity, Project, SharedPageProps } from '../../types/board';
 
 interface Props {
@@ -644,11 +645,24 @@ export default function ProjectsIndex({ projects, allIdentities, deliveryStatuse
                                                                 const delivery =
                                                                     deliveryStatuses[statusKey] ?? 'queued_no_runner';
                                                                 const badge = DELIVERY_BADGES[delivery];
+                                                                const presence =
+                                                                    PRESENCE_META[normalizePresenceStatus(b.status)];
                                                                 return (
                                                                     <div
                                                                         key={b.id}
+                                                                        title={presenceTooltip(
+                                                                            b.status,
+                                                                            b.last_seen_at,
+                                                                        )}
                                                                         className="inline-flex items-center gap-1.5 rounded border border-studio-border bg-studio-bg px-2 py-1"
                                                                     >
+                                                                        <span
+                                                                            aria-hidden="true"
+                                                                            className={`h-1.5 w-1.5 shrink-0 rounded-full ${presence.dotClass}`}
+                                                                        />
+                                                                        <span className="sr-only">
+                                                                            {presence.label}
+                                                                        </span>
                                                                         <span className="font-mono font-medium text-studio-ink">
                                                                             @{b.identity?.handle ?? b.identity_id}
                                                                         </span>

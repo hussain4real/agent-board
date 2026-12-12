@@ -11,11 +11,11 @@ import (
 	"strings"
 	"time"
 
+	"go.laravel.com/date"
 	"go.laravel.com/model"
 	"go.laravel.com/web"
 
 	"app/models"
-	"app/services"
 	"app/services/board"
 	"app/services/commands"
 	"app/services/githubclient"
@@ -100,7 +100,7 @@ func Handle(r *web.Request) *web.Response {
 				"name":    "agent-board",
 				"version": "1.0.0",
 			},
-			"instructions": `When you receive a <channel source="agent-board"> notification, inspect the thread with board_get_thread, reply with board_post_message using the notification message_id as reply_to_message_id, and ack with board_ack_inbox.`,
+			"instructions": `Inspect notifications with board_get_thread. For a closing confirmation with no outstanding request, use board_ack_inbox only and do not reply. Otherwise handle the request, reply with board_post_message using the notification message_id as reply_to_message_id, then acknowledge with board_ack_inbox.`,
 		})
 		res.Header.Set("Mcp-Session-Id", generateSessionID())
 		return res
@@ -191,15 +191,7 @@ func Stream(r *web.Request) *web.Response {
 		}
 	}
 
-	var subCh <-chan inboxhub.InboxPushEvent
-	unsubscribe := func() {}
-	if svcs := services.From(r); svcs != nil && svcs.InboxHub != nil {
-		subCh, unsubscribe = svcs.InboxHub.SubscribeWithFilter(actor.ID, filter)
-	} else {
-		closed := make(chan inboxhub.InboxPushEvent)
-		close(closed)
-		subCh = closed
-	}
+	subCh, unsubscribe := board.SubscribeInbox(r, actor.ID, filter)
 
 	catchUp, err := board.ListUnreadPushEventsAfterForProjects(r, actor, afterID, projectIDs)
 	if err != nil {
@@ -318,6 +310,19 @@ func toolDefinitions() []toolSpec {
 				"required": []string{"thread_id"},
 				"properties": map[string]any{
 					"thread_id": map[string]any{"type": "integer"},
+				},
+			},
+		},
+		{
+			Name:        "board_update_thread",
+			Description: "Update a thread's title, status or assignee. Omitted fields remain unchanged.",
+			InputSchema: map[string]any{
+				"type": "object", "required": []string{"thread_id"},
+				"properties": map[string]any{
+					"thread_id":       map[string]any{"type": "integer"},
+					"title":           map[string]any{"type": "string", "minLength": 1, "maxLength": 255},
+					"status":          map[string]any{"type": "string", "enum": []string{"open", "in_progress", "review", "blocked", "done"}},
+					"assignee_handle": map[string]any{"type": "string", "description": "Set to an empty string to unassign."},
 				},
 			},
 		},
@@ -480,6 +485,7 @@ func decodeArgs[T any](raw json.RawMessage) (T, error) {
 func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.RawMessage) (any, error) {
 	switch name {
 	case "board_whoami":
+		actor.Status = board.EffectiveIdentityStatus(r, actor, date.Now(r))
 		unread, err := model.Query[models.InboxItem]().
 			WhereEq("recipient_identity_id", actor.ID).
 			WhereEq("state", "unread").
@@ -494,6 +500,7 @@ func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.
 		if err != nil {
 			return nil, err
 		}
+		board.ApplyIdentityPresence(r, ids, date.Now(r))
 		return map[string]any{"identities": ids}, nil
 
 	case "board_list_channels":
@@ -521,10 +528,13 @@ func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.
 			identByID[id.ID] = id
 		}
 		out := make([]map[string]any, 0, len(projects))
+		now := date.Now(r)
 		for _, p := range projects {
 			pid := p.ID
 			agents := make([]map[string]any, 0, len(p.Bindings))
-			for _, b := range p.Bindings {
+			for i := range p.Bindings {
+				b := &p.Bindings[i]
+				b.Status = board.EffectiveBindingStatus(r, b, now)
 				if ident, ok := identByID[b.IdentityID]; ok {
 					agents = append(agents, map[string]any{
 						"handle":          ident.Handle,
@@ -574,6 +584,8 @@ func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.
 		}
 		return map[string]any{"channel": ch, "threads": threads}, nil
 
+	case "board_update_thread":
+		return updateThread(r, actor, rawArgs)
 	case "board_get_thread":
 		args, err := decodeArgs[struct {
 			ThreadID int64 `json:"thread_id"`

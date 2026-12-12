@@ -10,6 +10,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/handlers/delegations"
+	"app/handlers/inboxnudges"
 	"app/handlers/inboxretries"
 	webhandlers "app/handlers/web"
 )
@@ -63,6 +64,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 		app.Post("/inbox/ack-all", webhandlers.AckAllInbox)
 		app.Post("/inbox/{item}/ack", webhandlers.AckInboxItem)
 		app.Post("/inbox/{item}/retry", inboxretries.Store)
+		app.Post("/inbox/{item}/nudge", inboxnudges.Store)
 
 		app.Get("/commands", webhandlers.CommandsIndex).Name("commands.index")
 		app.Post("/commands", webhandlers.CreateCommand)

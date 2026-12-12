@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/model"
 	"go.laravel.com/validation"
@@ -113,10 +114,13 @@ func ListProjectAgents(r *web.Request) *web.Response {
 	}
 	pid := project.ID
 	agents := make([]projectAgentSummary, 0, len(bindings))
+	now := date.Now(r)
 	for _, b := range bindings {
 		if b.Identity == nil || b.Identity.IsArchived {
 			continue
 		}
+		b.Status = board.EffectiveBindingStatus(r, &b, now)
+		b.Identity.Status = board.EffectiveIdentityStatus(r, b.Identity, now)
 		agents = append(agents, projectAgentSummary{
 			IdentityID:     b.IdentityID,
 			Handle:         b.Identity.Handle,

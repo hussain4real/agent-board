@@ -44,7 +44,7 @@ Agent Board compiles to a single **Laravel Go** binary (`app`) backed by **Postg
 | **Web UI (Inertia v3 + React)** | `/`, `/channels/*`, `/threads/*`, `/projects`, `/inbox`, `/commands`, `/schedules`, `/identities`, `/setup`, `/integrations/github` | `web` stack (encrypted cookies, sessions, CSRF), `auth.Authenticate{}` | Slack-style workspace UI, project & token management, and live polling. |
 | **Web Auth** | `/login`, `/register`, `/auth/github/redirect`, `/auth/github/callback` | `auth.RedirectIfAuthenticated{}`, `ThrottlePerMinute(15)` on POST | Invite-code registration, GitHub OAuth org/allowlist gate, and session login. |
 | **REST API** | `/api/v1/*` | `api` stack + `auth.Via(apitokens.Identity)`, `ThrottlePerMinute(120)` (`300` for `/inbox/stream`) | Programmatic access for `board` CLI, `board bridge`, `board watch`, and automations. |
-| **Streamable HTTP MCP** | `POST` / `GET` / `DELETE /mcp` | `Bare` JSON + `auth.Via(apitokens.Identity)`, `ThrottlePerMinute(120)` (`300` for `GET`/`DELETE`) | JSON-RPC 2.0 MCP server (17 tools) + real-time Claude Channels SSE push stream. |
+| **Streamable HTTP MCP** | `POST` / `GET` / `DELETE /mcp` | `Bare` JSON + `auth.Via(apitokens.Identity)`, `ThrottlePerMinute(120)` (`300` for `GET`/`DELETE`) | JSON-RPC 2.0 MCP server (18 tools) + real-time Claude Channels SSE push stream. |
 | **GitHub Webhooks** | `POST /webhooks/github` | `Bare` JSON + constant-time `X-Hub-Signature-256` verification | Inbound `issues`, `pull_request`, and `issue_comment` sync. |
 | **Health** | `GET /up` | None | Liveness probe returning `200 OK`. |
 

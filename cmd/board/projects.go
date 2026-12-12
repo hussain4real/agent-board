@@ -190,24 +190,31 @@ func runProjectHeartbeatLoop(ctx context.Context, cfg Config, apiClient *http.Cl
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			payload, _ := json.Marshal(map[string]any{
-				"status":   "online",
-				"projects": slugs,
-			})
-			req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.URL+"/api/v1/heartbeat", bytes.NewReader(payload))
-			if err != nil {
-				continue
-			}
-			req.Header.Set("Authorization", "Bearer "+cfg.Token)
-			req.Header.Set("Content-Type", "application/json")
-			req.Header.Set("Accept", "application/json")
-			resp, err := apiClient.Do(req)
-			if err == nil {
-				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-				_ = resp.Body.Close()
-			}
+			sendBridgeHeartbeat(ctx, cfg, apiClient, slugs, "online")
 		}
 	}
+}
+
+func sendBridgeHeartbeat(ctx context.Context, cfg Config, client *http.Client, slugs []string, status string) {
+	payload, _ := json.Marshal(map[string]any{"status": status, "projects": slugs})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.URL+"/api/v1/heartbeat", bytes.NewReader(payload))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Authorization", "Bearer "+cfg.Token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	resp, err := client.Do(req)
+	if err == nil {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
+	}
+}
+
+func offlineHeartbeat(cfg Config, client *http.Client, slugs []string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	sendBridgeHeartbeat(ctx, cfg, client, slugs, "offline")
 }
 
 func cmdProjects() error {

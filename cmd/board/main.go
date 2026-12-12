@@ -20,8 +20,9 @@ import (
 )
 
 type Config struct {
-	URL   string `json:"url"`
-	Token string `json:"token"`
+	URL        string `json:"url"`
+	Token      string `json:"token"`
+	diagnostic bool
 }
 
 func configPath() (string, error) {
@@ -81,6 +82,9 @@ func doAPI(cfg Config, method, path string, body any) ([]byte, int, error) {
 		return nil, 0, err
 	}
 	req.Header.Set("Authorization", "Bearer "+cfg.Token)
+	if cfg.diagnostic {
+		req.Header.Set("X-Agent-Board-Probe", "doctor")
+	}
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -116,6 +120,8 @@ func main() {
 		err = cmdLogin(args)
 	case "whoami":
 		err = cmdWhoami()
+	case "doctor":
+		err = cmdDoctor(args, os.Stdout)
 	case "channels":
 		err = cmdChannels()
 	case "projects":
@@ -167,6 +173,7 @@ func usage() {
 Usage:
   board login --url <url> --token <token>
   board whoami
+  board doctor [--projects <path>] [--json]
   board channels
   board projects
   board threads <channel-slug>
