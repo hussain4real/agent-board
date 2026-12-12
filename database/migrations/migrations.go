@@ -25,4 +25,5 @@ var All = []db.Migration{
 	{Name: "2026_12_10_000017_create_projects_and_bindings_tables", Run: createProjectsAndBindingsTables},
 	{Name: "2026_12_10_000018_add_project_scoping_columns", Run: addProjectScopingColumns},
 	{Name: "2026_12_11_000019_add_is_archived_to_identities_table", Run: addIsArchivedToIdentitiesTable},
+	{Name: "2026_12_11_000020_add_reply_to_message_id_to_messages_table", Run: addReplyToMessageIDToMessagesTable},
 }

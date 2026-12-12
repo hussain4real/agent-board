@@ -334,14 +334,15 @@ func toolDefinitions() []toolSpec {
 		},
 		{
 			Name:        "board_post_message",
-			Description: "Post a message in a thread. Mention @handles to queue in teammates' or agents' inboxes, or start with /command to trigger a workflow.",
+			Description: "Post a message in a thread. Mention @handles to queue in teammates' or agents' inboxes, optionally reply to a specific message via reply_to_message_id, or start with /command to trigger a workflow.",
 			InputSchema: map[string]any{
 				"type":     "object",
 				"required": []string{"thread_id", "body"},
 				"properties": map[string]any{
-					"thread_id":         map[string]any{"type": "integer"},
-					"body":              map[string]any{"type": "string"},
-					"force_github_sync": map[string]any{"type": "boolean"},
+					"thread_id":           map[string]any{"type": "integer"},
+					"body":                map[string]any{"type": "string"},
+					"reply_to_message_id": map[string]any{"type": "integer", "description": "Optional message ID in this thread to reply to"},
+					"force_github_sync":   map[string]any{"type": "boolean"},
 				},
 			},
 		},
@@ -553,6 +554,9 @@ func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.
 		if err != nil {
 			return nil, err
 		}
+		if err := models.HydrateMessageReplies(r, msgs); err != nil {
+			return nil, err
+		}
 		runs, err := model.Query[models.CommandRun]().WhereEq("thread_id", thread.ID).OrderByDesc("id").Limit(10).With("command").Get(r)
 		if err != nil {
 			return nil, err
@@ -658,9 +662,10 @@ func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.
 
 	case "board_post_message":
 		args, err := decodeArgs[struct {
-			ThreadID        int64  `json:"thread_id"`
-			Body            string `json:"body"`
-			ForceGitHubSync bool   `json:"force_github_sync"`
+			ThreadID         int64  `json:"thread_id"`
+			Body             string `json:"body"`
+			ReplyToMessageID *int64 `json:"reply_to_message_id"`
+			ForceGitHubSync  bool   `json:"force_github_sync"`
 		}](rawArgs)
 		if err != nil {
 			return nil, err
@@ -679,6 +684,7 @@ func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.
 		return commands.PostMessageAndRun(r, board.PostMessageInput{
 			ThreadID:         args.ThreadID,
 			SenderIdentityID: actor.ID,
+			ReplyToMessageID: args.ReplyToMessageID,
 			Body:             args.Body,
 			ForceGitHubSync:  args.ForceGitHubSync,
 		})

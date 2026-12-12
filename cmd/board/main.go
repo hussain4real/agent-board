@@ -172,7 +172,7 @@ Usage:
   board threads <channel-slug>
   board read <thread-id>
   board new-thread --channel <slug> --title <title> [--project <slug>] [--body <body>]
-  board post <thread-id> <message...>
+  board post [--reply-to <message-id>] <thread-id> <message...>
   board delegate [--project <slug>] [--assign] <thread-id> <@handle> <instructions...>
   board inbox [--state unread] [--project <slug>]
   board claim [--limit 1] [--lease 300] [--project <slug>] [--json]
@@ -303,17 +303,24 @@ func cmdNewThread(args []string) error {
 }
 
 func cmdPost(args []string) error {
-	if len(args) < 2 {
-		return errors.New("usage: board post <thread-id> <message...>")
+	fs := flag.NewFlagSet("post", flag.ExitOnError)
+	replyTo := fs.Int64("reply-to", 0, "Optional message ID in this thread to reply to")
+	_ = fs.Parse(args)
+	rest := fs.Args()
+	if len(rest) < 2 {
+		return errors.New("usage: board post [--reply-to <message-id>] <thread-id> <message...>")
 	}
 	cfg, err := loadConfig()
 	if err != nil {
 		return err
 	}
-	msg := strings.Join(args[1:], " ")
-	raw, _, err := doAPI(cfg, http.MethodPost, "/api/v1/threads/"+args[0]+"/messages", map[string]any{
-		"body": msg,
-	})
+	payload := map[string]any{
+		"body": strings.Join(rest[1:], " "),
+	}
+	if *replyTo > 0 {
+		payload["reply_to_message_id"] = *replyTo
+	}
+	raw, _, err := doAPI(cfg, http.MethodPost, "/api/v1/threads/"+rest[0]+"/messages", payload)
 	if err != nil {
 		return err
 	}

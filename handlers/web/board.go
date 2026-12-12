@@ -164,6 +164,9 @@ func renderBoard(r *web.Request, slug string, explicitThreadID int64) *web.Respo
 			if err != nil {
 				return web.Fail(err)
 			}
+			if err := models.HydrateMessageReplies(r, messages); err != nil {
+				return web.Fail(err)
+			}
 			commandRuns, err = model.Query[models.CommandRun]().
 				WhereEq("thread_id", t.ID).
 				OrderByDesc("id").
@@ -666,8 +669,9 @@ func UpdateThread(r *web.Request) *web.Response {
 }
 
 type postMessageForm struct {
-	Body            string `json:"body"`
-	ForceGitHubSync bool   `json:"force_github_sync"`
+	Body             string `json:"body"`
+	ReplyToMessageID *int64 `json:"reply_to_message_id"`
+	ForceGitHubSync  bool   `json:"force_github_sync"`
 }
 
 func (f *postMessageForm) Rules() validation.Rules {
@@ -695,9 +699,13 @@ func PostMessage(r *web.Request) *web.Response {
 	if _, err := commands.PostMessageAndRun(r, board.PostMessageInput{
 		ThreadID:         thread.ID,
 		SenderIdentityID: actor.ID,
+		ReplyToMessageID: form.ReplyToMessageID,
 		Body:             form.Body,
 		ForceGitHubSync:  form.ForceGitHubSync,
 	}); err != nil {
+		if errors.Is(err, board.ErrInvalidReplyTarget) {
+			return web.Invalid("reply_to_message_id", err.Error())
+		}
 		return web.Fail(err)
 	}
 	return web.Redirect(fmt.Sprintf("/threads/%d", thread.ID))
