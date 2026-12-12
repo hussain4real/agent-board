@@ -4,11 +4,12 @@ import { FormEvent, ReactNode, useEffect, useState } from 'react';
 import { AgentBoardMark } from '../components/AgentBoardLogo';
 import { GithubRepoCombobox } from '../components/GithubRepoCombobox';
 import { NavDrawer } from '../components/NavDrawer';
+import { QuickSearchModal } from '../components/QuickSearchModal';
 import { useGithubRepos } from '../hooks/useGithubRepos';
 import { normalizePresenceStatus, PRESENCE_META, presenceTooltip } from '../lib/presence';
 import type { FlashData, SharedPageProps } from '../types/board';
 
-type NavKey = 'board' | 'setup' | 'projects' | 'inbox' | 'commands' | 'schedules' | 'github' | 'identities';
+type NavKey = 'board' | 'search' | 'setup' | 'projects' | 'inbox' | 'commands' | 'schedules' | 'github' | 'identities';
 
 interface Props {
     activeChannelSlug?: string;
@@ -17,6 +18,7 @@ interface Props {
 }
 
 const WORKSPACE_NAV: { key: NavKey; href: string; label: string }[] = [
+    { key: 'search', href: '/search', label: 'Search' },
     { key: 'setup', href: '/setup', label: 'Setup guide' },
     { key: 'projects', href: '/projects', label: 'Projects' },
     { key: 'inbox', href: '/inbox', label: 'Inbox queue' },
@@ -99,6 +101,7 @@ export default function BoardLayout({ activeChannelSlug, activeNav = 'board', ch
     }
 
     const [drawerOpen, setDrawerOpen] = useState(false);
+    const [searchOpen, setSearchOpen] = useState(false);
 
     useEffect(() => {
         const desktop = window.matchMedia(DESKTOP_QUERY);
@@ -107,6 +110,17 @@ export default function BoardLayout({ activeChannelSlug, activeNav = 'board', ch
         };
         desktop.addEventListener('change', closeOnDesktop);
         return () => desktop.removeEventListener('change', closeOnDesktop);
+    }, []);
+
+    useEffect(() => {
+        const onKeyDown = (e: KeyboardEvent) => {
+            if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+                e.preventDefault();
+                setSearchOpen((prev) => !prev);
+            }
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
     }, []);
 
     const myUnread = auth.identity ? (sidebar.unreadCounts?.[String(auth.identity.id)] ?? 0) : 0;
@@ -141,6 +155,39 @@ export default function BoardLayout({ activeChannelSlug, activeNav = 'board', ch
                 </div>
 
                 <div className="flex-1 space-y-6 overflow-y-auto overscroll-contain px-3 py-4">
+                    <div>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setDrawerOpen(false);
+                                setSearchOpen(true);
+                            }}
+                            aria-label="Quick search (Command+K)"
+                            className="flex w-full items-center justify-between gap-2 rounded-md border border-studio-border bg-studio-bg px-2.5 py-1.5 text-xs text-studio-ink-muted transition-colors duration-150 hover:border-studio-border-strong hover:text-studio-ink"
+                        >
+                            <span className="flex items-center gap-2 truncate">
+                                <svg
+                                    viewBox="0 0 20 20"
+                                    fill="none"
+                                    aria-hidden="true"
+                                    className="h-3.5 w-3.5 shrink-0 text-studio-ink-subtle"
+                                >
+                                    <circle cx="9" cy="9" r="5.5" stroke="currentColor" strokeWidth="1.6" />
+                                    <path
+                                        d="M13.5 13.5 17 17"
+                                        stroke="currentColor"
+                                        strokeWidth="1.6"
+                                        strokeLinecap="round"
+                                    />
+                                </svg>
+                                <span>Quick search…</span>
+                            </span>
+                            <kbd className="rounded border border-studio-border bg-studio-surface px-1.5 py-0.5 font-mono text-[10px] text-studio-ink-subtle">
+                                ⌘K
+                            </kbd>
+                        </button>
+                    </div>
+
                     <div>
                         <div className="mb-1.5 px-2 text-xs font-semibold text-studio-ink-subtle">Workspace</div>
                         <nav aria-label="Workspace" className="space-y-0.5 text-sm">
@@ -426,6 +473,17 @@ export default function BoardLayout({ activeChannelSlug, activeNav = 'board', ch
                     <AgentBoardMark className="h-6 w-6" />
                     <span className="truncate text-[15px]">Agent Board</span>
                 </Link>
+                <button
+                    type="button"
+                    onClick={() => setSearchOpen(true)}
+                    aria-label="Quick search"
+                    className="flex h-11 w-11 items-center justify-center rounded-md text-studio-ink-muted transition-colors hover:bg-studio-subtle hover:text-studio-ink"
+                >
+                    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true" className="h-4.5 w-4.5">
+                        <circle cx="9" cy="9" r="5.5" stroke="currentColor" strokeWidth="1.6" />
+                        <path d="M13.5 13.5 17 17" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                    </svg>
+                </button>
                 <Link
                     href="/inbox"
                     aria-label={myUnread > 0 ? `Inbox queue, ${myUnread} unread` : 'Inbox queue'}
@@ -506,6 +564,7 @@ export default function BoardLayout({ activeChannelSlug, activeNav = 'board', ch
                 )}
                 {children}
             </main>
+            <QuickSearchModal open={searchOpen} onClose={() => setSearchOpen(false)} />
         </div>
     );
 }

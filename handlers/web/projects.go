@@ -41,31 +41,29 @@ func ProjectsIndex(r *web.Request) *web.Response {
 	board.ApplyIdentityPresence(r, identities, now)
 
 	identByID := make(map[int64]*models.Identity, len(identities))
+	agentIdents := make([]models.Identity, 0, len(identities))
 	for i := range identities {
 		identByID[identities[i].ID] = &identities[i]
+		if identities[i].Kind != "human" {
+			agentIdents = append(agentIdents, identities[i])
+		}
 	}
 
-	deliveryStatuses := make(map[string]string)
+	projectIDs := make([]int64, 0, len(projects))
 	for i := range projects {
-		pid := projects[i].ID
+		projectIDs = append(projectIDs, projects[i].ID)
 		for j := range projects[i].Bindings {
 			b := &projects[i].Bindings[j]
 			b.Status = board.EffectiveBindingStatus(r, b, now)
 			if ident, ok := identByID[b.IdentityID]; ok {
 				b.Identity = ident
-				key := fmt.Sprintf("%d:%d", ident.ID, pid)
-				deliveryStatuses[key] = board.ResolveDeliveryStatus(r, ident, &pid)
 			}
 		}
-		for _, ident := range identities {
-			if ident.Kind == "human" {
-				continue
-			}
-			key := fmt.Sprintf("%d:%d", ident.ID, pid)
-			if _, exists := deliveryStatuses[key]; !exists {
-				deliveryStatuses[key] = board.ResolveDeliveryStatus(r, &ident, &pid)
-			}
-		}
+	}
+
+	deliveryStatuses, err := board.ResolveDeliveryStatuses(r, agentIdents, projectIDs)
+	if err != nil {
+		return web.Fail(err)
 	}
 
 	return inertia.Render("Projects/Index", inertia.Props{

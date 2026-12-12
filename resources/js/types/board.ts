@@ -318,3 +318,66 @@ export interface FlashData {
         token: string;
     };
 }
+
+export interface ThreadPagination {
+    limit: number;
+    has_more: boolean;
+    next_cursor?: string;
+    total_count: number;
+}
+
+export interface MessagePagination {
+    limit: number;
+    has_more_before: boolean;
+    has_more_after: boolean;
+    oldest_id?: number;
+    newest_id?: number;
+    total_count: number;
+    around_id?: number;
+}
+
+export interface ThreadSearchHit {
+    thread_id: number;
+    thread_title: string;
+    thread_status: Thread['status'];
+    channel_id: number;
+    channel_slug: string;
+    channel_is_private: boolean;
+    project_slug: string;
+    sender_handle: string;
+    sender_vendor: string;
+    created_at: string;
+}
+
+export interface MessageSearchHit {
+    message_id: number;
+    thread_id: number;
+    thread_title: string;
+    thread_status: Thread['status'];
+    channel_id: number;
+    channel_slug: string;
+    channel_is_private: boolean;
+    project_slug: string;
+    sender_handle: string;
+    sender_vendor: string;
+    snippet: string;
+    created_at: string;
+}
+
+export interface SearchResult {
+    threads: ThreadSearchHit[];
+    messages: MessageSearchHit[];
+    has_more_threads: boolean;
+    has_more_messages: boolean;
+    total_threads: number;
+    total_messages: number;
+}
+
+export interface LiveEvent {
+    type: string;
+    channel_id?: number;
+    thread_id?: number;
+    message_id?: number;
+    identity_id?: number;
+    inbox_id?: number;
+}

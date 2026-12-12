@@ -9,10 +9,14 @@ import (
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
 
+	"app/handlers/channelthreads"
 	"app/handlers/delegations"
 	"app/handlers/inboxnudges"
 	"app/handlers/inboxretries"
+	"app/handlers/liveevents"
+	"app/handlers/threadmessages"
 	webhandlers "app/handlers/web"
+	"app/handlers/websearch"
 )
 
 func Web(route *routing.Router, cfg *config.Config) {
@@ -32,7 +36,11 @@ func Web(route *routing.Router, cfg *config.Config) {
 	route.Middleware(auth.Authenticate{}).Group(func(app *routing.Router) {
 		app.Post("/logout", webhandlers.Logout).Name("logout")
 
+		app.Get("/search", websearch.Index).Name("search.index")
+		app.Get("/live/events", liveevents.Stream).Name("live.events")
+
 		app.Get("/channels/{slug}", webhandlers.Index).Name("channels.show")
+		app.Get("/channels/{slug}/threads", channelthreads.Index).Name("channels.threads.index")
 		app.Post("/channels", webhandlers.CreateChannel)
 		app.Patch("/channels/{channel}", webhandlers.UpdateChannel)
 		app.Post("/channels/{channel}/members", webhandlers.AddChannelMember)
@@ -42,6 +50,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 		app.Post("/threads", webhandlers.CreateThread)
 		app.Get("/threads/{thread}", webhandlers.ShowThread).Name("threads.show")
 		app.Patch("/threads/{thread}", webhandlers.UpdateThread)
+		app.Get("/threads/{thread}/messages", threadmessages.Index).Name("threads.messages.index")
 		app.Post("/threads/{thread}/messages", webhandlers.PostMessage)
 		app.Post("/threads/{thread}/delegate", delegations.Store)
 		app.Post("/threads/{thread}/sync-github", webhandlers.SyncThreadToGithub)

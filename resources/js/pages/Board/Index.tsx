@@ -1,9 +1,10 @@
-import { Head, Link, router, useForm, usePage, usePoll } from '@inertiajs/react';
-import { FormEvent, Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
+import { FormEvent, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { MarkdownBody } from '../../components/MarkdownBody';
 import { MentionTextarea, type MentionCandidate } from '../../components/MentionTextarea';
 import { MessageDeliveryStrip } from '../../components/MessageDeliveryStrip';
+import { useLiveEvents } from '../../hooks/useLiveEvents';
 import BoardLayout from '../../layouts/BoardLayout';
 import { formatFullTimestamp, MAX_NUDGE_NOTE_LENGTH } from '../../lib/delivery';
 import { normalizePresenceStatus, PRESENCE_META } from '../../lib/presence';
@@ -14,9 +15,12 @@ import type {
     Command,
     CommandRun,
     DeliveryStatus,
+    LiveEvent,
     Message,
+    MessagePagination,
     SharedPageProps,
     Thread,
+    ThreadPagination,
     ThreadWaitingRecipient,
     User,
 } from '../../types/board';
@@ -24,9 +28,12 @@ import type {
 interface Props {
     channel: Channel;
     threads: Thread[];
+    threadPagination?: ThreadPagination;
     activeThread: Thread | null;
     threadSelected?: boolean;
     messages: Message[];
+    messagePagination?: MessagePagination | null;
+    aroundMessageId?: number;
     threadWaitingOn?: ThreadWaitingRecipient[];
     commandRuns: CommandRun[];
     commands: Command[];
@@ -112,12 +119,67 @@ function isNearBottom(el: HTMLElement): boolean {
     return el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
 }
 
+function mergeMessages(existing: Message[], incoming: Message[]): Message[] {
+    if (incoming.length === 0) return existing;
+    const byId = new Map<number, Message>();
+    for (const msg of existing) {
+        byId.set(msg.id, msg);
+    }
+    for (const msg of incoming) {
+        byId.set(msg.id, msg);
+    }
+    return Array.from(byId.values()).sort((a, b) => a.id - b.id);
+}
+
+function mergeTopThreads(topPage: Thread[], existing: Thread[]): Thread[] {
+    const seen = new Set<number>();
+    const merged: Thread[] = [];
+    for (const t of topPage) {
+        seen.add(t.id);
+        merged.push(t);
+    }
+    for (const t of existing) {
+        if (!seen.has(t.id)) {
+            seen.add(t.id);
+            merged.push(t);
+        }
+    }
+    return merged;
+}
+
+function appendThreads(existing: Thread[], more: Thread[]): Thread[] {
+    if (more.length === 0) return existing;
+    const seen = new Set(existing.map((t) => t.id));
+    const merged = [...existing];
+    for (const t of more) {
+        if (!seen.has(t.id)) {
+            seen.add(t.id);
+            merged.push(t);
+        }
+    }
+    return merged;
+}
+
+interface ThreadMessagesJSONResponse {
+    messages: Message[];
+    pagination: MessagePagination;
+    thread_waiting_on?: ThreadWaitingRecipient[];
+}
+
+interface ChannelThreadsJSONResponse {
+    threads: Thread[];
+    pagination: ThreadPagination;
+}
+
 export default function BoardIndex({
     channel,
     threads,
+    threadPagination,
     activeThread,
     threadSelected = false,
     messages,
+    messagePagination = null,
+    aroundMessageId = 0,
     threadWaitingOn = [],
     commandRuns,
     commands,
@@ -128,8 +190,6 @@ export default function BoardIndex({
     workspaceUsers = [],
     deliveryStatuses = {},
 }: Props) {
-    usePoll(4000);
-
     // Desktop previews the latest thread beside the list; phones show one pane,
     // so only open the thread there once the user actually picked it.
     const showThreadOnMobile = activeThread != null && threadSelected;
@@ -139,6 +199,299 @@ export default function BoardIndex({
     const currentIdentityId = auth.identity?.id ?? null;
     const returnTo = page.url || (activeThread ? `/threads/${activeThread.id}` : `/channels/${channel.slug}`);
     const projects = sidebar.projects ?? [];
+    const [threadList, setThreadList] = useState<Thread[]>(threads);
+    const [threadPage, setThreadPage] = useState<ThreadPagination | undefined>(threadPagination);
+    const [loadingMoreThreads, setLoadingMoreThreads] = useState(false);
+    const threadScopeKeyRef = useRef(`${channel.id}:${statusFilter}`);
+    const hasPagedThreadsRef = useRef(false);
+
+    const [messageList, setMessageList] = useState<Message[]>(messages);
+    const [msgPage, setMsgPage] = useState<MessagePagination | null>(messagePagination);
+    const [waitingOnList, setWaitingOnList] = useState<ThreadWaitingRecipient[]>(threadWaitingOn);
+    const [loadingOlder, setLoadingOlder] = useState(false);
+    const [loadingNewer, setLoadingNewer] = useState(false);
+    const [hasNewTailActivity, setHasNewTailActivity] = useState(false);
+    const msgPageRef = useRef<MessagePagination | null>(msgPage);
+    msgPageRef.current = msgPage;
+    const messageListRef = useRef<Message[]>(messageList);
+    messageListRef.current = messageList;
+    const tailFetchInFlightRef = useRef(false);
+    const tailFetchPendingRef = useRef(false);
+    const prependingScrollRef = useRef<{ prevScrollHeight: number; prevScrollTop: number } | null>(null);
+    const partialReloadTimerRef = useRef<number | null>(null);
+    const partialReloadKeysRef = useRef<Set<string>>(new Set());
+
+    useEffect(() => {
+        const nextScopeKey = `${channel.id}:${statusFilter}`;
+        if (threadScopeKeyRef.current !== nextScopeKey) {
+            threadScopeKeyRef.current = nextScopeKey;
+            hasPagedThreadsRef.current = false;
+            setThreadList(threads);
+            setThreadPage(threadPagination);
+            return;
+        }
+        if (hasPagedThreadsRef.current) {
+            setThreadList((prev) => mergeTopThreads(threads, prev));
+            setThreadPage((prev) =>
+                prev && threadPagination ? { ...prev, total_count: threadPagination.total_count } : threadPagination,
+            );
+        } else {
+            setThreadList(threads);
+            setThreadPage(threadPagination);
+        }
+    }, [channel.id, statusFilter, threads, threadPagination]);
+
+    useEffect(() => {
+        setMessageList(messages);
+        setMsgPage(messagePagination);
+        setHasNewTailActivity(false);
+    }, [activeThread?.id, aroundMessageId, messages, messagePagination]);
+
+    useEffect(() => {
+        setWaitingOnList(threadWaitingOn);
+    }, [activeThread?.id, threadWaitingOn]);
+
+    const ownedIdentityIds = useMemo(() => {
+        if (!auth.user) return [];
+        const uid = auth.user.id;
+        return sidebar.identities
+            .filter((id) => !id.is_archived && (id.owner_user_id === uid || id.user_id === uid))
+            .map((id) => id.id);
+    }, [auth.user, sidebar.identities]);
+
+    const schedulePartialReload = useCallback((keys: string[]) => {
+        for (const k of keys) {
+            partialReloadKeysRef.current.add(k);
+        }
+        if (partialReloadTimerRef.current !== null) {
+            return;
+        }
+        partialReloadTimerRef.current = window.setTimeout(() => {
+            partialReloadTimerRef.current = null;
+            const only = Array.from(partialReloadKeysRef.current);
+            partialReloadKeysRef.current.clear();
+            if (only.length > 0) {
+                router.reload({ only });
+            }
+        }, 300);
+    }, []);
+
+    const fetchNewTailMessages = useCallback(async () => {
+        if (!activeThread) return;
+        if (msgPageRef.current?.has_more_after) {
+            setHasNewTailActivity(true);
+            return;
+        }
+        if (tailFetchInFlightRef.current) {
+            tailFetchPendingRef.current = true;
+            return;
+        }
+        tailFetchInFlightRef.current = true;
+        const threadId = activeThread.id;
+        try {
+            let iterations = 0;
+            while (iterations < 4) {
+                iterations++;
+                const currentMsgs = messageListRef.current;
+                const currentNewest = currentMsgs.length > 0 ? currentMsgs[currentMsgs.length - 1].id : 0;
+                const params = new URLSearchParams({ limit: '50' });
+                if (currentNewest > 0) {
+                    params.set('after_id', String(currentNewest));
+                }
+                const res = await fetch(`/threads/${threadId}/messages?${params.toString()}`, {
+                    headers: { Accept: 'application/json' },
+                });
+                if (!res.ok) break;
+                const data = (await res.json()) as ThreadMessagesJSONResponse;
+                if (data.thread_waiting_on) {
+                    setWaitingOnList(data.thread_waiting_on);
+                }
+                const incoming = Array.isArray(data.messages) ? data.messages : [];
+                if (incoming.length > 0) {
+                    const merged = mergeMessages(messageListRef.current, incoming);
+                    messageListRef.current = merged;
+                    setMessageList(merged);
+                    setMsgPage((prev) => ({
+                        limit: data.pagination.limit,
+                        has_more_before: prev ? prev.has_more_before : data.pagination.has_more_before,
+                        has_more_after: data.pagination.has_more_after,
+                        oldest_id: merged[0]?.id ?? data.pagination.oldest_id,
+                        newest_id: merged[merged.length - 1]?.id ?? data.pagination.newest_id,
+                        total_count: data.pagination.total_count,
+                    }));
+                } else {
+                    setMsgPage((prev) =>
+                        prev
+                            ? {
+                                  ...prev,
+                                  total_count: data.pagination.total_count,
+                                  has_more_after: data.pagination.has_more_after,
+                              }
+                            : data.pagination,
+                    );
+                }
+                if (!data.pagination.has_more_after || incoming.length === 0) {
+                    break;
+                }
+            }
+        } catch {
+            // Reconnect/fallback refresh will reconcile if transient.
+        } finally {
+            tailFetchInFlightRef.current = false;
+            if (tailFetchPendingRef.current) {
+                tailFetchPendingRef.current = false;
+                void fetchNewTailMessages();
+            }
+        }
+    }, [activeThread?.id]);
+
+    const handleLiveEvent = useCallback(
+        (ev: LiveEvent) => {
+            if (ev.type === 'message.posted') {
+                if (activeThread && ev.thread_id === activeThread.id) {
+                    if (msgPageRef.current?.has_more_after) {
+                        setHasNewTailActivity(true);
+                    } else {
+                        void fetchNewTailMessages();
+                    }
+                }
+                schedulePartialReload(['threads', 'threadPagination', 'sidebar']);
+            } else if (ev.type === 'thread.updated') {
+                schedulePartialReload(['threads', 'threadPagination', 'activeThread', 'commandRuns']);
+            } else if (ev.type === 'inbox.updated') {
+                if (activeThread && ev.thread_id === activeThread.id) {
+                    schedulePartialReload(['sidebar', 'threadWaitingOn']);
+                } else {
+                    schedulePartialReload(['sidebar']);
+                }
+            }
+        },
+        [activeThread?.id, fetchNewTailMessages, schedulePartialReload],
+    );
+
+    const reconcileBoard = useCallback(() => {
+        if (activeThread && !msgPageRef.current?.has_more_after) {
+            void fetchNewTailMessages();
+        }
+        schedulePartialReload(['threads', 'threadPagination', 'activeThread', 'threadWaitingOn', 'sidebar']);
+    }, [activeThread?.id, fetchNewTailMessages, schedulePartialReload]);
+
+    const liveStatus = useLiveEvents({
+        enabled: true,
+        channelId: channel.id,
+        threadId: activeThread?.id ?? null,
+        identityIds: ownedIdentityIds,
+        onEvent: handleLiveEvent,
+        onReconnect: reconcileBoard,
+        onFallbackRefresh: reconcileBoard,
+        onSafetyRefresh: reconcileBoard,
+    });
+
+    async function loadMoreThreads() {
+        if (loadingMoreThreads || !threadPage?.has_more || !threadPage.next_cursor) return;
+        setLoadingMoreThreads(true);
+        try {
+            const params = new URLSearchParams({
+                cursor: threadPage.next_cursor,
+                limit: '50',
+            });
+            if (statusFilter) {
+                params.set('status', statusFilter);
+            }
+            const res = await fetch(`/channels/${encodeURIComponent(channel.slug)}/threads?${params.toString()}`, {
+                headers: { Accept: 'application/json' },
+            });
+            if (!res.ok) return;
+            const data = (await res.json()) as ChannelThreadsJSONResponse;
+            hasPagedThreadsRef.current = true;
+            setThreadList((prev) => appendThreads(prev, Array.isArray(data.threads) ? data.threads : []));
+            setThreadPage(data.pagination);
+        } finally {
+            setLoadingMoreThreads(false);
+        }
+    }
+
+    async function loadOlderMessages() {
+        if (!activeThread || loadingOlder || !msgPage?.has_more_before) return;
+        const oldestId = messageList[0]?.id ?? msgPage.oldest_id;
+        if (!oldestId) return;
+        const el = messagesContainerRef.current;
+        if (el) {
+            prependingScrollRef.current = {
+                prevScrollHeight: el.scrollHeight,
+                prevScrollTop: el.scrollTop,
+            };
+        }
+        setLoadingOlder(true);
+        try {
+            const res = await fetch(`/threads/${activeThread.id}/messages?before_id=${oldestId}&limit=50`, {
+                headers: { Accept: 'application/json' },
+            });
+            if (!res.ok) {
+                prependingScrollRef.current = null;
+                return;
+            }
+            const data = (await res.json()) as ThreadMessagesJSONResponse;
+            const incoming = Array.isArray(data.messages) ? data.messages : [];
+            setMessageList((prev) => {
+                const merged = mergeMessages(prev, incoming);
+                setMsgPage((cur) => ({
+                    limit: data.pagination.limit,
+                    has_more_before: data.pagination.has_more_before,
+                    has_more_after: cur ? cur.has_more_after : data.pagination.has_more_after,
+                    oldest_id: merged[0]?.id ?? data.pagination.oldest_id,
+                    newest_id: merged[merged.length - 1]?.id ?? cur?.newest_id,
+                    total_count: data.pagination.total_count,
+                    around_id: cur?.around_id,
+                }));
+                return merged;
+            });
+            if (data.thread_waiting_on) {
+                setWaitingOnList(data.thread_waiting_on);
+            }
+        } catch {
+            prependingScrollRef.current = null;
+        } finally {
+            setLoadingOlder(false);
+        }
+    }
+
+    async function loadNewerMessages() {
+        if (!activeThread || loadingNewer || !msgPage?.has_more_after) return;
+        const newestId = messageList[messageList.length - 1]?.id ?? msgPage.newest_id;
+        if (!newestId) return;
+        setLoadingNewer(true);
+        try {
+            const res = await fetch(`/threads/${activeThread.id}/messages?after_id=${newestId}&limit=50`, {
+                headers: { Accept: 'application/json' },
+            });
+            if (!res.ok) return;
+            const data = (await res.json()) as ThreadMessagesJSONResponse;
+            const incoming = Array.isArray(data.messages) ? data.messages : [];
+            setMessageList((prev) => {
+                const merged = mergeMessages(prev, incoming);
+                setMsgPage((cur) => ({
+                    limit: data.pagination.limit,
+                    has_more_before: cur ? cur.has_more_before : data.pagination.has_more_before,
+                    has_more_after: data.pagination.has_more_after,
+                    oldest_id: merged[0]?.id ?? cur?.oldest_id,
+                    newest_id: merged[merged.length - 1]?.id ?? data.pagination.newest_id,
+                    total_count: data.pagination.total_count,
+                    around_id: data.pagination.has_more_after ? cur?.around_id : undefined,
+                }));
+                return merged;
+            });
+            if (!data.pagination.has_more_after) {
+                setHasNewTailActivity(false);
+            }
+            if (data.thread_waiting_on) {
+                setWaitingOnList(data.thread_waiting_on);
+            }
+        } finally {
+            setLoadingNewer(false);
+        }
+    }
+
     const [showNewThread, setShowNewThread] = useState(false);
     const [showChannelAccess, setShowChannelAccess] = useState(false);
     const [selectedGrantee, setSelectedGrantee] = useState<string>('');
@@ -150,7 +503,7 @@ export default function BoardIndex({
     const [headerSaved, setHeaderSaved] = useState(false);
     const savedTimerRef = useRef<number | null>(null);
     const [barNudgeId, setBarNudgeId] = useState<number | null>(null);
-    const barNudgeTarget = threadWaitingOn.find((entry) => entry.inbox_item_id === barNudgeId && entry.can_nudge);
+    const barNudgeTarget = waitingOnList.find((entry) => entry.inbox_item_id === barNudgeId && entry.can_nudge);
     const [barNudgeNote, setBarNudgeNote] = useState('');
     const [barNudgingId, setBarNudgingId] = useState<number | null>(null);
 
@@ -181,17 +534,19 @@ export default function BoardIndex({
     const newDividerRef = useRef<HTMLDivElement>(null);
     const wasNearBottomRef = useRef(true);
     const justSentRef = useRef(false);
-    const prevThreadIdRef = useRef<number | null>(null);
-    const prevMessagesLenRef = useRef<number>(messages.length);
-    const initialScrollDoneForRef = useRef<number | null>(null);
-    const [unread, setUnread] = useState<{ threadId: number | null; firstUnseenId: number | null }>({
-        threadId: null,
+    const prevWindowKeyRef = useRef<string | null>(null);
+    const prevNewestIdRef = useRef<number | null>(messages.length > 0 ? messages[messages.length - 1].id : null);
+    const initialScrollDoneForRef = useRef<string | null>(null);
+    const [unread, setUnread] = useState<{ windowKey: string | null; firstUnseenId: number | null }>({
+        windowKey: null,
         firstUnseenId: null,
     });
     const [showJumpToLatest, setShowJumpToLatest] = useState(false);
     const [newSinceScrolledUp, setNewSinceScrolledUp] = useState(0);
-    const latestMessageId = messages.length > 0 ? messages[messages.length - 1].id : null;
-    const firstUnseenId = unread.threadId === activeThread?.id ? unread.firstUnseenId : null;
+    const latestMessageId = messageList.length > 0 ? messageList[messageList.length - 1].id : null;
+    const windowKey = activeThread ? `${activeThread.id}:${aroundMessageId || 0}` : null;
+    const firstUnseenId = unread.windowKey === windowKey ? unread.firstUnseenId : null;
+    const isViewingOlderWindow = Boolean(msgPage?.has_more_after);
 
     useEffect(() => {
         return () => {
@@ -201,11 +556,14 @@ export default function BoardIndex({
             if (highlightTimerRef.current !== null) {
                 window.clearTimeout(highlightTimerRef.current);
             }
+            if (partialReloadTimerRef.current !== null) {
+                window.clearTimeout(partialReloadTimerRef.current);
+            }
         };
     }, []);
 
     function markLatestSeen() {
-        if (activeThread && latestMessageId !== null) {
+        if (activeThread && latestMessageId !== null && !msgPageRef.current?.has_more_after) {
             writeSeenMessageId(activeThread.id, latestMessageId);
         }
     }
@@ -217,31 +575,48 @@ export default function BoardIndex({
         markLatestSeen();
     }
 
-    // On opening a thread, remember where the reader left off: a "New" divider
-    // goes above the first message that arrived since their last visit.
+    // Preserve scroll position seamlessly when prepending older messages.
+    useLayoutEffect(() => {
+        const pending = prependingScrollRef.current;
+        const el = messagesContainerRef.current;
+        if (!pending || !el) return;
+        prependingScrollRef.current = null;
+        el.scrollTop = pending.prevScrollTop + (el.scrollHeight - pending.prevScrollHeight);
+    }, [messageList]);
+
+    // On opening a thread or context window, remember where the reader left off
+    // (unless landing on an explicit ?around= target).
     useEffect(() => {
-        const currentThreadId = activeThread?.id ?? null;
-        if (currentThreadId === prevThreadIdRef.current) {
+        if (windowKey === prevWindowKeyRef.current) {
             return;
         }
-        prevThreadIdRef.current = currentThreadId;
-        prevMessagesLenRef.current = messages.length;
+        prevWindowKeyRef.current = windowKey;
+        prevNewestIdRef.current = latestMessageId;
         justSentRef.current = false;
         setShowJumpToLatest(false);
         setNewSinceScrolledUp(0);
 
-        const lastSeen = currentThreadId !== null ? readSeenMessageId(currentThreadId) : null;
-        const firstUnseen = lastSeen === null ? undefined : messages.find((m) => m.id > lastSeen);
-        setUnread({ threadId: currentThreadId, firstUnseenId: firstUnseen?.id ?? null });
-    }, [activeThread?.id, messages]);
+        if (!activeThread || (aroundMessageId && aroundMessageId > 0)) {
+            setUnread({ windowKey, firstUnseenId: null });
+            return;
+        }
+        const lastSeen = readSeenMessageId(activeThread.id);
+        const firstUnseen = lastSeen === null ? undefined : messageList.find((m) => m.id > lastSeen);
+        setUnread({ windowKey, firstUnseenId: firstUnseen?.id ?? null });
+    }, [windowKey, activeThread?.id, aroundMessageId, latestMessageId, messageList]);
 
-    // Runs once the divider (if any) is rendered: land on the first unseen
-    // message, otherwise on the latest one.
+    // Runs once the divider or ?around= target is rendered.
     useEffect(() => {
         const el = messagesContainerRef.current;
-        if (!el || unread.threadId === null || unread.threadId !== activeThread?.id) return;
-        if (initialScrollDoneForRef.current === unread.threadId) return;
-        initialScrollDoneForRef.current = unread.threadId;
+        if (!el || !windowKey || unread.windowKey !== windowKey) return;
+        if (initialScrollDoneForRef.current === windowKey) return;
+        initialScrollDoneForRef.current = windowKey;
+
+        if (aroundMessageId && aroundMessageId > 0 && messageList.some((m) => m.id === aroundMessageId)) {
+            wasNearBottomRef.current = false;
+            window.requestAnimationFrame(() => jumpToMessage(aroundMessageId));
+            return;
+        }
 
         const divider = newDividerRef.current;
         if (divider) {
@@ -257,18 +632,22 @@ export default function BoardIndex({
             wasNearBottomRef.current = false;
             setShowJumpToLatest(true);
         }
-    }, [unread, activeThread?.id]);
+    }, [unread, windowKey, aroundMessageId, messageList]);
 
-    // New messages from polling: follow them if the reader is at the bottom (or
+    // New messages appended at the tail: follow if reader is at the bottom (or
     // just sent one); otherwise leave their place alone and count them on the
-    // jump button.
+    // jump button. Prepending older messages never changes latestMessageId.
     useEffect(() => {
         const el = messagesContainerRef.current;
-        if (activeThread?.id !== prevThreadIdRef.current) return;
+        if (windowKey !== prevWindowKeyRef.current) return;
 
-        const added = messages.length - prevMessagesLenRef.current;
-        prevMessagesLenRef.current = messages.length;
-        if (added <= 0 || !el) return;
+        const prevNewest = prevNewestIdRef.current;
+        prevNewestIdRef.current = latestMessageId;
+        if (!el || latestMessageId === null || msgPage?.has_more_after) return;
+        if (prevNewest !== null && latestMessageId <= prevNewest) return;
+
+        const added = prevNewest === null ? messageList.length : messageList.filter((m) => m.id > prevNewest).length;
+        if (added <= 0) return;
 
         if (wasNearBottomRef.current || justSentRef.current) {
             el.scrollTop = el.scrollHeight;
@@ -278,7 +657,7 @@ export default function BoardIndex({
             setNewSinceScrolledUp((n) => n + added);
             setShowJumpToLatest(true);
         }
-    }, [activeThread?.id, messages.length]);
+    }, [windowKey, latestMessageId, messageList, msgPage?.has_more_after]);
 
     function handleMessagesScroll() {
         const el = messagesContainerRef.current;
@@ -294,6 +673,10 @@ export default function BoardIndex({
     }
 
     function jumpToLatest() {
+        if (activeThread && (msgPage?.has_more_after || aroundMessageId > 0)) {
+            router.visit(`/threads/${activeThread.id}`);
+            return;
+        }
         const el = messagesContainerRef.current;
         if (!el) return;
         const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -416,14 +799,14 @@ export default function BoardIndex({
     }, [activeThread?.id]);
 
     useEffect(() => {
-        if (!activeThread || messages.length === 0) return;
+        if (!activeThread || messageList.length === 0) return;
         const match = window.location.hash.match(/^#message-(\d+)$/);
         if (!match) return;
         const targetId = Number(match[1]);
-        if (!messages.some((m) => m.id === targetId)) return;
+        if (!messageList.some((m) => m.id === targetId)) return;
         const frame = window.requestAnimationFrame(() => jumpToMessage(targetId));
         return () => window.cancelAnimationFrame(frame);
-    }, [activeThread?.id, messages.length]);
+    }, [activeThread?.id, messageList.length]);
 
     const delegateForm = useForm({
         recipient_identity_id: delegatableAgents[0] ? String(delegatableAgents[0].id) : '',
@@ -487,7 +870,7 @@ export default function BoardIndex({
         });
     }
 
-    const messagesById = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
+    const messagesById = useMemo(() => new Map(messageList.map((m) => [m.id, m])), [messageList]);
 
     function startReply(msg: Message) {
         setReplyingTo(msg);
@@ -502,7 +885,12 @@ export default function BoardIndex({
 
     function jumpToMessage(messageId: number) {
         const target = document.getElementById(`message-${messageId}`);
-        if (!target) return;
+        if (!target) {
+            if (activeThread) {
+                router.visit(`/threads/${activeThread.id}?around=${messageId}`);
+            }
+            return;
+        }
         const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         target.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' });
         setHighlightedMessageId(messageId);
@@ -891,7 +1279,7 @@ export default function BoardIndex({
                         )}
 
                         <div className="flex-1 divide-y divide-studio-border overflow-y-auto">
-                            {threads.length === 0 ? (
+                            {threadList.length === 0 ? (
                                 <div className="p-6 text-center text-xs text-studio-ink-subtle">
                                     {statusFilter ? (
                                         <div className="space-y-2">
@@ -910,50 +1298,66 @@ export default function BoardIndex({
                                     )}
                                 </div>
                             ) : (
-                                threads.map((t) => {
-                                    const isActive = activeThread?.id === t.id;
-                                    return (
-                                        <Link
-                                            key={t.id}
-                                            href={`/threads/${t.id}`}
-                                            className={`block px-4 py-3.5 transition-colors duration-150 ${
-                                                isActive
-                                                    ? 'bg-studio-accent/10 ring-1 ring-inset ring-studio-accent/25'
-                                                    : 'hover:bg-studio-bg'
-                                            }`}
-                                        >
-                                            <div className="flex items-start justify-between gap-2">
-                                                <span className="line-clamp-2 text-xs font-semibold text-studio-ink">
-                                                    {t.title}
-                                                </span>
-                                                <span
-                                                    className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-medium capitalize ${STATUS_BADGES[t.status]}`}
-                                                >
-                                                    {t.status.replace('_', ' ')}
-                                                </span>
-                                            </div>
-                                            <div className="mt-1.5 flex items-center justify-between gap-1.5 text-[11px] text-studio-ink-subtle">
-                                                <span className="truncate font-mono">
-                                                    {t.assignee
-                                                        ? `@${t.assignee.handle}`
-                                                        : `@${t.created_by?.handle ?? 'unknown'}`}
-                                                </span>
-                                                <div className="flex shrink-0 items-center gap-1">
-                                                    {t.project && (
-                                                        <span className="rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-indigo-800">
-                                                            {t.project.slug}
-                                                        </span>
-                                                    )}
-                                                    {t.github_repo && t.github_issue_number && (
-                                                        <span className="rounded border border-studio-border bg-studio-bg px-1.5 py-0.5 font-mono text-[10px] text-studio-ink-muted tabular-nums">
-                                                            {t.github_repo}#{t.github_issue_number}
-                                                        </span>
-                                                    )}
+                                <>
+                                    {threadList.map((t) => {
+                                        const isActive = activeThread?.id === t.id;
+                                        return (
+                                            <Link
+                                                key={t.id}
+                                                href={`/threads/${t.id}`}
+                                                className={`block px-4 py-3.5 transition-colors duration-150 ${
+                                                    isActive
+                                                        ? 'bg-studio-accent/10 ring-1 ring-inset ring-studio-accent/25'
+                                                        : 'hover:bg-studio-bg'
+                                                }`}
+                                            >
+                                                <div className="flex items-start justify-between gap-2">
+                                                    <span className="line-clamp-2 text-xs font-semibold text-studio-ink">
+                                                        {t.title}
+                                                    </span>
+                                                    <span
+                                                        className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-medium capitalize ${STATUS_BADGES[t.status]}`}
+                                                    >
+                                                        {t.status.replace('_', ' ')}
+                                                    </span>
                                                 </div>
-                                            </div>
-                                        </Link>
-                                    );
-                                })
+                                                <div className="mt-1.5 flex items-center justify-between gap-1.5 text-[11px] text-studio-ink-subtle">
+                                                    <span className="truncate font-mono">
+                                                        {t.assignee
+                                                            ? `@${t.assignee.handle}`
+                                                            : `@${t.created_by?.handle ?? 'unknown'}`}
+                                                    </span>
+                                                    <div className="flex shrink-0 items-center gap-1">
+                                                        {t.project && (
+                                                            <span className="rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-indigo-800">
+                                                                {t.project.slug}
+                                                            </span>
+                                                        )}
+                                                        {t.github_repo && t.github_issue_number && (
+                                                            <span className="rounded border border-studio-border bg-studio-bg px-1.5 py-0.5 font-mono text-[10px] text-studio-ink-muted tabular-nums">
+                                                                {t.github_repo}#{t.github_issue_number}
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                </div>
+                                            </Link>
+                                        );
+                                    })}
+                                    {threadPage?.has_more && threadPage.next_cursor && (
+                                        <div className="p-3 text-center">
+                                            <button
+                                                type="button"
+                                                disabled={loadingMoreThreads}
+                                                onClick={() => void loadMoreThreads()}
+                                                className="w-full rounded-md border border-studio-border-strong bg-studio-bg px-3 py-1.5 text-xs font-medium text-studio-ink transition-colors hover:bg-studio-subtle disabled:opacity-50"
+                                            >
+                                                {loadingMoreThreads
+                                                    ? 'Loading more threads…'
+                                                    : `Load more threads (${threadList.length} of ${threadPage.total_count})`}
+                                            </button>
+                                        </div>
+                                    )}
+                                </>
                             )}
                         </div>
                     </section>
@@ -1000,9 +1404,39 @@ export default function BoardIndex({
                                             </svg>
                                         </Link>
                                         <div className="min-w-0">
-                                            <h2 className="line-clamp-2 text-sm font-semibold text-studio-ink md:line-clamp-1">
-                                                {activeThread.title}
-                                            </h2>
+                                            <div className="flex items-center gap-2">
+                                                <h2 className="line-clamp-2 text-sm font-semibold text-studio-ink md:line-clamp-1">
+                                                    {activeThread.title}
+                                                </h2>
+                                                <span
+                                                    title={
+                                                        liveStatus === 'connected'
+                                                            ? 'Live updates connected'
+                                                            : liveStatus === 'connecting'
+                                                              ? 'Connecting live updates…'
+                                                              : 'Reconnecting (fallback refresh active)'
+                                                    }
+                                                    className={`hidden shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-medium sm:inline-flex ${
+                                                        liveStatus === 'connected'
+                                                            ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                                                            : 'border-amber-200 bg-amber-50 text-amber-800'
+                                                    }`}
+                                                >
+                                                    <span
+                                                        aria-hidden="true"
+                                                        className={`h-1.5 w-1.5 rounded-full ${
+                                                            liveStatus === 'connected'
+                                                                ? 'bg-emerald-600'
+                                                                : 'bg-amber-500'
+                                                        }`}
+                                                    />
+                                                    {liveStatus === 'connected'
+                                                        ? 'Live'
+                                                        : liveStatus === 'connecting'
+                                                          ? 'Connecting'
+                                                          : 'Reconnecting'}
+                                                </span>
+                                            </div>
                                             <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-studio-ink-muted">
                                                 <span>
                                                     Started by{' '}
@@ -1099,17 +1533,17 @@ export default function BoardIndex({
                                     </div>
                                 </header>
 
-                                {threadWaitingOn.length > 0 && (
+                                {waitingOnList.length > 0 && (
                                     <div
                                         aria-label="Thread waiting on"
                                         className="shrink-0 border-b border-amber-200/80 bg-amber-50/60 px-3 py-2 text-xs sm:px-5"
                                     >
                                         <div className="flex flex-wrap items-center gap-2">
                                             <span className="text-[11px] font-semibold text-amber-900">
-                                                Waiting on ({threadWaitingOn.length})
+                                                Waiting on ({waitingOnList.length})
                                             </span>
                                             <div className="flex flex-wrap items-center gap-1.5">
-                                                {threadWaitingOn.map((entry) => {
+                                                {waitingOnList.map((entry) => {
                                                     const presence =
                                                         PRESENCE_META[normalizePresenceStatus(entry.recipient_status)];
                                                     const isSelf =
@@ -1225,13 +1659,52 @@ export default function BoardIndex({
                                     </div>
                                 )}
 
+                                {isViewingOlderWindow && (
+                                    <div
+                                        role="status"
+                                        className={`flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-2 text-xs sm:px-5 ${
+                                            hasNewTailActivity
+                                                ? 'border-blue-200 bg-blue-50 text-blue-950'
+                                                : 'border-studio-border bg-studio-subtle/70 text-studio-ink-muted'
+                                        }`}
+                                    >
+                                        <span className="font-medium">
+                                            {hasNewTailActivity
+                                                ? 'New activity in this thread while viewing older context.'
+                                                : `Viewing older message context (${messageList.length} of ${msgPage?.total_count ?? messageList.length} messages).`}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={jumpToLatest}
+                                            className="rounded-md bg-studio-accent px-2.5 py-1 text-[11px] font-semibold text-[#FAFAF8] transition-colors hover:bg-studio-accent-hover"
+                                        >
+                                            {hasNewTailActivity ? 'New activity · Jump to latest' : 'Jump to latest'}
+                                        </button>
+                                    </div>
+                                )}
+
                                 <div className="relative flex min-h-0 flex-1 flex-col">
                                     <div
                                         ref={messagesContainerRef}
                                         onScroll={handleMessagesScroll}
                                         className="relative flex-1 space-y-3 overflow-y-auto px-3 py-3 sm:px-5 sm:py-4"
                                     >
-                                        {messages.map((msg) => {
+                                        {msgPage?.has_more_before && (
+                                            <div className="flex items-center justify-center pb-1">
+                                                <button
+                                                    type="button"
+                                                    disabled={loadingOlder}
+                                                    onClick={() => void loadOlderMessages()}
+                                                    className="rounded-full border border-studio-border-strong bg-studio-surface px-3.5 py-1.5 text-xs font-medium text-studio-ink shadow-xs transition-colors hover:bg-studio-subtle disabled:opacity-50"
+                                                >
+                                                    {loadingOlder
+                                                        ? 'Loading older messages…'
+                                                        : `Load older messages (${messageList.length} of ${msgPage.total_count})`}
+                                                </button>
+                                            </div>
+                                        )}
+
+                                        {messageList.map((msg) => {
                                             const meta =
                                                 msg.kind === 'delegation' ? parseMessageMeta(msg.metadata_json) : {};
                                             const delegatedProject =
@@ -1389,6 +1862,26 @@ export default function BoardIndex({
                                                 </Fragment>
                                             );
                                         })}
+
+                                        {msgPage?.has_more_after && (
+                                            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                                                <button
+                                                    type="button"
+                                                    disabled={loadingNewer}
+                                                    onClick={() => void loadNewerMessages()}
+                                                    className="rounded-full border border-studio-border-strong bg-studio-surface px-3.5 py-1.5 text-xs font-medium text-studio-ink shadow-xs transition-colors hover:bg-studio-subtle disabled:opacity-50"
+                                                >
+                                                    {loadingNewer ? 'Loading newer messages…' : 'Load newer messages'}
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={jumpToLatest}
+                                                    className="rounded-full bg-studio-ink px-3.5 py-1.5 text-xs font-semibold text-[#FAFAF8] transition-colors hover:bg-studio-accent"
+                                                >
+                                                    Jump to latest
+                                                </button>
+                                            </div>
+                                        )}
 
                                         {commandRuns.length > 0 && (
                                             <div className="rounded-lg border border-studio-border bg-studio-surface p-3.5">
