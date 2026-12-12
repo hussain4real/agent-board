@@ -47,10 +47,10 @@ func ServeStream(
 		return nil
 	}
 
-	sent := make(map[int64]struct{}, len(catchUp))
+	sent := make(map[int64]int, len(catchUp))
 	emit := func(ev InboxPushEvent) bool {
 		if ev.InboxID > 0 {
-			if _, alreadySent := sent[ev.InboxID]; alreadySent {
+			if attempt, alreadySent := sent[ev.InboxID]; alreadySent && attempt >= ev.RetryCount {
 				return true
 			}
 		}
@@ -62,7 +62,7 @@ func ServeStream(
 			return false
 		}
 		if ev.InboxID > 0 {
-			sent[ev.InboxID] = struct{}{}
+			sent[ev.InboxID] = ev.RetryCount
 		}
 		return true
 	}

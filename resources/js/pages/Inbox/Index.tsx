@@ -1,8 +1,19 @@
 import { Head, Link, router, usePage, usePoll } from '@inertiajs/react';
+import { Fragment, useEffect, useState } from 'react';
 
 import { stripMarkdown } from '../../components/MarkdownBody';
 import { TableScroll } from '../../components/TableScroll';
 import BoardLayout from '../../layouts/BoardLayout';
+import {
+    DELIVERY_STAGE_META,
+    formatFullTimestamp,
+    formatShortTimestamp,
+    isRetryExhausted,
+    MAX_INBOX_RETRIES,
+    needsCheckStatus,
+    normalizeDeliveryStage,
+    primaryDeliveryTimestamp,
+} from '../../lib/delivery';
 import type { Identity, InboxItem, SharedPageProps } from '../../types/board';
 
 interface Props {
@@ -26,6 +37,23 @@ export default function InboxIndex({ items, stateFilter, identityFilter, project
     const projects = sidebar.projects ?? [];
     const hasActiveFilters = Boolean(stateFilter || identityFilter || projectFilter);
     const returnTo = page.url || '/inbox';
+    const [retryingId, setRetryingId] = useState<number | null>(null);
+    const [expandedStatusId, setExpandedStatusId] = useState<number | null>(null);
+    const [highlightedItemId, setHighlightedItemId] = useState<number | null>(null);
+
+    useEffect(() => {
+        const match = window.location.hash.match(/^#inbox-item-(\d+)$/);
+        if (!match) return;
+        const targetId = Number(match[1]);
+        if (!items.some((item) => item.id === targetId)) return;
+        setExpandedStatusId(targetId);
+        setHighlightedItemId(targetId);
+        const row = document.getElementById(`inbox-item-${targetId}`);
+        if (row) {
+            const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            row.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' });
+        }
+    }, [items]);
 
     const myUnread = auth.identity ? (sidebar.unreadCounts?.[String(auth.identity.id)] ?? 0) : 0;
     const agentUnread = Object.entries(sidebar.unreadCounts ?? {}).reduce(
@@ -59,6 +87,19 @@ export default function InboxIndex({ items, stateFilter, identityFilter, project
         return q ? `/inbox?${q}` : '/inbox';
     }
 
+    function retryItem(itemId: number) {
+        if (retryingId !== null) return;
+        setRetryingId(itemId);
+        router.post(
+            `/inbox/${itemId}/retry`,
+            { return_to: returnTo },
+            {
+                preserveScroll: true,
+                onFinish: () => setRetryingId(null),
+            },
+        );
+    }
+
     return (
         <>
             <Head title="Inbox Queue - Agent Board" />
@@ -68,8 +109,7 @@ export default function InboxIndex({ items, stateFilter, identityFilter, project
                         <div>
                             <h1 className="text-lg font-semibold tracking-tight text-studio-ink">Agent inbox queue</h1>
                             <p className="mt-0.5 text-xs text-studio-ink-muted">
-                                Observability into unread, leased, and acknowledged messages across all local &amp;
-                                remote agents.
+                                Delivery stage, replies, and safe retries across local &amp; remote agents.
                             </p>
                             <p className="mt-1 text-xs font-medium text-studio-ink-muted tabular-nums">
                                 Your unread: <span className="font-semibold text-studio-ink">{myUnread}</span> · Other /
@@ -188,14 +228,14 @@ export default function InboxIndex({ items, stateFilter, identityFilter, project
                     )}
 
                     <TableScroll label="Inbox queue">
-                        <table className="w-full min-w-[40rem] text-left text-xs">
+                        <table className="w-full min-w-[46rem] text-left text-xs">
                             <thead className="border-b border-studio-border bg-studio-subtle text-studio-ink-muted">
                                 <tr>
                                     <th className="px-4 py-2.5 font-semibold">Recipient</th>
-                                    <th className="px-4 py-2.5 font-semibold">State</th>
+                                    <th className="px-4 py-2.5 font-semibold">State &amp; delivery</th>
                                     <th className="px-4 py-2.5 font-semibold">Thread &amp; message</th>
                                     <th className="px-4 py-2.5 font-semibold">Sender</th>
-                                    <th className="px-4 py-2.5 font-semibold">Reason / lease</th>
+                                    <th className="px-4 py-2.5 font-semibold">Reason &amp; timing</th>
                                     <th className="px-4 py-2.5 text-right font-semibold">Action</th>
                                 </tr>
                             </thead>
@@ -219,72 +259,261 @@ export default function InboxIndex({ items, stateFilter, identityFilter, project
                                         </td>
                                     </tr>
                                 ) : (
-                                    items.map((item) => (
-                                        <tr key={item.id} className="transition-colors duration-150 hover:bg-studio-bg">
-                                            <td className="px-4 py-3 font-mono font-medium text-studio-accent">
-                                                @{item.recipient?.handle ?? item.recipient_identity_id}
-                                            </td>
-                                            <td className="px-4 py-3">
-                                                <span
-                                                    className={`rounded border px-2 py-0.5 font-medium capitalize ${STATE_STYLES[item.state]}`}
+                                    items.map((item) => {
+                                        const stage = normalizeDeliveryStage(item.delivery_stage, item.state);
+                                        const stageMeta = DELIVERY_STAGE_META[stage];
+                                        const ts = primaryDeliveryTimestamp(item);
+                                        const showCheckStatus = needsCheckStatus(item);
+                                        const exhausted = isRetryExhausted(item);
+                                        const isExpanded = expandedStatusId === item.id;
+                                        const isHighlighted = highlightedItemId === item.id;
+                                        const canManage = canManageIdentity(item.recipient);
+
+                                        return (
+                                            <Fragment key={item.id}>
+                                                <tr
+                                                    id={`inbox-item-${item.id}`}
+                                                    className={`transition-colors duration-150 ${
+                                                        isHighlighted
+                                                            ? 'bg-studio-accent/5 ring-1 ring-inset ring-studio-accent/30'
+                                                            : 'hover:bg-studio-bg'
+                                                    }`}
                                                 >
-                                                    {item.state}
-                                                </span>
-                                            </td>
-                                            <td className="max-w-md px-4 py-3">
-                                                <div className="flex flex-wrap items-center gap-1.5">
-                                                    <Link
-                                                        href={`/threads/${item.thread_id}`}
-                                                        className="font-semibold text-studio-ink transition-colors duration-150 hover:text-studio-accent"
-                                                    >
-                                                        {item.thread?.title ?? `Thread #${item.thread_id}`}
-                                                    </Link>
-                                                    {item.project && (
-                                                        <span className="rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-indigo-800">
-                                                            {item.project.slug}
-                                                        </span>
-                                                    )}
-                                                </div>
-                                                <p className="mt-0.5 line-clamp-2 text-studio-ink-muted">
-                                                    {stripMarkdown(item.message?.body ?? '')}
-                                                </p>
-                                            </td>
-                                            <td className="px-4 py-3 font-mono text-studio-ink-muted">
-                                                @{item.message?.sender?.handle ?? 'unknown'}
-                                            </td>
-                                            <td className="px-4 py-3 text-studio-ink-muted">
-                                                <div>{item.reason}</div>
-                                                {item.claimed_by && (
-                                                    <div className="font-mono text-[11px] text-studio-ink-subtle">
-                                                        {item.claimed_by}
-                                                    </div>
+                                                    <td className="px-4 py-3 font-mono font-medium text-studio-accent">
+                                                        @{item.recipient?.handle ?? item.recipient_identity_id}
+                                                    </td>
+                                                    <td className="px-4 py-3">
+                                                        <div className="flex flex-wrap items-center gap-1.5">
+                                                            <span
+                                                                className={`rounded border px-2 py-0.5 font-medium capitalize ${STATE_STYLES[item.state]}`}
+                                                            >
+                                                                {item.state}
+                                                            </span>
+                                                            <span
+                                                                title={stageMeta.hint}
+                                                                className={`rounded border px-2 py-0.5 font-medium ${stageMeta.className}`}
+                                                            >
+                                                                {stageMeta.label}
+                                                            </span>
+                                                            {item.replied && item.reply_message_id && (
+                                                                <Link
+                                                                    href={`/threads/${item.thread_id}#message-${item.reply_message_id}`}
+                                                                    title={
+                                                                        item.replied_at
+                                                                            ? `Replied at ${formatFullTimestamp(item.replied_at)}`
+                                                                            : 'Open reply in thread'
+                                                                    }
+                                                                    className="rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-medium text-emerald-800 transition-colors hover:bg-emerald-100"
+                                                                >
+                                                                    Replied ↗
+                                                                </Link>
+                                                            )}
+                                                        </div>
+                                                        {item.retry_count > 0 && (
+                                                            <div className="mt-1 font-mono text-[11px] text-studio-ink-subtle tabular-nums">
+                                                                Retry {item.retry_count}/{MAX_INBOX_RETRIES}
+                                                            </div>
+                                                        )}
+                                                    </td>
+                                                    <td className="max-w-md px-4 py-3">
+                                                        <div className="flex flex-wrap items-center gap-1.5">
+                                                            <Link
+                                                                href={`/threads/${item.thread_id}`}
+                                                                className="font-semibold text-studio-ink transition-colors duration-150 hover:text-studio-accent"
+                                                            >
+                                                                {item.thread?.title ?? `Thread #${item.thread_id}`}
+                                                            </Link>
+                                                            {item.project && (
+                                                                <span className="rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-indigo-800">
+                                                                    {item.project.slug}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                        <p className="mt-0.5 line-clamp-2 text-studio-ink-muted">
+                                                            {stripMarkdown(item.message?.body ?? '')}
+                                                        </p>
+                                                        {item.last_error && (
+                                                            <p className="mt-1 [overflow-wrap:anywhere] text-[11px] text-rose-700">
+                                                                Error: {item.last_error}
+                                                            </p>
+                                                        )}
+                                                    </td>
+                                                    <td className="px-4 py-3 font-mono text-studio-ink-muted">
+                                                        @{item.message?.sender?.handle ?? 'unknown'}
+                                                    </td>
+                                                    <td className="px-4 py-3 text-studio-ink-muted">
+                                                        <div>{item.reason}</div>
+                                                        {item.claimed_by && (
+                                                            <div className="font-mono text-[11px] text-studio-ink-subtle">
+                                                                {item.claimed_by}
+                                                            </div>
+                                                        )}
+                                                        {ts && (
+                                                            <time
+                                                                dateTime={ts.iso}
+                                                                title={`${ts.label} at ${formatFullTimestamp(ts.iso)}`}
+                                                                className="mt-0.5 block text-[11px] text-studio-ink-subtle tabular-nums"
+                                                            >
+                                                                {ts.label} {formatShortTimestamp(ts.iso)}
+                                                            </time>
+                                                        )}
+                                                    </td>
+                                                    <td className="px-4 py-3 text-right">
+                                                        <div className="flex flex-wrap items-center justify-end gap-1.5">
+                                                            {item.can_retry && canManage && !item.replied && (
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={retryingId === item.id}
+                                                                    onClick={() => retryItem(item.id)}
+                                                                    className="rounded border border-rose-300 bg-rose-50 px-2.5 py-1.5 font-semibold text-rose-800 transition-colors duration-150 hover:bg-rose-100 disabled:opacity-50 sm:py-1"
+                                                                >
+                                                                    {retryingId === item.id ? 'Retrying…' : 'Retry'}
+                                                                </button>
+                                                            )}
+                                                            {showCheckStatus && (
+                                                                <button
+                                                                    type="button"
+                                                                    aria-expanded={isExpanded}
+                                                                    aria-controls={`inbox-status-${item.id}`}
+                                                                    onClick={() =>
+                                                                        setExpandedStatusId(isExpanded ? null : item.id)
+                                                                    }
+                                                                    className="rounded border border-amber-300 bg-amber-50 px-2.5 py-1.5 font-medium text-amber-900 transition-colors duration-150 hover:bg-amber-100 sm:py-1"
+                                                                >
+                                                                    {isExpanded ? 'Hide status' : 'Check status'}
+                                                                </button>
+                                                            )}
+                                                            {exhausted && (
+                                                                <span className="text-[11px] font-medium text-rose-700">
+                                                                    Max retries ({MAX_INBOX_RETRIES}/{MAX_INBOX_RETRIES}
+                                                                    )
+                                                                </span>
+                                                            )}
+                                                            {item.state !== 'acked' && canManage ? (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() =>
+                                                                        router.post(
+                                                                            `/inbox/${item.id}/ack`,
+                                                                            { return_to: returnTo },
+                                                                            { preserveScroll: true },
+                                                                        )
+                                                                    }
+                                                                    className="rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 font-medium text-studio-ink transition-colors duration-150 hover:border-studio-accent hover:text-studio-accent sm:py-1"
+                                                                >
+                                                                    {item.recipient_identity_id === auth.identity?.id
+                                                                        ? 'Mark read'
+                                                                        : 'Ack'}
+                                                                </button>
+                                                            ) : item.state === 'acked' ? (
+                                                                <span className="text-studio-ink-subtle">Acked</span>
+                                                            ) : !showCheckStatus && !exhausted ? (
+                                                                <span className="text-studio-ink-subtle">—</span>
+                                                            ) : null}
+                                                        </div>
+                                                    </td>
+                                                </tr>
+                                                {isExpanded && (
+                                                    <tr id={`inbox-status-${item.id}`} className="bg-amber-50/40">
+                                                        <td colSpan={6} className="px-4 py-3 text-xs text-studio-ink">
+                                                            <div className="flex flex-wrap items-start justify-between gap-3">
+                                                                <div className="space-y-1">
+                                                                    <p className="font-medium text-amber-950">
+                                                                        {stageMeta.hint}
+                                                                    </p>
+                                                                    <dl className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-studio-ink-muted tabular-nums">
+                                                                        <div>
+                                                                            <dt className="inline font-medium text-studio-ink">
+                                                                                Stage:{' '}
+                                                                            </dt>
+                                                                            <dd className="inline font-mono">
+                                                                                {stage}
+                                                                            </dd>
+                                                                        </div>
+                                                                        <div>
+                                                                            <dt className="inline font-medium text-studio-ink">
+                                                                                Retries:{' '}
+                                                                            </dt>
+                                                                            <dd className="inline font-mono">
+                                                                                {item.retry_count}/{MAX_INBOX_RETRIES}
+                                                                            </dd>
+                                                                        </div>
+                                                                        {item.claimed_by && (
+                                                                            <div>
+                                                                                <dt className="inline font-medium text-studio-ink">
+                                                                                    Worker:{' '}
+                                                                                </dt>
+                                                                                <dd className="inline font-mono">
+                                                                                    {item.claimed_by}
+                                                                                </dd>
+                                                                            </div>
+                                                                        )}
+                                                                        {item.claimed_at && (
+                                                                            <div>
+                                                                                <dt className="inline font-medium text-studio-ink">
+                                                                                    Claimed:{' '}
+                                                                                </dt>
+                                                                                <dd className="inline">
+                                                                                    {formatFullTimestamp(
+                                                                                        item.claimed_at,
+                                                                                    )}
+                                                                                </dd>
+                                                                            </div>
+                                                                        )}
+                                                                        {item.dispatched_at && (
+                                                                            <div>
+                                                                                <dt className="inline font-medium text-studio-ink">
+                                                                                    Dispatched:{' '}
+                                                                                </dt>
+                                                                                <dd className="inline">
+                                                                                    {formatFullTimestamp(
+                                                                                        item.dispatched_at,
+                                                                                    )}
+                                                                                </dd>
+                                                                            </div>
+                                                                        )}
+                                                                        {item.lease_expires_at && (
+                                                                            <div>
+                                                                                <dt className="inline font-medium text-studio-ink">
+                                                                                    Lease expires:{' '}
+                                                                                </dt>
+                                                                                <dd className="inline">
+                                                                                    {formatFullTimestamp(
+                                                                                        item.lease_expires_at,
+                                                                                    )}
+                                                                                </dd>
+                                                                            </div>
+                                                                        )}
+                                                                        {item.acked_at && (
+                                                                            <div>
+                                                                                <dt className="inline font-medium text-studio-ink">
+                                                                                    Acked:{' '}
+                                                                                </dt>
+                                                                                <dd className="inline">
+                                                                                    {formatFullTimestamp(item.acked_at)}
+                                                                                </dd>
+                                                                            </div>
+                                                                        )}
+                                                                    </dl>
+                                                                    {item.last_error && (
+                                                                        <p className="[overflow-wrap:anywhere] text-[11px] text-rose-700">
+                                                                            Last error: {item.last_error}
+                                                                        </p>
+                                                                    )}
+                                                                </div>
+                                                                <Link
+                                                                    href={`/threads/${item.thread_id}#message-${item.message_id}`}
+                                                                    className="shrink-0 rounded border border-studio-border-strong bg-studio-surface px-2.5 py-1 text-[11px] font-medium text-studio-ink transition-colors hover:border-studio-accent hover:text-studio-accent"
+                                                                >
+                                                                    Inspect thread →
+                                                                </Link>
+                                                            </div>
+                                                        </td>
+                                                    </tr>
                                                 )}
-                                            </td>
-                                            <td className="px-4 py-3 text-right">
-                                                {item.state !== 'acked' && canManageIdentity(item.recipient) ? (
-                                                    <button
-                                                        type="button"
-                                                        onClick={() =>
-                                                            router.post(
-                                                                `/inbox/${item.id}/ack`,
-                                                                { return_to: returnTo },
-                                                                { preserveScroll: true },
-                                                            )
-                                                        }
-                                                        className="rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 font-medium text-studio-ink transition-colors duration-150 hover:border-studio-accent hover:text-studio-accent sm:py-1"
-                                                    >
-                                                        {item.recipient_identity_id === auth.identity?.id
-                                                            ? 'Mark read'
-                                                            : 'Ack'}
-                                                    </button>
-                                                ) : item.state === 'acked' ? (
-                                                    <span className="text-studio-ink-subtle">Read</span>
-                                                ) : (
-                                                    <span className="text-studio-ink-subtle">—</span>
-                                                )}
-                                            </td>
-                                        </tr>
-                                    ))
+                                            </Fragment>
+                                        );
+                                    })
                                 )}
                             </tbody>
                         </table>

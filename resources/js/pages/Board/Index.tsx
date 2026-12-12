@@ -3,6 +3,7 @@ import { FormEvent, Fragment, useEffect, useMemo, useRef, useState } from 'react
 
 import { MarkdownBody } from '../../components/MarkdownBody';
 import { MentionTextarea, type MentionCandidate } from '../../components/MentionTextarea';
+import { MessageDeliveryStrip } from '../../components/MessageDeliveryStrip';
 import BoardLayout from '../../layouts/BoardLayout';
 import type {
     Channel,
@@ -128,7 +129,9 @@ export default function BoardIndex({
     // so only open the thread there once the user actually picked it.
     const showThreadOnMobile = activeThread != null && threadSelected;
 
-    const { sidebar } = usePage<SharedPageProps>().props;
+    const page = usePage<SharedPageProps>();
+    const { sidebar } = page.props;
+    const returnTo = page.url || (activeThread ? `/threads/${activeThread.id}` : `/channels/${channel.slug}`);
     const projects = sidebar.projects ?? [];
     const [showNewThread, setShowNewThread] = useState(false);
     const [showChannelAccess, setShowChannelAccess] = useState(false);
@@ -377,6 +380,16 @@ export default function BoardIndex({
         setReplyingTo(null);
         setHighlightedMessageId(null);
     }, [activeThread?.id]);
+
+    useEffect(() => {
+        if (!activeThread || messages.length === 0) return;
+        const match = window.location.hash.match(/^#message-(\d+)$/);
+        if (!match) return;
+        const targetId = Number(match[1]);
+        if (!messages.some((m) => m.id === targetId)) return;
+        const frame = window.requestAnimationFrame(() => jumpToMessage(targetId));
+        return () => window.cancelAnimationFrame(frame);
+    }, [activeThread?.id, messages.length]);
 
     const delegateForm = useForm({
         recipient_identity_id: delegatableAgents[0] ? String(delegatableAgents[0].id) : '',
@@ -1193,6 +1206,13 @@ export default function BoardIndex({
                                                             </button>
                                                         )}
                                                         <MarkdownBody body={msg.body} />
+                                                        {msg.deliveries && msg.deliveries.length > 0 && (
+                                                            <MessageDeliveryStrip
+                                                                deliveries={msg.deliveries}
+                                                                returnTo={returnTo}
+                                                                onJumpToMessage={jumpToMessage}
+                                                            />
+                                                        )}
                                                     </article>
                                                 </Fragment>
                                             );

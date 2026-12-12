@@ -139,54 +139,6 @@ func prepareGitWorktree(ctx context.Context, repoDir string, inboxID int64) (str
 	return tmpRoot, cleanup, nil
 }
 
-func claimExactInboxItem(
-	ctx context.Context,
-	cfg Config,
-	apiClient *http.Client,
-	inboxID int64,
-	leaseSeconds int,
-	claimedBy string,
-) (bool, error) {
-	if cfg.URL == "" || inboxID <= 0 {
-		return true, nil
-	}
-	if apiClient == nil {
-		apiClient = &http.Client{Timeout: 30 * time.Second}
-	}
-	if leaseSeconds <= 0 {
-		leaseSeconds = 300
-	}
-	payload, err := json.Marshal(map[string]any{
-		"lease_seconds": leaseSeconds,
-		"claimed_by":    claimedBy,
-	})
-	if err != nil {
-		return false, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/api/v1/inbox/%d/claim", cfg.URL, inboxID), bytes.NewReader(payload))
-	if err != nil {
-		return false, err
-	}
-	req.Header.Set("Authorization", "Bearer "+cfg.Token)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := apiClient.Do(req)
-	if err != nil {
-		return false, err
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-
-	if resp.StatusCode == http.StatusConflict || resp.StatusCode == http.StatusNotFound {
-		return false, nil
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return false, fmt.Errorf("claim inbox %d HTTP %d: %s", inboxID, resp.StatusCode, strings.TrimSpace(string(body)))
-	}
-	return true, nil
-}
-
 func bindBridgeProjects(ctx context.Context, cfg Config, apiClient *http.Client, slugs []string, host string, errOut io.Writer) {
 	if len(slugs) == 0 || cfg.URL == "" {
 		return

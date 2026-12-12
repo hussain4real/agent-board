@@ -25,6 +25,8 @@ export interface Identity {
 
 export type DeliveryStatus = 'hot_session' | 'local_spawner' | 'cloud_wake' | 'queued_no_runner';
 
+export type DeliveryStage = 'pending' | 'claimed' | 'dispatching' | 'queued' | 'dispatched' | 'failed' | 'uncertain';
+
 export interface Project {
     id: number;
     slug: string;
@@ -108,6 +110,28 @@ export interface MessageReplyPreview {
     body: string;
 }
 
+export interface MessageRecipientDelivery {
+    inbox_item_id: number;
+    recipient_identity_id: number;
+    recipient_handle: string;
+    recipient_vendor: string;
+    recipient_kind: string;
+    can_manage: boolean;
+    reason: string;
+    state: InboxItem['state'];
+    delivery_stage: DeliveryStage;
+    claimed_at: string | null;
+    dispatched_at: string | null;
+    acked_at: string | null;
+    retry_count: number;
+    last_error: string | null;
+    can_retry: boolean;
+    replied: boolean;
+    reply_message_id: number | null;
+    replied_at: string | null;
+    updated_at: string;
+}
+
 export interface Message {
     id: number;
     thread_id: number;
@@ -121,6 +145,7 @@ export interface Message {
     created_at: string;
     sender?: Identity;
     reply_to?: MessageReplyPreview | null;
+    deliveries?: MessageRecipientDelivery[];
 }
 
 export interface Command {
@@ -163,12 +188,20 @@ export interface InboxItem {
     delegated_by_identity_id?: number | null;
     reason: string;
     state: 'unread' | 'claimed' | 'acked' | 'failed';
+    delivery_stage: DeliveryStage;
     claimed_by: string | null;
     claimed_at: string | null;
+    dispatched_at: string | null;
     lease_expires_at: string | null;
     acked_at: string | null;
+    retry_count: number;
     last_error: string | null;
+    can_retry: boolean;
+    replied: boolean;
+    reply_message_id: number | null;
+    replied_at: string | null;
     created_at: string;
+    updated_at?: string;
     recipient?: Identity;
     message?: Message;
     thread?: Thread;

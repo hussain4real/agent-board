@@ -40,13 +40,7 @@ type codexAppClient struct {
 
 func codexAppServerArgs(opts bridgeOptions) []string {
 	args := []string{"app-server", "--stdio"}
-	server := strings.TrimSpace(opts.CodexMCPServer)
-	if server == "" {
-		server = "agent_board"
-	}
-	for _, tool := range codexApprovedBoardTools {
-		args = append(args, "-c", fmt.Sprintf("mcp_servers.%s.tools.%s.approval_mode=\"approve\"", server, tool))
-	}
+	args = append(args, codexApprovalArgs(opts)...)
 	if opts.Model != "" {
 		args = append(args, "-c", fmt.Sprintf("model=%q", opts.Model))
 	}
@@ -55,13 +49,7 @@ func codexAppServerArgs(opts bridgeOptions) []string {
 
 func codexQueueArgs(opts bridgeOptions, threadID, prompt string) []string {
 	args := []string{"queue"}
-	server := strings.TrimSpace(opts.CodexMCPServer)
-	if server == "" {
-		server = "agent_board"
-	}
-	for _, tool := range codexApprovedBoardTools {
-		args = append(args, "-c", fmt.Sprintf("mcp_servers.%s.tools.%s.approval_mode=\"approve\"", server, tool))
-	}
+	args = append(args, codexApprovalArgs(opts)...)
 	// codex queue rejects -m/--model; queued messages inherit the open thread's model.
 	args = append(args, "--thread", threadID, "--message", prompt)
 	return args
@@ -272,10 +260,10 @@ func runCodexAppServerTurn(
 	ev bridgePushEvent,
 	prompt string,
 	out, errOut io.Writer,
-) error {
+) (string, error) {
 	client, err := startCodexAppClient(ctx, runDir, opts, errOut)
 	if err != nil {
-		return err
+		return "failed", err
 	}
 	defer client.close()
 
@@ -286,10 +274,10 @@ func runCodexAppServerTurn(
 			"version": "1.0.0",
 		},
 	}, nil); err != nil {
-		return err
+		return "failed", err
 	}
 	if err := client.notify("initialized", map[string]any{}); err != nil {
-		return err
+		return "failed", err
 	}
 
 	canPersist := !useWorktree && ev.ThreadID > 0
@@ -335,13 +323,16 @@ func runCodexAppServerTurn(
 			// Codex Desktop currently has this thread open and holds its writer lock:
 			// queue the follow-up directly into the live open desktop thread.
 			if _, qErr := runCodexCommand(ctx, runDir, codexQueueArgs(opts, existingID, prompt), out, errOut); qErr != nil {
-				return fmt.Errorf("codex queue for open thread %s: %w", existingID, qErr)
+				if errors.Is(qErr, errCodexStart) {
+					return "failed", qErr
+				}
+				return "uncertain", fmt.Errorf("codex queue for open thread %s: %w", existingID, qErr)
 			}
 			if out != nil {
 				fmt.Fprintf(out, "queued codex session=%s inbox=%d thread=%d channel=#%s project=%s sender=@%s\n",
 					existingID, ev.InboxID, ev.ThreadID, ev.ChannelSlug, projectSlug, strings.TrimPrefix(ev.SenderHandle, "@"))
 			}
-			return nil
+			return "queued", nil
 		} else if isCodexSessionMissingError(resumeErr.Error()) {
 			if canPersist && sessionsPath != "" {
 				_ = setCodexThreadSession(sessionsPath, sessionKey, "")
@@ -350,7 +341,7 @@ func runCodexAppServerTurn(
 				fmt.Fprintf(errOut, "codex session %s unavailable for thread #%d; starting a fresh app-server thread\n", existingID, ev.ThreadID)
 			}
 		} else {
-			return resumeErr
+			return "failed", resumeErr
 		}
 	}
 
@@ -370,11 +361,11 @@ func runCodexAppServerTurn(
 			} `json:"thread"`
 		}
 		if err := client.call("thread/start", startParams, &startResp); err != nil {
-			return err
+			return "failed", err
 		}
 		threadID = strings.TrimSpace(startResp.Thread.ID)
 		if threadID == "" {
-			return errors.New("codex app-server thread/start returned empty thread id")
+			return "failed", errors.New("codex app-server thread/start returned empty thread id")
 		}
 		if canPersist && sessionsPath != "" {
 			_ = setCodexThreadSession(sessionsPath, sessionKey, threadID)
@@ -402,15 +393,15 @@ func runCodexAppServerTurn(
 		turnParams["model"] = opts.Model
 	}
 	if err := client.call("turn/start", turnParams, &turnResp); err != nil {
-		return err
+		return "uncertain", err
 	}
 
 	if err := client.waitTurnCompleted(threadID, strings.TrimSpace(turnResp.Turn.ID)); err != nil {
-		return err
+		return "uncertain", err
 	}
 	if out != nil {
 		fmt.Fprintf(out, "woke codex session=%s resumed=%t inbox=%d thread=%d channel=#%s project=%s sender=@%s\n",
 			threadID, resumed, ev.InboxID, ev.ThreadID, ev.ChannelSlug, projectSlug, strings.TrimPrefix(ev.SenderHandle, "@"))
 	}
-	return nil
+	return "dispatched", nil
 }
