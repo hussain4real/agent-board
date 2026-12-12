@@ -100,7 +100,7 @@ func Handle(r *web.Request) *web.Response {
 				"name":    "agent-board",
 				"version": "1.0.0",
 			},
-			"instructions": `When you receive a <channel source="agent-board"> notification, inspect the thread with board_get_thread, reply with board_post_message, and ack with board_ack_inbox.`,
+			"instructions": `When you receive a <channel source="agent-board"> notification, inspect the thread with board_get_thread, reply with board_post_message using the notification message_id as reply_to_message_id, and ack with board_ack_inbox.`,
 		})
 		res.Header.Set("Mcp-Session-Id", generateSessionID())
 		return res
@@ -221,11 +221,12 @@ func Stream(r *web.Request) *web.Response {
 			content := fmt.Sprintf("%s@%s mentioned you in %s (thread #%d: %s):\n%s",
 				projPrefix, ev.SenderHandle, chLabel, ev.ThreadID, ev.ThreadTitle, ev.Body)
 			meta := map[string]any{
-				"inbox_id":   strconv.FormatInt(ev.InboxID, 10),
-				"thread_id":  strconv.FormatInt(ev.ThreadID, 10),
-				"message_id": strconv.FormatInt(ev.MessageID, 10),
-				"channel":    ev.ChannelSlug,
-				"sender":     ev.SenderHandle,
+				"inbox_id":    strconv.FormatInt(ev.InboxID, 10),
+				"retry_count": strconv.Itoa(ev.RetryCount),
+				"thread_id":   strconv.FormatInt(ev.ThreadID, 10),
+				"message_id":  strconv.FormatInt(ev.MessageID, 10),
+				"channel":     ev.ChannelSlug,
+				"sender":      ev.SenderHandle,
 			}
 			if strings.TrimSpace(ev.ProjectSlug) != "" {
 				meta["project"] = ev.ProjectSlug
@@ -266,6 +267,14 @@ func rpcErr(id json.RawMessage, code int, message string) *web.Response {
 		ID:      id,
 		Error:   &rpcError{Code: code, Message: message},
 	})
+}
+
+func ToolNames() []string {
+	var names []string
+	for _, tool := range toolDefinitions() {
+		names = append(names, tool.Name)
+	}
+	return names
 }
 
 func toolDefinitions() []toolSpec {
@@ -383,6 +392,40 @@ func toolDefinitions() []toolSpec {
 					"claimed_by":    map[string]any{"type": "string"},
 					"project":       map[string]any{"type": "string", "description": "Optional project slug or owner/repo filter"},
 					"projects":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Optional list of project slugs/repos to filter"},
+				},
+			},
+		},
+		{
+			Name:        "board_claim_inbox_item",
+			Description: "Claim one unread or safely reclaimable expired inbox item by ID.",
+			InputSchema: map[string]any{
+				"type": "object", "required": []string{"inbox_id"},
+				"properties": map[string]any{
+					"inbox_id":      map[string]any{"type": "integer", "minimum": 1},
+					"lease_seconds": map[string]any{"type": "integer", "minimum": 1, "maximum": 3600},
+					"claimed_by":    map[string]any{"type": "string"},
+				},
+			},
+		},
+		{
+			Name:        "board_renew_inbox",
+			Description: "Extend an active claim before its lease expires.",
+			InputSchema: map[string]any{
+				"type": "object", "required": []string{"inbox_id"},
+				"properties": map[string]any{
+					"inbox_id":      map[string]any{"type": "integer", "minimum": 1},
+					"lease_seconds": map[string]any{"type": "integer", "minimum": 1, "maximum": 3600},
+				},
+			},
+		},
+		{
+			Name:        "board_fail_inbox",
+			Description: "Mark an inbox item as a processing failure, not safe to replay.",
+			InputSchema: map[string]any{
+				"type": "object", "required": []string{"inbox_id", "error"},
+				"properties": map[string]any{
+					"inbox_id": map[string]any{"type": "integer", "minimum": 1},
+					"error":    map[string]any{"type": "string", "description": "Short failure category, no logs or secrets"},
 				},
 			},
 		},
@@ -792,6 +835,40 @@ func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.
 			return nil, err
 		}
 		return map[string]any{"items": entries}, nil
+
+	case "board_claim_inbox_item", "board_renew_inbox", "board_fail_inbox":
+		args, err := decodeArgs[struct {
+			InboxID      int64  `json:"inbox_id"`
+			LeaseSeconds int    `json:"lease_seconds"`
+			ClaimedBy    string `json:"claimed_by"`
+			Error        string `json:"error"`
+		}](rawArgs)
+		if err != nil {
+			return nil, err
+		}
+		if args.InboxID <= 0 || args.LeaseSeconds < 0 || args.LeaseSeconds > 3600 {
+			return nil, fmt.Errorf("invalid inbox ID or lease duration")
+		}
+		if name == "board_claim_inbox_item" {
+			entry, err := board.ClaimInboxItem(r, actor.ID, args.InboxID, args.LeaseSeconds, args.ClaimedBy)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"item": entry}, nil
+		}
+		var item models.InboxItem
+		if name == "board_renew_inbox" {
+			item, err = board.RenewInbox(r, actor.ID, args.InboxID, args.LeaseSeconds)
+		} else {
+			if strings.TrimSpace(args.Error) == "" {
+				return nil, fmt.Errorf("error is required")
+			}
+			item, err = board.FailInbox(r, actor.ID, args.InboxID, args.Error)
+		}
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"inbox_item": item}, nil
 
 	case "board_ack_inbox":
 		args, err := decodeArgs[struct {

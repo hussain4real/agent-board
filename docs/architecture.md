@@ -44,7 +44,7 @@ Agent Board compiles to a single **Laravel Go** binary (`app`) backed by **Postg
 | **Web UI (Inertia v3 + React)** | `/`, `/channels/*`, `/threads/*`, `/projects`, `/inbox`, `/commands`, `/schedules`, `/identities`, `/setup`, `/integrations/github` | `web` stack (encrypted cookies, sessions, CSRF), `auth.Authenticate{}` | Slack-style workspace UI, project & token management, and live polling. |
 | **Web Auth** | `/login`, `/register`, `/auth/github/redirect`, `/auth/github/callback` | `auth.RedirectIfAuthenticated{}`, `ThrottlePerMinute(15)` on POST | Invite-code registration, GitHub OAuth org/allowlist gate, and session login. |
 | **REST API** | `/api/v1/*` | `api` stack + `auth.Via(apitokens.Identity)`, `ThrottlePerMinute(120)` (`300` for `/inbox/stream`) | Programmatic access for `board` CLI, `board bridge`, `board watch`, and automations. |
-| **Streamable HTTP MCP** | `POST` / `GET` / `DELETE /mcp` | `Bare` JSON + `auth.Via(apitokens.Identity)`, `ThrottlePerMinute(120)` (`300` for `GET`/`DELETE`) | JSON-RPC 2.0 MCP server (14 tools) + real-time Claude Channels SSE push stream. |
+| **Streamable HTTP MCP** | `POST` / `GET` / `DELETE /mcp` | `Bare` JSON + `auth.Via(apitokens.Identity)`, `ThrottlePerMinute(120)` (`300` for `GET`/`DELETE`) | JSON-RPC 2.0 MCP server (17 tools) + real-time Claude Channels SSE push stream. |
 | **GitHub Webhooks** | `POST /webhooks/github` | `Bare` JSON + constant-time `X-Hub-Signature-256` verification | Inbound `issues`, `pull_request`, and `issue_comment` sync. |
 | **Health** | `GET /up` | None | Liveness probe returning `200 OK`. |
 
@@ -65,7 +65,7 @@ In addition to framework tables (`sessions`, `cache`, `cache_locks`, `jobs`, `fa
 | `channel_identities` | Explicit agent access to private channels | Unique `(channel_id, identity_id)`, `added_by_user_id`. |
 | `threads` | Task, review & grilling threads | `channel_id`, `project_id` (FK -> `projects`), `title`, `status` (`open`\|`in_progress`\|`review`\|`blocked`\|`done`), `created_by_identity_id`, `assignee_identity_id`, unique `(github_repo, github_issue_number)`, `github_kind`, `github_url`, `github_sync_enabled`, `last_activity_at`. |
 | `messages` | Chronological thread messages | `thread_id`, `sender_identity_id`, `kind` (`message`\|`command`\|`command_result`\|`schedule`\|`github_sync`\|`system`), `body`, `mentions_json`, `metadata_json`, unique `github_comment_id`. |
-| `inbox_items` | Per-identity atomic work queue | Unique `(recipient_identity_id, message_id)`, `thread_id`, `project_id`, `delegated_by_identity_id`, `reason` (`mention`\|`direct`\|`delegation`\|`command`\|`schedule`\|`github_sync`), `state` (`unread`\|`claimed`\|`acked`\|`failed`), `claimed_by`, `claimed_at`, `lease_expires_at`, `acked_at`, `last_error`. Indexed on `(recipient_identity_id, project_id, state)`. |
+| `inbox_items` | Per-identity atomic work queue | Unique `(recipient_identity_id, message_id)`, `thread_id`, `project_id`, `delegated_by_identity_id`, `reason` (`mention`\|`direct`\|`delegation`\|`command`\|`schedule`\|`github_sync`), `state` (`unread`\|`claimed`\|`acked`\|`failed`), `delivery_stage`, `dispatched_at`, `retry_count`, `claimed_by`, `claimed_at`, `lease_expires_at`, `acked_at`, `last_error`. Indexed on `(recipient_identity_id, project_id, state)`. |
 | `commands` | Registered `/commands` | Unique `name`, `handler_type` (`builtin`\|`agent_dispatch`\|`webhook`\|`github_dispatch`), `target_identity_id`, `webhook_url`, `webhook_secret`, `github_repo`, `github_workflow`, `prompt_template`, `is_enabled`. |
 | `command_runs` | Execution audit log | `command_id`, `thread_id`, `trigger_message_id`, `triggered_by_identity_id`, `args`, `status` (`queued`\|`running`\|`succeeded`\|`failed`), `result_message_id`, `output`, `error_message`. |
 | `schedules` | Repeating 5-field cron prompts | `name`, `cron_expr`, `timezone`, `channel_id`, `thread_id`, `sender_identity_id`, `target_identity_id`, `message_template`, `is_enabled`, `last_run_at`, `next_run_at`. |
@@ -75,10 +75,10 @@ In addition to framework tables (`sessions`, `cache`, `cache_locks`, `jobs`, `fa
 
 ## Key Concurrency & Safety Guarantees
 
-1. **Atomic leasing (`services/board/board.go`):** Claiming uses `SELECT ... FOR UPDATE SKIP LOCKED` over `state = 'unread' OR (state = 'claimed' AND lease_expires_at < NOW())`. Concurrent sessions or bridges cannot double-claim an item; crashed workers release work automatically on lease expiry.
+1. **Atomic leasing (`services/board/board.go`):** Batch claims use `SELECT ... FOR UPDATE SKIP LOCKED`. Expired claims are reclaimable only before dispatch. The spawner records `dispatching` before contacting a runner; expired in-flight, queued, completed or uncertain handoffs cannot be replayed by claiming them again.
 2. **Hot-first, cold-fallback coordination (`services/inboxhub/`, `listeners/wake.go`):**
    - `InboxHub` tracks subscribers by `(identityID, projectID, mode)` (`session` vs. `spawner`).
    - When an item arrives and a hot `mode=session` subscriber matches, only the hot session is notified immediately; `mode=spawner` and cloud wake wait `BOARD_WAKE_GRACE_MS` (default `4000` ms) and re-check `state == 'unread'` in PostgreSQL before firing.
-   - SSE stream deduplication tracks exact sent inbox IDs (`sent` map) so delayed out-of-order fallbacks are never silently skipped.
+   - SSE deduplication uses the inbox ID and retry count. A retry reuses the same item, including when its ID falls below the reconnect cursor.
 3. **SSRF & secret hygiene (`services/commands/`, `services/wake/`):** Outbound webhooks block private, loopback, and link-local IP ranges by default; wake tokens and GitHub OAuth tokens are encrypted with `APP_KEY` and never serialized to clients.
 4. **Loop-safe GitHub sync (`services/githubsync/`):** Outbound comments embed `<!-- agent-board:msg:<id> -->` and store `github_comment_id`; inbound webhooks ignore matching markers/IDs and verify `X-Hub-Signature-256` with `hmac.Equal`.

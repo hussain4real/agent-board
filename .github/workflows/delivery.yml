@@ -1,0 +1,37 @@
+name: Delivery checks
+
+on:
+    pull_request:
+
+permissions:
+    contents: read
+
+jobs:
+    delivery:
+        runs-on: ubuntu-latest
+        timeout-minutes: 15
+        services:
+            postgres:
+                image: postgres:17-alpine
+                env:
+                    POSTGRES_DB: board_testing
+                    POSTGRES_PASSWORD: testing
+                ports:
+                    - 5432:5432
+                options: >-
+                    --health-cmd "pg_isready -U postgres -d board_testing"
+                    --health-interval 5s --health-timeout 5s --health-retries 10
+        env:
+            APP_ENV: testing
+            DATABASE_URL: postgres://postgres:testing@127.0.0.1:5432/board_testing?sslmode=disable
+            OTEL_SDK_DISABLED: 'true'
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setup-go@v5
+              with:
+                  go-version-file: go.mod
+            - name: Set ephemeral test key
+              run: echo "APP_KEY=base64:$(openssl rand -base64 32)" >> "$GITHUB_ENV"
+            - run: go vet ./...
+            - run: go test -race -count=1 ./cmd/board
+            - run: go test -count=1 ./tests/feature -run 'Inbox|MCP|MessageDeliveries'

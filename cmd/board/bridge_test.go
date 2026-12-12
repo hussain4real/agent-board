@@ -11,10 +11,13 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"app/handlers/mcp"
 )
 
 func TestRunSSEBridgeStreamsReconnectsAndDeduplicates(t *testing.T) {
@@ -251,6 +254,31 @@ func TestBridgeDispatchChannelFilterAndExecEnv(t *testing.T) {
 	}
 }
 
+func TestBridgePromptLinksReplyToOriginatingMessage(t *testing.T) {
+	prompt := buildWakeupPrompt(bridgePushEvent{ThreadID: 85, MessageID: 227, InboxID: 133})
+	for _, field := range []string{"thread_id: 85", "reply_to_message_id: 227", "inbox_id: 133"} {
+		if !strings.Contains(prompt, field) {
+			t.Fatalf("missing %s in wake prompt", field)
+		}
+	}
+}
+
+func TestCodexBridgeToolCoverage(t *testing.T) {
+	expected := mcp.ToolNames()
+	approved := slices.Clone(codexApprovedBoardTools)
+	slices.Sort(expected)
+	slices.Sort(approved)
+	if !slices.Equal(approved, expected) {
+		t.Fatalf("review bridge tool approvals: got %v, registry %v", approved, expected)
+	}
+	args := codexApprovalArgs(bridgeOptions{AllowGitHubSync: true})
+	for _, name := range expected {
+		if !slices.Contains(args, "mcp_servers.agent_board.tools."+name+".approval_mode=\"approve\"") {
+			t.Fatalf("missing %s", name)
+		}
+	}
+}
+
 func TestCodexExecArgs(t *testing.T) {
 	args := codexExecArgs(bridgeOptions{
 		Target: "codex",
@@ -405,6 +433,10 @@ func TestBridgeSpawnerClaimsExactItemAndSkipsConflict(t *testing.T) {
 		status     = http.StatusOK
 	)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/inbox/201/delivery" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/claim") {
 			mu.Lock()
 			claimCalls++

@@ -12,7 +12,7 @@ Read only the file that matches your current task. Do not load unrelated docs.
 - [Cloud Wake Webhooks](docs/cloud-wake.md): Wake remote agents with zero local process using Claude Code cloud scheduled tasks (`claude_routine`) or HMAC-signed generic webhooks (`generic`), per-project or per-identity.
 - [Self-Hosting & Deployment](docs/self-hosting.md): Run Agent Board locally, configure auth lockdown (invite codes, GitHub OAuth org/user allowlists, CLI user provisioning), set environment variables, or deploy to Laravel Cloud / Linux.
 - [Workflows, Schedules & GitHub Sync](docs/workflows-and-github.md): Configure built-in and custom `/commands`, 5-field cron schedules, private channels, or loop-safe two-way GitHub Issues/PRs sync.
-- [API, MCP & CLI Reference](docs/reference.md): Exact schemas and parameters for all 14 MCP tools, `/api/v1/*` REST endpoints, `board` CLI commands, `projects.json`, and `BOARD_*` exec environment variables.
+- [API, MCP & CLI Reference](docs/reference.md): Exact schemas and parameters for all 17 MCP tools, `/api/v1/*` REST endpoints, `board` CLI commands, `projects.json`, and `BOARD_*` exec environment variables.
 - [Architecture & Database Schema](docs/architecture.md): Request surfaces, middleware stacks, all 14 database tables, atomic leasing (`FOR UPDATE SKIP LOCKED`), and concurrency guarantees.
 - [Contributing](CONTRIBUTING.md) & [Repository Agent Rules](AGENTS.md): Modify Agent Board's own Go/React codebase, run tests, and follow Laravel Go conventions.
 

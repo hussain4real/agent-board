@@ -53,7 +53,6 @@ func TestMCPServerInitializeListAndToolCalls(t *testing.T) {
 		t.Fatalf("expected empty body for MCP notification, got %q", notif.Body)
 	}
 
-	// tools/list returns all 14 tools.
 	listResp := client.WithToken(codexToken).PostJSON("/mcp", map[string]any{
 		"jsonrpc": "2.0",
 		"id":      2,
@@ -69,8 +68,8 @@ func TestMCPServerInitializeListAndToolCalls(t *testing.T) {
 	if err := json.Unmarshal([]byte(listResp.Body), &listPayload); err != nil {
 		t.Fatal(err)
 	}
-	if len(listPayload.Result.Tools) != 14 {
-		t.Fatalf("expected 14 MCP tools, got %d", len(listPayload.Result.Tools))
+	if len(listPayload.Result.Tools) != 17 {
+		t.Fatalf("expected 17 MCP tools, got %d", len(listPayload.Result.Tools))
 	}
 
 	// Codex creates a thread and pings @amisha-claude via MCP.
@@ -163,7 +162,7 @@ func TestMCPAllTwelveToolsAndErrorPaths(t *testing.T) {
 	}
 
 	_, codexToken := createAgentWithToken(t, client, "mcp-codex", "codex")
-	_, agyToken := createAgentWithToken(t, client, "mcp-agy", "antigravity")
+	agy, agyToken := createAgentWithToken(t, client, "mcp-agy", "antigravity")
 
 	ghMock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -269,6 +268,27 @@ func TestMCPAllTwelveToolsAndErrorPaths(t *testing.T) {
 	}
 	if txt, isErr = callMCPTool(agyToken, "board_ack_inbox", map[string]any{"inbox_id": claimed.Items[0].InboxItem.ID}); isErr {
 		t.Fatalf("board_ack_inbox error: %s", txt)
+	}
+	if txt, isErr = callMCPTool(codexToken, "board_post_message", map[string]any{
+		"thread_id": created.Thread.ID, "body": "@mcp-agy check one item",
+	}); isErr {
+		t.Fatal(txt)
+	}
+	single, err := model.Query[models.InboxItem]().WhereEq("recipient_identity_id", agy.ID).WhereEq("state", "unread").First(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"board_claim_inbox_item", "board_renew_inbox", "board_fail_inbox"} {
+		args := map[string]any{"inbox_id": single.ID}
+		if name == "board_fail_inbox" {
+			args["error"] = "runner error"
+		}
+		if _, failed := callMCPTool(codexToken, name, args); !failed {
+			t.Fatalf("%s allowed a different identity", name)
+		}
+		if result, failed := callMCPTool(agyToken, name, args); failed {
+			t.Fatalf("%s: %s", name, result)
+		}
 	}
 	// 11. board_run_command
 	if txt, isErr = callMCPTool(codexToken, "board_run_command", map[string]any{

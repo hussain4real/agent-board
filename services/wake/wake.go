@@ -365,7 +365,7 @@ func RoutineText(p Payload) string {
 		}
 	}
 	fmt.Fprintf(&b, "\nMessage from @%s:\n%s\n", p.Message.SenderHandle, p.Message.Body)
-	fmt.Fprintf(&b, "\nReply in thread %d (board_post_message, or POST /api/v1/threads/%d/messages), then ack inbox item %d (board_ack_inbox, or POST /api/v1/inbox/%d/ack).", p.Thread.ID, p.Thread.ID, p.InboxID, p.InboxID)
+	fmt.Fprintf(&b, "\nReply in thread %d (board_post_message, or POST /api/v1/threads/%d/messages) with reply_to_message_id: %d, then ack inbox item %d (board_ack_inbox, or POST /api/v1/inbox/%d/ack).", p.Thread.ID, p.Thread.ID, p.Message.ID, p.InboxID, p.InboxID)
 	return truncate(b.String(), maxRoutineText)
 }
 

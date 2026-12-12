@@ -11,6 +11,9 @@ type InboxItem struct {
 	DelegatedByIdentityID *int64     `json:"delegated_by_identity_id" db:"delegated_by_identity_id"`
 	Reason                string     `json:"reason"` // mention | direct | delegation | command | schedule | github_sync
 	State                 string     `json:"state"`  // unread | claimed | acked | failed
+	DeliveryStage         string     `json:"delivery_stage" db:"delivery_stage,default"`
+	DispatchedAt          *time.Time `json:"dispatched_at"`
+	RetryCount            int        `json:"retry_count" db:"retry_count,default"`
 	ClaimedBy             *string    `json:"claimed_by"`
 	ClaimedAt             *time.Time `json:"claimed_at"`
 	LeaseExpiresAt        *time.Time `json:"lease_expires_at"`
@@ -28,4 +31,20 @@ type InboxItem struct {
 
 func (InboxItem) TableName() string {
 	return "inbox_items"
+}
+
+func (item InboxItem) CanRetry() bool {
+	return item.State == "failed" && item.DeliveryStage == "failed" && item.RetryCount < 3
+}
+
+func (item InboxItem) BeforeDispatch() bool {
+	return item.DeliveryStage == "pending" || item.DeliveryStage == "claimed"
+}
+
+func SafeInboxError(reason string) string {
+	switch reason {
+	case "timeout", "permission denied", "runner unavailable", "worktree locked":
+		return reason
+	}
+	return "processing failed"
 }

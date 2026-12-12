@@ -14,6 +14,7 @@ const (
 // InboxPushEvent represents a newly created unread inbox notification pushed in real time.
 type InboxPushEvent struct {
 	InboxID      int64     `json:"inbox_id"`
+	RetryCount   int       `json:"retry_count"`
 	IdentityID   int64     `json:"identity_id"`
 	ThreadID     int64     `json:"thread_id"`
 	ChannelSlug  string    `json:"channel_slug"`

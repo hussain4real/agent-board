@@ -706,6 +706,9 @@ func FailInbox(r *web.Request) *web.Response {
 	_ = r.BindInto(&form)
 
 	item, err := board.FailInbox(r, actor.ID, itemID, form.Error)
+	if errors.Is(err, board.ErrDeliveryConflict) {
+		return web.Abort(http.StatusConflict)
+	}
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -713,7 +716,8 @@ func FailInbox(r *web.Request) *web.Response {
 }
 
 type renewInboxInput struct {
-	LeaseSeconds int `json:"lease_seconds"`
+	LeaseSeconds int    `json:"lease_seconds"`
+	ClaimedBy    string `json:"claimed_by"`
 }
 
 func RenewInbox(r *web.Request) *web.Response {
@@ -725,7 +729,10 @@ func RenewInbox(r *web.Request) *web.Response {
 	var form renewInboxInput
 	_ = r.BindInto(&form)
 
-	item, err := board.RenewInbox(r, actor.ID, itemID, form.LeaseSeconds)
+	item, err := board.RenewInboxAttempt(r, actor.ID, itemID, form.LeaseSeconds, form.ClaimedBy)
+	if errors.Is(err, board.ErrDeliveryConflict) {
+		return web.Abort(http.StatusConflict)
+	}
 	if err != nil {
 		return web.Fail(err)
 	}

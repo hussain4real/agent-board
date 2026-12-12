@@ -541,7 +541,7 @@ func ClaimInboxForProjects(ctx context.Context, identityID int64, projectIDs []i
 			WhereGroup(func(q *db.Query) *db.Query {
 				return q.WhereEq("state", "unread").
 					OrWhereGroup(func(q2 *db.Query) *db.Query {
-						return q2.WhereEq("state", "claimed").Where("lease_expires_at", "<", now)
+						return q2.WhereEq("state", "claimed").WhereIn("delivery_stage", []string{"pending", "claimed"}).Where("lease_expires_at", "<", now)
 					})
 			})
 		if len(projectIDs) > 0 {
@@ -562,6 +562,7 @@ func ClaimInboxForProjects(ctx context.Context, identityID int64, projectIDs []i
 			item := rows[i]
 			if err := model.Update(tx, &item, db.Values{
 				"state":            "claimed",
+				"delivery_stage":   "claimed",
 				"claimed_by":       claimedBy,
 				"claimed_at":       now,
 				"lease_expires_at": expiresAt,
@@ -569,6 +570,7 @@ func ClaimInboxForProjects(ctx context.Context, identityID int64, projectIDs []i
 				return err
 			}
 			item.State = "claimed"
+			item.DeliveryStage = "claimed"
 			item.ClaimedBy = &claimedBy
 			item.ClaimedAt = &now
 			item.LeaseExpiresAt = &expiresAt
@@ -605,25 +607,21 @@ func ClaimInboxItem(ctx context.Context, identityID, itemID int64, leaseSeconds 
 
 	var claimed models.InboxItem
 	err := db.Transaction(ctx, func(tx context.Context) error {
-		var rows []models.InboxItem
-		if err := db.Table("inbox_items").
-			WhereEq("id", itemID).
-			WhereEq("recipient_identity_id", identityID).
-			LockForUpdate().
-			GetInto(tx, &rows); err != nil {
+		item, err := lockedInbox(tx, identityID, itemID)
+		if err != nil {
 			return err
 		}
-		if len(rows) == 0 {
-			return &db.NotFoundError{Table: "inbox_items"}
+		if err := checkInboxAccess(tx, item); err != nil {
+			return err
 		}
-		item := rows[0]
 		claimable := item.State == "unread" ||
-			(item.State == "claimed" && item.LeaseExpiresAt != nil && !item.LeaseExpiresAt.After(now))
+			(item.State == "claimed" && item.BeforeDispatch() && item.LeaseExpiresAt != nil && !item.LeaseExpiresAt.After(now))
 		if !claimable {
 			return ErrInboxAlreadyClaimed
 		}
 		if err := model.Update(tx, &item, db.Values{
 			"state":            "claimed",
+			"delivery_stage":   "claimed",
 			"claimed_by":       claimedBy,
 			"claimed_at":       now,
 			"lease_expires_at": expiresAt,
@@ -631,12 +629,13 @@ func ClaimInboxItem(ctx context.Context, identityID, itemID int64, leaseSeconds 
 			return err
 		}
 		item.State = "claimed"
+		item.DeliveryStage = "claimed"
 		item.ClaimedBy = &claimedBy
 		item.ClaimedAt = &now
 		item.LeaseExpiresAt = &expiresAt
 		claimed = item
 
-		_, err := db.Table("identities").WhereEq("id", identityID).Update(tx, db.Values{
+		_, err = db.Table("identities").WhereEq("id", identityID).Update(tx, db.Values{
 			"status":       "online",
 			"last_seen_at": now,
 		})
@@ -660,19 +659,12 @@ func AckInbox(ctx context.Context, identityID, itemID int64) (models.InboxItem, 
 	now := date.Now(ctx).UTC()
 	var item models.InboxItem
 	err := db.Transaction(ctx, func(tx context.Context) error {
-		var rows []models.InboxItem
-		if err := db.Table("inbox_items").
-			WhereEq("id", itemID).
-			WhereEq("recipient_identity_id", identityID).
-			LockForUpdate().
-			GetInto(tx, &rows); err != nil {
+		var err error
+		item, err = lockedInbox(tx, identityID, itemID)
+		if err != nil {
 			return err
 		}
-		if len(rows) == 0 {
-			return &db.NotFoundError{Table: "inbox_items"}
-		}
-		item = rows[0]
-		if item.State == "claimed" && item.LeaseExpiresAt != nil && !item.LeaseExpiresAt.After(now) {
+		if item.State == "claimed" && item.BeforeDispatch() && item.LeaseExpiresAt != nil && !item.LeaseExpiresAt.After(now) {
 			return errors.New("inbox lease has expired")
 		}
 		if err := model.Update(tx, &item, db.Values{
@@ -782,34 +774,33 @@ func AckAllUnreadForIdentity(ctx context.Context, identityID int64, visibleChann
 
 func FailInbox(ctx context.Context, identityID, itemID int64, reason string) (models.InboxItem, error) {
 	now := date.Now(ctx).UTC()
-	errMsg := strings.TrimSpace(reason)
-	if errMsg == "" {
-		errMsg = "processing failed"
-	}
+	errMsg := models.SafeInboxError(strings.TrimSpace(reason))
 	var item models.InboxItem
 	err := db.Transaction(ctx, func(tx context.Context) error {
-		var rows []models.InboxItem
-		if err := db.Table("inbox_items").
-			WhereEq("id", itemID).
-			WhereEq("recipient_identity_id", identityID).
-			LockForUpdate().
-			GetInto(tx, &rows); err != nil {
+		var err error
+		item, err = lockedInbox(tx, identityID, itemID)
+		if err != nil {
 			return err
 		}
-		if len(rows) == 0 {
-			return &db.NotFoundError{Table: "inbox_items"}
+		if item.State == "acked" || item.State == "failed" {
+			return ErrDeliveryConflict
 		}
-		item = rows[0]
-		if item.State == "claimed" && item.LeaseExpiresAt != nil && !item.LeaseExpiresAt.After(now) {
+		if item.State == "claimed" && item.BeforeDispatch() && item.LeaseExpiresAt != nil && !item.LeaseExpiresAt.After(now) {
 			return errors.New("inbox lease has expired")
 		}
+		stage := item.DeliveryStage
+		if item.BeforeDispatch() {
+			stage = "uncertain"
+		}
 		if err := model.Update(tx, &item, db.Values{
-			"state":      "failed",
-			"last_error": errMsg,
+			"state":          "failed",
+			"delivery_stage": stage,
+			"last_error":     errMsg,
 		}); err != nil {
 			return err
 		}
 		item.State = "failed"
+		item.DeliveryStage = stage
 		item.LastError = &errMsg
 		return nil
 	})
@@ -820,6 +811,10 @@ func FailInbox(ctx context.Context, identityID, itemID int64, reason string) (mo
 }
 
 func RenewInbox(ctx context.Context, identityID, itemID int64, leaseSeconds int) (models.InboxItem, error) {
+	return RenewInboxAttempt(ctx, identityID, itemID, leaseSeconds, "")
+}
+
+func RenewInboxAttempt(ctx context.Context, identityID, itemID int64, leaseSeconds int, worker string) (models.InboxItem, error) {
 	if leaseSeconds <= 0 {
 		leaseSeconds = 300
 	}
@@ -831,18 +826,14 @@ func RenewInbox(ctx context.Context, identityID, itemID int64, leaseSeconds int)
 
 	var item models.InboxItem
 	err := db.Transaction(ctx, func(tx context.Context) error {
-		var rows []models.InboxItem
-		if err := db.Table("inbox_items").
-			WhereEq("id", itemID).
-			WhereEq("recipient_identity_id", identityID).
-			LockForUpdate().
-			GetInto(tx, &rows); err != nil {
+		var err error
+		item, err = lockedInbox(tx, identityID, itemID)
+		if err != nil {
 			return err
 		}
-		if len(rows) == 0 {
-			return &db.NotFoundError{Table: "inbox_items"}
+		if worker != "" && (item.State != "claimed" || item.ClaimedBy == nil || *item.ClaimedBy != worker) {
+			return ErrDeliveryConflict
 		}
-		item = rows[0]
 		if item.State != "claimed" {
 			return fmt.Errorf("cannot renew inbox item in state %q", item.State)
 		}
@@ -940,6 +931,7 @@ func BuildPushEventForInboxItem(ctx context.Context, item *models.InboxItem) (in
 	}
 	return inboxhub.InboxPushEvent{
 		InboxID:      entry.InboxItem.ID,
+		RetryCount:   entry.InboxItem.RetryCount,
 		IdentityID:   entry.InboxItem.RecipientIdentityID,
 		ThreadID:     entry.Thread.ID,
 		ChannelSlug:  channelSlug,
@@ -970,7 +962,9 @@ func ListUnreadPushEventsAfterForProjects(ctx context.Context, actor *models.Ide
 		WhereEq("recipient_identity_id", actor.ID).
 		WhereEq("state", "unread")
 	if afterID > 0 {
-		q = q.Where("id", ">", afterID)
+		q = q.WhereGroup(func(query *model.Builder[models.InboxItem]) *model.Builder[models.InboxItem] {
+			return query.Where("id", ">", afterID).OrWhere("retry_count", ">", 0)
+		})
 	}
 	if len(projectIDs) > 0 {
 		q = q.WhereIn("project_id", projectIDs)
@@ -1018,6 +1012,7 @@ func ListUnreadPushEventsAfterForProjects(ctx context.Context, actor *models.Ide
 		}
 		out = append(out, inboxhub.InboxPushEvent{
 			InboxID:      entry.InboxItem.ID,
+			RetryCount:   entry.InboxItem.RetryCount,
 			IdentityID:   entry.InboxItem.RecipientIdentityID,
 			ThreadID:     entry.Thread.ID,
 			ChannelSlug:  ch.Slug,

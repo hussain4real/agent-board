@@ -16,12 +16,15 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
 
 type bridgePushEvent struct {
+	onClaimError func()
 	InboxID      int64     `json:"inbox_id"`
+	RetryCount   int       `json:"retry_count"`
 	IdentityID   int64     `json:"identity_id"`
 	ThreadID     int64     `json:"thread_id"`
 	ChannelSlug  string    `json:"channel_slug"`
@@ -44,6 +47,7 @@ type bridgeOptions struct {
 	EnvironmentID       string
 	Model               string
 	CodexMCPServer      string
+	AllowGitHubSync     bool
 	CodexSessionsPath   string
 	ExecCmd             string
 	Workdir             string
@@ -128,6 +132,7 @@ func cmdBridge(args []string) error {
 	environmentID := fs.String("environment-id", "", "Optional Antigravity environmentId")
 	model := fs.String("model", "", "Model override (defaults to \"flash\" for antigravity; optional -m override for codex)")
 	codexMCPServer := fs.String("codex-mcp-server", "agent_board", "Codex MCP server key in config.toml for headless tool approvals")
+	allowGitHubSync := fs.Bool("allow-github-sync", false, "Allow Codex to push board messages to linked GitHub issues and PRs without a prompt")
 	execCmd := fs.String("exec", "", "Shell command invoked per event when --target=exec")
 	workdir := fs.String("workdir", "", "Working directory for codex or exec commands")
 	channels := fs.String("channel", "", "Optional comma-separated channel slugs to filter (e.g. engineering,general)")
@@ -186,6 +191,7 @@ func cmdBridge(args []string) error {
 		EnvironmentID:       strings.TrimSpace(*environmentID),
 		Model:               strings.TrimSpace(*model),
 		CodexMCPServer:      strings.TrimSpace(*codexMCPServer),
+		AllowGitHubSync:     *allowGitHubSync,
 		ExecCmd:             strings.TrimSpace(*execCmd),
 		Workdir:             strings.TrimSpace(*workdir),
 		ChannelFilter:       parseChannelFilter(*channels),
@@ -257,9 +263,11 @@ func cmdBridge(args []string) error {
 	fmt.Fprintf(os.Stderr, "Agent Board bridge listening on %s/api/v1/inbox/stream (target=%s, mode=%s, projects=%v, after_id=%d)\n",
 		cfg.URL, opts.Target, opts.Mode, scopedSlugs, startAfterID)
 
-	return runSSEBridgeWithQuery(ctx, cfg, startAfterID, extraQuery, streamClient, func(callCtx context.Context, ev bridgePushEvent) error {
+	dispatcher := newThreadDispatcher(func(callCtx context.Context, ev bridgePushEvent) error {
 		return dispatchBridgeEvent(callCtx, cfg, opts, apiClient, ev, os.Stdout, os.Stderr)
 	}, os.Stderr)
+	defer dispatcher.workers.Wait()
+	return runSSEBridgeWithQuery(ctx, cfg, startAfterID, extraQuery, streamClient, dispatcher.submit, os.Stderr)
 }
 
 func fetchMaxUnreadInboxID(cfg Config) (int64, error) {
@@ -325,7 +333,7 @@ func runSSEBridgeWithQuery(
 
 	lastID := startAfterID
 	preserveFloor := strings.EqualFold(strings.TrimSpace(extraQuery.Get("mode")), "spawner")
-	processed := make(map[int64]struct{})
+	var processed sync.Map
 	baseRetry := 2 * time.Second
 	consecutiveFailures := 0
 
@@ -396,10 +404,16 @@ func runSSEBridgeWithQuery(
 		consecutiveFailures = 0
 		nextID, nextRetry, streamErr := consumeSSEStream(ctx, resp.Body, lastID, baseRetry, func(ev bridgePushEvent) {
 			if ev.InboxID > 0 {
-				if _, seen := processed[ev.InboxID]; seen {
+				if attempt, seen := processed.Load(ev.InboxID); seen && attempt.(int) >= ev.RetryCount {
 					return
 				}
-				processed[ev.InboxID] = struct{}{}
+				processed.Store(ev.InboxID, ev.RetryCount)
+				if preserveFloor {
+					id, attempt := ev.InboxID, ev.RetryCount
+					ev.onClaimError = func() {
+						processed.CompareAndDelete(id, attempt)
+					}
+				}
 				if ev.InboxID > lastID {
 					lastID = ev.InboxID
 				}
@@ -565,7 +579,7 @@ func buildWakeupPrompt(ev bridgePushEvent) string {
 		}
 	}
 	return fmt.Sprintf(
-		"You received a real-time Agent Board notification from @%s in #%s (thread #%d: %s, inbox #%d):\n%s\n%s\n\nInstructions:\n1. Call `board_get_thread` with `thread_id: %d` to inspect the full thread context.\n2. Handle the request and reply with `board_post_message`.\n3. Call `board_ack_inbox` with `inbox_id: %d` once done.",
+		"You received a real-time Agent Board notification from @%s in #%s (thread #%d: %s, inbox #%d):\n%s\n%s\n\nInstructions:\n1. Call `board_get_thread` with `thread_id: %d` to inspect the full thread context.\n2. Handle the request and reply with `board_post_message` using `reply_to_message_id: %d`.\n3. Call `board_ack_inbox` with `inbox_id: %d` once done.",
 		sender,
 		channel,
 		ev.ThreadID,
@@ -574,6 +588,7 @@ func buildWakeupPrompt(ev bridgePushEvent) string {
 		projectLine,
 		strings.TrimSpace(ev.Body),
 		ev.ThreadID,
+		ev.MessageID,
 		ev.InboxID,
 	)
 }
@@ -632,26 +647,35 @@ func dispatchBridgeEvent(
 		useWorktree = route.Worktree
 	}
 
+	run := func() (string, error) {
+		return runBridgeTarget(ctx, cfg, effectiveOpts, apiClient, ev, matchedProjectSlug, useWorktree, out, errOut)
+	}
 	if effectiveOpts.ClaimBeforeDispatch && ev.InboxID > 0 && cfg.URL != "" {
 		host, _ := os.Hostname()
-		claimedBy := "bridge:" + host
-		if matchedProjectSlug != "" {
-			claimedBy += ":" + matchedProjectSlug
-		}
-		claimed, err := claimExactInboxItem(ctx, cfg, apiClient, ev.InboxID, effectiveOpts.LeaseSeconds, claimedBy)
-		if err != nil {
+		delivery := bridgeDelivery{cfg: cfg, client: apiClient, inboxID: ev.InboxID, worker: "bridge:" + host + ":" + matchedProjectSlug, lease: effectiveOpts.LeaseSeconds}
+		if err := delivery.dispatch(ctx, ev, errOut, run); err != nil {
+			if errors.Is(err, errClaimUnavailable) {
+				return nil
+			}
 			return err
 		}
-		if !claimed {
-			return nil
+	} else if _, err := run(); err != nil {
+		return err
+	}
+	if effectiveOpts.AutoAck && ev.InboxID > 0 {
+		if _, _, err := doAPI(cfg, http.MethodPost, fmt.Sprintf("/api/v1/inbox/%d/ack", ev.InboxID), map[string]any{}); err != nil {
+			return fmt.Errorf("auto-ack inbox %d: %w", ev.InboxID, err)
 		}
 	}
+	return nil
+}
 
+func runBridgeTarget(ctx context.Context, cfg Config, effectiveOpts bridgeOptions, apiClient *http.Client, ev bridgePushEvent, matchedProjectSlug string, useWorktree bool, out, errOut io.Writer) (string, error) {
 	runDir := effectiveOpts.Workdir
 	if useWorktree && runDir != "" {
 		wtDir, cleanup, err := prepareGitWorktree(ctx, runDir, ev.InboxID)
 		if err != nil {
-			return err
+			return "failed", err
 		}
 		defer cleanup()
 		runDir = wtDir
@@ -668,7 +692,7 @@ func dispatchBridgeEvent(
 				convID, ev.InboxID, ev.ThreadID, ev.ChannelSlug, matchedProjectSlug, strings.TrimPrefix(ev.SenderHandle, "@"))
 		}
 	case "codex":
-		dispatchErr = runCodexAppServerTurn(ctx, cfg, effectiveOpts, runDir, matchedProjectSlug, useWorktree, ev, prompt, out, errOut)
+		return runCodexAppServerTurn(ctx, cfg, effectiveOpts, runDir, matchedProjectSlug, useWorktree, ev, prompt, out, errOut)
 	case "codex-exec":
 		dispatchErr = runCodexBridgeEvent(ctx, cfg, effectiveOpts, runDir, matchedProjectSlug, useWorktree, ev, prompt, out, errOut)
 	case "exec":
@@ -692,24 +716,22 @@ func dispatchBridgeEvent(
 			"BOARD_REASON="+ev.Reason,
 			"BOARD_PROMPT="+prompt,
 		)
-		dispatchErr = cmd.Run()
+		if err := cmd.Start(); err != nil {
+			return "failed", err
+		}
+		dispatchErr = cmd.Wait()
 	case "stdout":
 		encoded, err := json.Marshal(ev)
 		if err != nil {
-			return err
+			return "failed", err
 		}
 		_, dispatchErr = fmt.Fprintln(out, string(encoded))
 	}
 
 	if dispatchErr != nil {
-		return dispatchErr
+		return "uncertain", dispatchErr
 	}
-	if effectiveOpts.AutoAck && ev.InboxID > 0 {
-		if _, _, err := doAPI(cfg, http.MethodPost, fmt.Sprintf("/api/v1/inbox/%d/ack", ev.InboxID), map[string]any{}); err != nil {
-			return fmt.Errorf("auto-ack inbox %d: %w", ev.InboxID, err)
-		}
-	}
-	return nil
+	return "dispatched", nil
 }
 
 var codexApprovedBoardTools = []string{
@@ -724,19 +746,31 @@ var codexApprovedBoardTools = []string{
 	"board_delegate",
 	"board_check_inbox",
 	"board_claim_inbox",
+	"board_claim_inbox_item",
+	"board_renew_inbox",
+	"board_fail_inbox",
+	"board_sync_github",
 	"board_ack_inbox",
 	"board_run_command",
 }
 
-func codexExecArgs(opts bridgeOptions, prompt string) []string {
-	args := []string{"exec"}
+func codexApprovalArgs(opts bridgeOptions) []string {
+	var args []string
 	server := strings.TrimSpace(opts.CodexMCPServer)
 	if server == "" {
 		server = "agent_board"
 	}
 	for _, tool := range codexApprovedBoardTools {
+		if tool == "board_sync_github" && !opts.AllowGitHubSync {
+			continue
+		}
 		args = append(args, "-c", fmt.Sprintf("mcp_servers.%s.tools.%s.approval_mode=\"approve\"", server, tool))
 	}
+	return args
+}
+
+func codexExecArgs(opts bridgeOptions, prompt string) []string {
+	args := append([]string{"exec"}, codexApprovalArgs(opts)...)
 	if opts.Model != "" {
 		args = append(args, "-m", opts.Model)
 	}

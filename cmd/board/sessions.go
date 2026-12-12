@@ -357,13 +357,7 @@ func isCodexSessionMissingError(output string) bool {
 
 func codexResumeArgs(opts bridgeOptions, sessionID, prompt string) []string {
 	args := []string{"exec", "resume"}
-	server := strings.TrimSpace(opts.CodexMCPServer)
-	if server == "" {
-		server = "agent_board"
-	}
-	for _, tool := range codexApprovedBoardTools {
-		args = append(args, "-c", fmt.Sprintf("mcp_servers.%s.tools.%s.approval_mode=\"approve\"", server, tool))
-	}
+	args = append(args, codexApprovalArgs(opts)...)
 	if opts.Model != "" {
 		args = append(args, "-m", opts.Model)
 	}
