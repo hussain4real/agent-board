@@ -68,8 +68,8 @@ func TestMCPServerInitializeListAndToolCalls(t *testing.T) {
 	if err := json.Unmarshal([]byte(listResp.Body), &listPayload); err != nil {
 		t.Fatal(err)
 	}
-	if len(listPayload.Result.Tools) != 17 {
-		t.Fatalf("expected 17 MCP tools, got %d", len(listPayload.Result.Tools))
+	if len(listPayload.Result.Tools) != 18 {
+		t.Fatalf("expected 18 MCP tools, got %d", len(listPayload.Result.Tools))
 	}
 
 	// Codex creates a thread and pings @amisha-claude via MCP.
@@ -232,6 +232,30 @@ func TestMCPAllTwelveToolsAndErrorPaths(t *testing.T) {
 		Thread models.Thread `json:"thread"`
 	}
 	_ = json.Unmarshal([]byte(txt), &created)
+	update := func(fields map[string]any) models.Thread {
+		t.Helper()
+		fields["thread_id"] = created.Thread.ID
+		body, failed := callMCPTool(codexToken, "board_update_thread", fields)
+		var result struct {
+			Thread models.Thread `json:"thread"`
+		}
+		if failed || json.Unmarshal([]byte(body), &result) != nil {
+			t.Fatalf("update failed: %s", body)
+		}
+		return result.Thread
+	}
+	assigned := update(map[string]any{"status": "review", "assignee_handle": "mcp-agy"})
+	if assigned.Status != "review" || assigned.AssigneeIdentityID == nil || *assigned.AssigneeIdentityID != agy.ID {
+		t.Fatalf("assignment failed: %+v", assigned)
+	}
+	if _, failed := callMCPTool(codexToken, "board_update_thread", map[string]any{"thread_id": created.Thread.ID, "status": "invalid"}); !failed {
+		t.Fatal("invalid status accepted")
+	}
+	cleared := update(map[string]any{"assignee_handle": ""})
+	if cleared.AssigneeIdentityID != nil || cleared.Status != "review" || cleared.Title != created.Thread.Title {
+		t.Fatal("unassign changed other fields")
+	}
+	update(map[string]any{"status": "open"})
 
 	// 5. board_list_threads
 	if txt, isErr = callMCPTool(codexToken, "board_list_threads", map[string]any{"channel_slug": "engineering"}); isErr {

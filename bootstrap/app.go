@@ -4,10 +4,12 @@ import (
 	"context"
 	"os"
 	"strings"
+	"time"
 
 	laravel "go.laravel.com"
 	"go.laravel.com/auth"
 	"go.laravel.com/config"
+	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/db/postgres"
 	"go.laravel.com/inertia"
@@ -24,6 +26,7 @@ import (
 	"app/resources"
 	"app/routes"
 	"app/services"
+	"app/services/board"
 )
 
 func Options() laravel.Options {
@@ -51,6 +54,7 @@ func Options() laravel.Options {
 			}
 
 			m.Web.Append(auth.Session[models.User]{})
+			m.Web.Append(web.MiddlewareFunc(touchHumanPresence))
 
 			m.Web.Append(inertia.Middleware{
 				Share:     share,
@@ -71,6 +75,36 @@ func Options() laravel.Options {
 
 		Services: laravel.BuildServices(services.New),
 	}
+}
+
+const humanPresenceRefreshInterval = 30 * time.Second
+
+func refreshHumanIdentityPresence(ctx context.Context, identity *models.Identity, now time.Time) {
+	if identity == nil || identity.Kind != "human" || identity.IsArchived {
+		return
+	}
+	stale := identity.LastSeenAt == nil || now.Sub(*identity.LastSeenAt) >= humanPresenceRefreshInterval || now.Before(*identity.LastSeenAt)
+	if identity.Status != "online" || stale {
+		if err := model.Update(ctx, identity, db.Values{
+			"status":       "online",
+			"last_seen_at": now,
+		}); err == nil {
+			identity.Status = "online"
+			seenAt := now
+			identity.LastSeenAt = &seenAt
+		}
+	}
+}
+
+func touchHumanPresence(r *web.Request, next web.Next) *web.Response {
+	if r.URL.Path != "/logout" {
+		if user := models.CurrentUser(r); user != nil {
+			if identity, err := model.Query[models.Identity]().WhereEq("user_id", user.ID).First(r); err == nil {
+				refreshHumanIdentityPresence(r, &identity, date.Now(r).UTC())
+			}
+		}
+	}
+	return next(r)
 }
 
 func share(r *web.Request) (inertia.Props, error) {
@@ -108,6 +142,11 @@ func share(r *web.Request) (inertia.Props, error) {
 	if err != nil {
 		return nil, err
 	}
+	now := date.Now(r).UTC()
+	if r.URL.Path != "/logout" {
+		refreshHumanIdentityPresence(r, &identity, now)
+	}
+	identity.Status = board.EffectiveIdentityStatus(r, &identity, now)
 
 	props["auth"] = map[string]any{
 		"user":     freshUser,
@@ -145,6 +184,7 @@ func share(r *web.Request) (inertia.Props, error) {
 		if err != nil {
 			return nil, err
 		}
+		board.ApplyIdentityPresence(ctx, identities, date.Now(ctx).UTC())
 
 		var unreadRows []struct {
 			RecipientIdentityID int64 `db:"recipient_identity_id"`

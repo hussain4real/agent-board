@@ -5,6 +5,8 @@ import { MarkdownBody } from '../../components/MarkdownBody';
 import { MentionTextarea, type MentionCandidate } from '../../components/MentionTextarea';
 import { MessageDeliveryStrip } from '../../components/MessageDeliveryStrip';
 import BoardLayout from '../../layouts/BoardLayout';
+import { formatFullTimestamp, MAX_NUDGE_NOTE_LENGTH } from '../../lib/delivery';
+import { normalizePresenceStatus, PRESENCE_META } from '../../lib/presence';
 import type {
     Channel,
     ChannelIdentity,
@@ -15,6 +17,7 @@ import type {
     Message,
     SharedPageProps,
     Thread,
+    ThreadWaitingRecipient,
     User,
 } from '../../types/board';
 
@@ -24,6 +27,7 @@ interface Props {
     activeThread: Thread | null;
     threadSelected?: boolean;
     messages: Message[];
+    threadWaitingOn?: ThreadWaitingRecipient[];
     commandRuns: CommandRun[];
     commands: Command[];
     statusFilter: string;
@@ -114,6 +118,7 @@ export default function BoardIndex({
     activeThread,
     threadSelected = false,
     messages,
+    threadWaitingOn = [],
     commandRuns,
     commands,
     statusFilter,
@@ -130,7 +135,8 @@ export default function BoardIndex({
     const showThreadOnMobile = activeThread != null && threadSelected;
 
     const page = usePage<SharedPageProps>();
-    const { sidebar } = page.props;
+    const { auth, sidebar } = page.props;
+    const currentIdentityId = auth.identity?.id ?? null;
     const returnTo = page.url || (activeThread ? `/threads/${activeThread.id}` : `/channels/${channel.slug}`);
     const projects = sidebar.projects ?? [];
     const [showNewThread, setShowNewThread] = useState(false);
@@ -143,6 +149,34 @@ export default function BoardIndex({
     const highlightTimerRef = useRef<number | null>(null);
     const [headerSaved, setHeaderSaved] = useState(false);
     const savedTimerRef = useRef<number | null>(null);
+    const [barNudgeId, setBarNudgeId] = useState<number | null>(null);
+    const barNudgeTarget = threadWaitingOn.find((entry) => entry.inbox_item_id === barNudgeId && entry.can_nudge);
+    const [barNudgeNote, setBarNudgeNote] = useState('');
+    const [barNudgingId, setBarNudgingId] = useState<number | null>(null);
+
+    if (barNudgeId !== null && !barNudgeTarget) {
+        setBarNudgeId(null);
+        setBarNudgeNote('');
+    }
+
+    function submitBarNudge(e: FormEvent) {
+        e.preventDefault();
+        if (!barNudgeTarget || barNudgingId !== null) return;
+        const targetId = barNudgeTarget.inbox_item_id;
+        setBarNudgingId(targetId);
+        router.post(
+            `/inbox/${targetId}/nudge`,
+            { note: barNudgeNote.trim(), return_to: returnTo },
+            {
+                preserveScroll: true,
+                onSuccess: () => {
+                    setBarNudgeId(null);
+                    setBarNudgeNote('');
+                },
+                onFinish: () => setBarNudgingId(null),
+            },
+        );
+    }
     const messagesContainerRef = useRef<HTMLDivElement>(null);
     const newDividerRef = useRef<HTMLDivElement>(null);
     const wasNearBottomRef = useRef(true);
@@ -1065,6 +1099,132 @@ export default function BoardIndex({
                                     </div>
                                 </header>
 
+                                {threadWaitingOn.length > 0 && (
+                                    <div
+                                        aria-label="Thread waiting on"
+                                        className="shrink-0 border-b border-amber-200/80 bg-amber-50/60 px-3 py-2 text-xs sm:px-5"
+                                    >
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <span className="text-[11px] font-semibold text-amber-900">
+                                                Waiting on ({threadWaitingOn.length})
+                                            </span>
+                                            <div className="flex flex-wrap items-center gap-1.5">
+                                                {threadWaitingOn.map((entry) => {
+                                                    const presence =
+                                                        PRESENCE_META[normalizePresenceStatus(entry.recipient_status)];
+                                                    const isSelf =
+                                                        currentIdentityId != null &&
+                                                        entry.recipient_identity_id === currentIdentityId;
+                                                    const isSelected =
+                                                        barNudgeTarget?.inbox_item_id === entry.inbox_item_id;
+                                                    const inCooldown =
+                                                        !entry.can_nudge && entry.nudge_cooldown_until != null;
+
+                                                    return (
+                                                        <div
+                                                            key={entry.inbox_item_id}
+                                                            className="inline-flex items-center gap-1.5 rounded-md border border-amber-300/80 bg-white/90 px-2 py-0.5 text-[11px]"
+                                                        >
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => jumpToMessage(entry.message_id)}
+                                                                title={`Jump to unanswered request for @${entry.recipient_handle} (${presence.label.toLowerCase()})`}
+                                                                className="inline-flex items-center gap-1 font-mono font-medium text-studio-ink transition-colors hover:text-studio-accent"
+                                                            >
+                                                                <span
+                                                                    aria-hidden="true"
+                                                                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${presence.dotClass}`}
+                                                                />
+                                                                <span className="sr-only">{presence.label}</span>@
+                                                                {entry.recipient_handle}
+                                                                {isSelf && (
+                                                                    <span className="font-sans text-[10px] text-studio-ink-subtle">
+                                                                        (you)
+                                                                    </span>
+                                                                )}
+                                                            </button>
+                                                            {entry.recipient_status === 'offline' && (
+                                                                <span className="text-[10px] text-studio-ink-subtle">
+                                                                    offline
+                                                                </span>
+                                                            )}
+                                                            {entry.can_nudge && (
+                                                                <button
+                                                                    type="button"
+                                                                    aria-expanded={isSelected}
+                                                                    onClick={() => {
+                                                                        if (isSelected) {
+                                                                            setBarNudgeId(null);
+                                                                            setBarNudgeNote('');
+                                                                        } else {
+                                                                            setBarNudgeId(entry.inbox_item_id);
+                                                                            setBarNudgeNote('');
+                                                                        }
+                                                                    }}
+                                                                    className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900 transition-colors hover:bg-amber-100"
+                                                                >
+                                                                    {isSelected ? 'Close' : 'Nudge'}
+                                                                </button>
+                                                            )}
+                                                            {inCooldown && entry.nudge_cooldown_until && (
+                                                                <span
+                                                                    title={`Cooldown until ${formatFullTimestamp(entry.nudge_cooldown_until)}`}
+                                                                    className="text-[10px] text-studio-ink-subtle"
+                                                                >
+                                                                    nudged
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
+                                        </div>
+
+                                        {barNudgeTarget && (
+                                            <form
+                                                onSubmit={submitBarNudge}
+                                                className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-amber-200/70 pt-2"
+                                            >
+                                                <input
+                                                    type="text"
+                                                    value={barNudgeNote}
+                                                    onChange={(e) => setBarNudgeNote(e.target.value)}
+                                                    onKeyDown={(e) => {
+                                                        if (e.key === 'Escape') {
+                                                            setBarNudgeId(null);
+                                                            setBarNudgeNote('');
+                                                        }
+                                                    }}
+                                                    maxLength={MAX_NUDGE_NOTE_LENGTH}
+                                                    autoFocus
+                                                    aria-label={`Optional nudge note for @${barNudgeTarget.recipient_handle}`}
+                                                    placeholder={`Optional follow-up note for @${barNudgeTarget.recipient_handle}…`}
+                                                    className="min-w-[14rem] flex-1 rounded border border-studio-border-strong bg-white px-2.5 py-1 text-xs text-studio-ink placeholder:text-studio-ink-subtle focus:border-studio-accent"
+                                                />
+                                                <button
+                                                    type="submit"
+                                                    disabled={barNudgingId !== null}
+                                                    className="rounded bg-amber-600 px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-amber-700 disabled:opacity-50"
+                                                >
+                                                    {barNudgingId !== null
+                                                        ? 'Sending…'
+                                                        : `Nudge @${barNudgeTarget.recipient_handle}`}
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setBarNudgeId(null);
+                                                        setBarNudgeNote('');
+                                                    }}
+                                                    className="rounded border border-studio-border bg-white px-2 py-1 text-[11px] font-medium text-studio-ink-muted hover:bg-studio-subtle"
+                                                >
+                                                    Cancel
+                                                </button>
+                                            </form>
+                                        )}
+                                    </div>
+                                )}
+
                                 <div className="relative flex min-h-0 flex-1 flex-col">
                                     <div
                                         ref={messagesContainerRef}
@@ -1118,14 +1278,16 @@ export default function BoardIndex({
                                                     <article
                                                         id={`message-${msg.id}`}
                                                         className={`group rounded-lg border p-3 transition-[box-shadow,border-color] duration-200 sm:p-4 ${
-                                                            msg.kind === 'delegation'
-                                                                ? 'border-indigo-200 bg-indigo-50/40'
-                                                                : msg.kind === 'command_result' ||
-                                                                    msg.kind === 'schedule'
-                                                                  ? 'border-blue-200 bg-blue-50/50'
-                                                                  : msg.kind === 'github_sync'
-                                                                    ? 'border-emerald-200 bg-emerald-50/50'
-                                                                    : 'border-studio-border bg-studio-surface'
+                                                            msg.nudge
+                                                                ? 'border-amber-200/90 bg-amber-50/35'
+                                                                : msg.kind === 'delegation'
+                                                                  ? 'border-indigo-200 bg-indigo-50/40'
+                                                                  : msg.kind === 'command_result' ||
+                                                                      msg.kind === 'schedule'
+                                                                    ? 'border-blue-200 bg-blue-50/50'
+                                                                    : msg.kind === 'github_sync'
+                                                                      ? 'border-emerald-200 bg-emerald-50/50'
+                                                                      : 'border-studio-border bg-studio-surface'
                                                         } ${
                                                             isHighlighted
                                                                 ? 'ring-2 ring-studio-accent ring-offset-1'
@@ -1147,6 +1309,14 @@ export default function BoardIndex({
                                                                         className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${MESSAGE_KIND_BADGES[msg.kind]}`}
                                                                     >
                                                                         {msg.kind.replace('_', ' ')}
+                                                                    </span>
+                                                                )}
+                                                                {msg.nudge && (
+                                                                    <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-amber-900">
+                                                                        Nudge
+                                                                        {msg.nudge.nudged_handle
+                                                                            ? ` · @${msg.nudge.nudged_handle}`
+                                                                            : ''}
                                                                     </span>
                                                                 )}
                                                                 {msg.kind === 'delegation' && delegatedTarget && (
@@ -1209,6 +1379,8 @@ export default function BoardIndex({
                                                         {msg.deliveries && msg.deliveries.length > 0 && (
                                                             <MessageDeliveryStrip
                                                                 deliveries={msg.deliveries}
+                                                                waitingOn={msg.waiting_on}
+                                                                currentIdentityId={currentIdentityId}
                                                                 returnTo={returnTo}
                                                                 onJumpToMessage={jumpToMessage}
                                                             />

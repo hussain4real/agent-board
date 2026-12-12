@@ -11,6 +11,7 @@ import (
 	"app/handlers/api"
 	"app/handlers/apidelegations"
 	"app/handlers/apideliveries"
+	"app/handlers/apiinboxnudges"
 	"app/handlers/apitokens"
 )
 
@@ -48,6 +49,7 @@ func API(route *routing.Router, cfg *config.Config) {
 	v1.Post("/inbox/{item}/renew", api.RenewInbox)
 	v1.Post("/inbox/{item}/delivery", apideliveries.Update)
 	v1.Post("/inbox/{item}/retry", apideliveries.Store)
+	v1.Post("/inbox/{item}/nudge", apiinboxnudges.Store)
 
 	v1Stream := route.Prefix("/v1").Middleware(auth.Via(apitokens.Identity), middleware.ThrottlePerMinute(300))
 	v1Stream.Get("/inbox/stream", api.StreamInbox)

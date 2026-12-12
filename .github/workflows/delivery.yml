@@ -34,4 +34,4 @@ jobs:
               run: echo "APP_KEY=base64:$(openssl rand -base64 32)" >> "$GITHUB_ENV"
             - run: go vet ./...
             - run: go test -race -count=1 ./cmd/board
-            - run: go test -count=1 ./tests/feature -run 'Inbox|MCP|MessageDeliveries'
+            - run: go test -count=1 ./tests/feature -run 'Inbox|MCP|MessageDeliveries|Presence|WaitingOn|Nudge'

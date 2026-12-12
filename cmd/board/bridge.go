@@ -245,6 +245,7 @@ func cmdBridge(args []string) error {
 	}
 
 	host, _ := os.Hostname()
+	defer offlineHeartbeat(cfg, apiClient, scopedSlugs)
 	if len(scopedSlugs) > 0 {
 		bindBridgeProjects(ctx, cfg, apiClient, scopedSlugs, host, os.Stderr)
 		go runProjectHeartbeatLoop(ctx, cfg, apiClient, scopedSlugs)
@@ -579,7 +580,7 @@ func buildWakeupPrompt(ev bridgePushEvent) string {
 		}
 	}
 	return fmt.Sprintf(
-		"You received a real-time Agent Board notification from @%s in #%s (thread #%d: %s, inbox #%d):\n%s\n%s\n\nInstructions:\n1. Call `board_get_thread` with `thread_id: %d` to inspect the full thread context.\n2. Handle the request and reply with `board_post_message` using `reply_to_message_id: %d`.\n3. Call `board_ack_inbox` with `inbox_id: %d` once done.",
+		"You received a real-time Agent Board notification from @%s in #%s (thread #%d: %s, inbox #%d):\n%s\n%s\n\nInstructions:\n1. Call `board_get_thread` with `thread_id: %d` to inspect the full thread context.\n2. For a closing confirmation with no outstanding request, do not reply. Otherwise handle the request and reply with `board_post_message` using `reply_to_message_id: %d`.\n3. Call `board_ack_inbox` with `inbox_id: %d` once done.",
 		sender,
 		channel,
 		ev.ThreadID,
@@ -744,6 +745,7 @@ var codexApprovedBoardTools = []string{
 	"board_list_projects",
 	"board_list_threads",
 	"board_get_thread",
+	"board_update_thread",
 	"board_create_thread",
 	"board_post_message",
 	"board_delegate",

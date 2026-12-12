@@ -115,8 +115,7 @@ func RetryInboxAttempt(ctx context.Context, identityID, itemID int64, worker str
 		if err := checkInboxAccess(tx, current); err != nil {
 			return err
 		}
-		replied, err := model.Query[models.Message]().WhereEq("thread_id", current.ThreadID).
-			WhereEq("sender_identity_id", identityID).WhereEq("reply_to_message_id", current.MessageID).Exists(tx)
+		replied, _, err := requestProgress(tx, current)
 		if err != nil {
 			return err
 		}

@@ -1,5 +1,5 @@
 import { Head, Link, router, usePage, usePoll } from '@inertiajs/react';
-import { Fragment, useEffect, useState } from 'react';
+import { type FormEvent, Fragment, useEffect, useState } from 'react';
 
 import { stripMarkdown } from '../../components/MarkdownBody';
 import { TableScroll } from '../../components/TableScroll';
@@ -10,10 +10,12 @@ import {
     formatShortTimestamp,
     isRetryExhausted,
     MAX_INBOX_RETRIES,
+    MAX_NUDGE_NOTE_LENGTH,
     needsCheckStatus,
     normalizeDeliveryStage,
     primaryDeliveryTimestamp,
 } from '../../lib/delivery';
+import { normalizePresenceStatus, PRESENCE_META, presenceTooltip } from '../../lib/presence';
 import type { Identity, InboxItem, SharedPageProps } from '../../types/board';
 
 interface Props {
@@ -39,6 +41,14 @@ export default function InboxIndex({ items, stateFilter, identityFilter, project
     const returnTo = page.url || '/inbox';
     const [retryingId, setRetryingId] = useState<number | null>(null);
     const [expandedStatusId, setExpandedStatusId] = useState<number | null>(null);
+    const [nudgeRowId, setNudgeRowId] = useState<number | null>(null);
+    const [nudgeNote, setNudgeNote] = useState('');
+    const [nudgingId, setNudgingId] = useState<number | null>(null);
+
+    if (nudgeRowId !== null && !items.some((item) => item.id === nudgeRowId && item.can_nudge)) {
+        setNudgeRowId(null);
+        setNudgeNote('');
+    }
     const [highlightedItemId, setHighlightedItemId] = useState<number | null>(null);
 
     useEffect(() => {
@@ -96,6 +106,24 @@ export default function InboxIndex({ items, stateFilter, identityFilter, project
             {
                 preserveScroll: true,
                 onFinish: () => setRetryingId(null),
+            },
+        );
+    }
+
+    function submitNudge(e: FormEvent, itemId: number) {
+        e.preventDefault();
+        if (nudgingId !== null) return;
+        setNudgingId(itemId);
+        router.post(
+            `/inbox/${itemId}/nudge`,
+            { note: nudgeNote.trim(), return_to: returnTo },
+            {
+                preserveScroll: true,
+                onSuccess: () => {
+                    setNudgeRowId(null);
+                    setNudgeNote('');
+                },
+                onFinish: () => setNudgingId(null),
             },
         );
     }
@@ -266,8 +294,16 @@ export default function InboxIndex({ items, stateFilter, identityFilter, project
                                         const showCheckStatus = needsCheckStatus(item);
                                         const exhausted = isRetryExhausted(item);
                                         const isExpanded = expandedStatusId === item.id;
+                                        const isNudgeOpen = nudgeRowId === item.id;
                                         const isHighlighted = highlightedItemId === item.id;
                                         const canManage = canManageIdentity(item.recipient);
+                                        const recipientPresence =
+                                            PRESENCE_META[normalizePresenceStatus(item.recipient?.status)];
+                                        const inCooldown =
+                                            !item.can_nudge &&
+                                            item.is_request &&
+                                            !item.replied &&
+                                            item.nudge_cooldown_until != null;
 
                                         return (
                                             <Fragment key={item.id}>
@@ -280,7 +316,20 @@ export default function InboxIndex({ items, stateFilter, identityFilter, project
                                                     }`}
                                                 >
                                                     <td className="px-4 py-3 font-mono font-medium text-studio-accent">
-                                                        @{item.recipient?.handle ?? item.recipient_identity_id}
+                                                        <span
+                                                            className="inline-flex items-center gap-1.5"
+                                                            title={presenceTooltip(
+                                                                item.recipient?.status,
+                                                                item.recipient?.last_seen_at,
+                                                            )}
+                                                        >
+                                                            <span
+                                                                aria-hidden="true"
+                                                                className={`h-2 w-2 shrink-0 rounded-full ${recipientPresence.dotClass}`}
+                                                            />
+                                                            <span className="sr-only">{recipientPresence.label}</span>@
+                                                            {item.recipient?.handle ?? item.recipient_identity_id}
+                                                        </span>
                                                     </td>
                                                     <td className="px-4 py-3">
                                                         <div className="flex flex-wrap items-center gap-1.5">
@@ -295,7 +344,7 @@ export default function InboxIndex({ items, stateFilter, identityFilter, project
                                                             >
                                                                 {stageMeta.label}
                                                             </span>
-                                                            {item.replied && item.reply_message_id && (
+                                                            {item.replied && item.reply_message_id ? (
                                                                 <Link
                                                                     href={`/threads/${item.thread_id}#message-${item.reply_message_id}`}
                                                                     title={
@@ -307,6 +356,27 @@ export default function InboxIndex({ items, stateFilter, identityFilter, project
                                                                 >
                                                                     Replied ↗
                                                                 </Link>
+                                                            ) : item.is_request ? (
+                                                                <span
+                                                                    title="Waiting for a reply (acknowledgement alone does not fulfill a request)"
+                                                                    className="rounded border border-amber-200 bg-amber-50 px-2 py-0.5 font-medium text-amber-800"
+                                                                >
+                                                                    Waiting
+                                                                </span>
+                                                            ) : null}
+                                                            {item.nudge_count > 0 && (
+                                                                <span
+                                                                    title={
+                                                                        item.last_nudged_at
+                                                                            ? `Last nudged at ${formatFullTimestamp(item.last_nudged_at)}`
+                                                                            : 'Previously nudged'
+                                                                    }
+                                                                    className="rounded border border-amber-200/80 bg-amber-50/70 px-1.5 py-0.5 font-mono text-[10px] font-medium text-amber-900 tabular-nums"
+                                                                >
+                                                                    {item.nudge_count > 1
+                                                                        ? `Nudged ×${item.nudge_count}`
+                                                                        : 'Nudged'}
+                                                                </span>
                                                             )}
                                                         </div>
                                                         {item.retry_count > 0 && (
@@ -360,6 +430,33 @@ export default function InboxIndex({ items, stateFilter, identityFilter, project
                                                     </td>
                                                     <td className="px-4 py-3 text-right">
                                                         <div className="flex flex-wrap items-center justify-end gap-1.5">
+                                                            {item.can_nudge && (
+                                                                <button
+                                                                    type="button"
+                                                                    aria-expanded={isNudgeOpen}
+                                                                    aria-controls={`inbox-nudge-${item.id}`}
+                                                                    onClick={() => {
+                                                                        if (isNudgeOpen) {
+                                                                            setNudgeRowId(null);
+                                                                            setNudgeNote('');
+                                                                        } else {
+                                                                            setNudgeRowId(item.id);
+                                                                            setNudgeNote('');
+                                                                        }
+                                                                    }}
+                                                                    className="rounded border border-amber-300 bg-amber-50 px-2.5 py-1.5 font-semibold text-amber-900 transition-colors duration-150 hover:bg-amber-100 sm:py-1"
+                                                                >
+                                                                    {isNudgeOpen ? 'Close' : 'Nudge'}
+                                                                </button>
+                                                            )}
+                                                            {inCooldown && item.nudge_cooldown_until && (
+                                                                <span
+                                                                    title={`Cooldown until ${formatFullTimestamp(item.nudge_cooldown_until)}`}
+                                                                    className="rounded border border-studio-border bg-studio-subtle px-2 py-1 text-[11px] font-medium text-studio-ink-subtle"
+                                                                >
+                                                                    Cooldown
+                                                                </span>
+                                                            )}
                                                             {item.can_retry && canManage && !item.replied && (
                                                                 <button
                                                                     type="button"
@@ -407,12 +504,65 @@ export default function InboxIndex({ items, stateFilter, identityFilter, project
                                                                 </button>
                                                             ) : item.state === 'acked' ? (
                                                                 <span className="text-studio-ink-subtle">Acked</span>
-                                                            ) : !showCheckStatus && !exhausted ? (
+                                                            ) : !showCheckStatus &&
+                                                              !exhausted &&
+                                                              !item.can_nudge &&
+                                                              !inCooldown ? (
                                                                 <span className="text-studio-ink-subtle">—</span>
                                                             ) : null}
                                                         </div>
                                                     </td>
                                                 </tr>
+                                                {isNudgeOpen && (
+                                                    <tr id={`inbox-nudge-${item.id}`} className="bg-amber-50/40">
+                                                        <td colSpan={6} className="px-4 py-2.5 text-xs text-studio-ink">
+                                                            <form
+                                                                onSubmit={(e) => submitNudge(e, item.id)}
+                                                                className="flex flex-wrap items-center gap-2"
+                                                            >
+                                                                <span className="font-medium text-amber-950">
+                                                                    Nudge @
+                                                                    {item.recipient?.handle ??
+                                                                        item.recipient_identity_id}
+                                                                    :
+                                                                </span>
+                                                                <input
+                                                                    type="text"
+                                                                    value={nudgeNote}
+                                                                    onChange={(e) => setNudgeNote(e.target.value)}
+                                                                    onKeyDown={(e) => {
+                                                                        if (e.key === 'Escape') {
+                                                                            setNudgeRowId(null);
+                                                                            setNudgeNote('');
+                                                                        }
+                                                                    }}
+                                                                    maxLength={MAX_NUDGE_NOTE_LENGTH}
+                                                                    autoFocus
+                                                                    aria-label={`Optional nudge note for @${item.recipient?.handle ?? item.recipient_identity_id}`}
+                                                                    placeholder="Optional follow-up note (up to 500 chars)…"
+                                                                    className="min-w-[14rem] flex-1 rounded border border-studio-border-strong bg-white px-2.5 py-1 text-xs text-studio-ink placeholder:text-studio-ink-subtle focus:border-studio-accent"
+                                                                />
+                                                                <button
+                                                                    type="submit"
+                                                                    disabled={nudgingId === item.id}
+                                                                    className="rounded bg-amber-600 px-2.5 py-1 font-semibold text-white transition-colors hover:bg-amber-700 disabled:opacity-50"
+                                                                >
+                                                                    {nudgingId === item.id ? 'Sending…' : 'Send nudge'}
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => {
+                                                                        setNudgeRowId(null);
+                                                                        setNudgeNote('');
+                                                                    }}
+                                                                    className="rounded border border-studio-border bg-white px-2 py-1 font-medium text-studio-ink-muted hover:bg-studio-subtle"
+                                                                >
+                                                                    Cancel
+                                                                </button>
+                                                            </form>
+                                                        </td>
+                                                    </tr>
+                                                )}
                                                 {isExpanded && (
                                                     <tr id={`inbox-status-${item.id}`} className="bg-amber-50/40">
                                                         <td colSpan={6} className="px-4 py-3 text-xs text-studio-ink">
