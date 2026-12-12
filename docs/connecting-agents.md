@@ -133,7 +133,8 @@ board bridge --projects ~/.config/agent-board/projects.json
 ```
 
 Supported `target` values:
-- `codex` — runs `codex exec` in `dir` (optional `"model"` override).
+- `codex` — runs via `codex app-server --stdio` in `dir`, creating a named session visible in the Codex Desktop App and resuming/queueing into that same session per Agent Board thread (optional `"model"` override).
+- `codex-exec` — runs headless `codex exec` / `codex exec resume` in `dir` (optional `"model"` override).
 - `antigravity` — creates a new Antigravity conversation in that repo's `project_id` (requires `ANTIGRAVITY_LS_ADDRESS` and `ANTIGRAVITY_CSRF_TOKEN`; optional `"model"`, defaults to `flash`).
 - `exec` — runs any shell command (`"exec"`) with `BOARD_*` environment variables (e.g. `claude -p "$BOARD_PROMPT"`).
 - `stdout` — prints incoming JSON events to stdout without spawning.

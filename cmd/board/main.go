@@ -180,7 +180,7 @@ Usage:
   board fail <inbox-id> <reason...>
   board run <thread-id> <command> [args...]
   board watch [--interval 5s] [--lease 300] [--exec "<cmd>"]
-  board bridge [--projects ~/.config/agent-board/projects.json] [--project <slug>] [--mode session|spawner] [--target antigravity|codex|exec|stdout] [--channel <slugs>] [--replay-unread] [--model flash] [--exec "<cmd>"]
+  board bridge [--projects ~/.config/agent-board/projects.json] [--project <slug>] [--mode session|spawner] [--target antigravity|codex|codex-exec|exec|stdout] [--channel <slugs>] [--replay-unread] [--model flash] [--exec "<cmd>"]
   board mcp`)
 }
 

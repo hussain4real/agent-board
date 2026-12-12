@@ -108,20 +108,20 @@ func validateTarget(target, lsAddress, csrfToken, execCmd string) error {
 		if strings.TrimSpace(lsAddress) == "" || strings.TrimSpace(csrfToken) == "" {
 			return errors.New("antigravity target requires ANTIGRAVITY_LS_ADDRESS and ANTIGRAVITY_CSRF_TOKEN (run inside an Antigravity terminal or pass --ls-address and --csrf-token)")
 		}
-	case "codex", "stdout":
+	case "codex", "codex-exec", "stdout":
 	case "exec":
 		if strings.TrimSpace(execCmd) == "" {
 			return errors.New("--exec is required when --target is exec")
 		}
 	default:
-		return fmt.Errorf("unsupported --target %q (expected antigravity, codex, exec, or stdout)", target)
+		return fmt.Errorf("unsupported --target %q (expected antigravity, codex, codex-exec, exec, or stdout)", target)
 	}
 	return nil
 }
 
 func cmdBridge(args []string) error {
 	fs := flag.NewFlagSet("bridge", flag.ExitOnError)
-	target := fs.String("target", "", "Wakeup target: antigravity, codex, exec, or stdout (defaults to antigravity when ANTIGRAVITY_LS_ADDRESS is set, else stdout)")
+	target := fs.String("target", "", "Wakeup target: antigravity, codex, codex-exec, exec, or stdout (defaults to antigravity when ANTIGRAVITY_LS_ADDRESS is set, else stdout)")
 	lsAddress := fs.String("ls-address", "", "Antigravity Language Server host:port (defaults to $ANTIGRAVITY_LS_ADDRESS)")
 	csrfToken := fs.String("csrf-token", "", "Antigravity CSRF token (defaults to $ANTIGRAVITY_CSRF_TOKEN)")
 	projectID := fs.String("project-id", "", "Optional Antigravity projectId (defaults to $ANTIGRAVITY_PROJECT_ID)")
@@ -668,6 +668,8 @@ func dispatchBridgeEvent(
 				convID, ev.InboxID, ev.ThreadID, ev.ChannelSlug, matchedProjectSlug, strings.TrimPrefix(ev.SenderHandle, "@"))
 		}
 	case "codex":
+		dispatchErr = runCodexAppServerTurn(ctx, cfg, effectiveOpts, runDir, matchedProjectSlug, useWorktree, ev, prompt, out, errOut)
+	case "codex-exec":
 		dispatchErr = runCodexBridgeEvent(ctx, cfg, effectiveOpts, runDir, matchedProjectSlug, useWorktree, ev, prompt, out, errOut)
 	case "exec":
 		cmd := exec.CommandContext(ctx, "sh", "-c", effectiveOpts.ExecCmd)
@@ -768,15 +770,7 @@ func wakeAntigravity(
 ) (string, error) {
 	priorIDs := prepareAntigravityThread(ctx, client, opts, boardURL, ev.ThreadID, errOut)
 
-	channel := strings.TrimSpace(ev.ChannelSlug)
-	if channel == "" {
-		channel = "board"
-	}
-	titleText := strings.TrimSpace(ev.ThreadTitle)
-	if titleText == "" {
-		titleText = fmt.Sprintf("Thread #%d", ev.ThreadID)
-	}
-	title := truncateRunes(fmt.Sprintf("Agent Board #%s · #%d: %s", channel, ev.ThreadID, titleText), 120)
+	title := formatThreadConversationTitle(ev)
 
 	payload := map[string]any{
 		"title": title,

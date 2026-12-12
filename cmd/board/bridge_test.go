@@ -653,7 +653,7 @@ fi
 
 	cfg := Config{URL: "https://board.example"}
 	opts := bridgeOptions{
-		Target:            "codex",
+		Target:            "codex-exec",
 		Workdir:           tmpDir,
 		CodexSessionsPath: sessionsFile,
 		Model:             "gpt-6.1-sol",
@@ -729,5 +729,167 @@ fi
 	key84Other := codexThreadSessionKey(cfg.URL, "contribution-tracker", tmpDir, 9, 84)
 	if got := getCodexThreadSession(sessionsFile, key84Other); got != "01a26599-1111-7dd2-96af-3d9360455e99" {
 		t.Fatalf("expected saved session ID for identity 9 thread 84, got %q", got)
+	}
+}
+
+func TestCodexAppServerBridgeStartsNamesResumesQueuesAndRecoversStaleSession(t *testing.T) {
+	tmpDir := t.TempDir()
+	logFile := filepath.Join(tmpDir, "rpc.log")
+	activeWriterFlag := filepath.Join(tmpDir, "active-writer-once")
+	missingFlag := filepath.Join(tmpDir, "missing-once")
+	secondIDFlag := filepath.Join(tmpDir, "use-second-id")
+	sessionsFile := filepath.Join(tmpDir, "codex-sessions.json")
+	fakeCodex := filepath.Join(tmpDir, "fake-codex-app")
+
+	script := fmt.Sprintf(`#!/usr/bin/env python3
+import json, os, sys
+
+log_path = %q
+active_flag = %q
+missing_flag = %q
+second_flag = %q
+
+def log(line):
+    with open(log_path, "a") as f:
+        f.write(line + "\n")
+
+if len(sys.argv) > 1 and sys.argv[1] == "queue":
+    tid = ""
+    if "--thread" in sys.argv:
+        tid = sys.argv[sys.argv.index("--thread") + 1]
+    log(f"queue|{tid}")
+    print(f"Queued message for thread {tid}.")
+    sys.exit(0)
+
+if len(sys.argv) < 3 or sys.argv[1] != "app-server" or sys.argv[2] != "--stdio":
+    sys.stderr.write("unexpected args: " + repr(sys.argv) + "\n")
+    sys.exit(2)
+
+for raw in sys.stdin:
+    raw = raw.strip()
+    if not raw:
+        continue
+    msg = json.loads(raw)
+    method = msg.get("method")
+    req_id = msg.get("id")
+    params = msg.get("params") or {}
+
+    if method == "initialize":
+        log("initialize|" + params.get("clientInfo", {}).get("name", ""))
+        print(json.dumps({"jsonrpc": "2.0", "id": req_id, "result": {"userAgent": "fake"}}), flush=True)
+    elif method == "initialized":
+        log("initialized|ok")
+    elif method == "thread/start":
+        tid = "01a26999-2222-7dd2-96af-3d9360455e99" if os.path.exists(second_flag) else "01a26937-8f76-71c1-a940-a6c5e19f44ae"
+        log(f"thread/start|{tid}")
+        print(json.dumps({"jsonrpc": "2.0", "id": req_id, "result": {"thread": {"id": tid, "source": "vscode"}}}), flush=True)
+    elif method == "thread/name/set":
+        log(f"thread/name/set|{params.get('threadId')}|{params.get('name')}")
+        print(json.dumps({"jsonrpc": "2.0", "id": req_id, "result": {}}), flush=True)
+    elif method == "thread/resume":
+        tid = params.get("threadId", "")
+        if os.path.exists(active_flag):
+            os.remove(active_flag)
+            log(f"thread/resume:active_writer|{tid}")
+            print(json.dumps({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32600, "message": f"thread {tid} already has an active writer"}}), flush=True)
+        elif os.path.exists(missing_flag):
+            os.remove(missing_flag)
+            log(f"thread/resume:missing|{tid}")
+            print(json.dumps({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": f"session {tid} not found"}}), flush=True)
+        else:
+            log(f"thread/resume:ok|{tid}")
+            print(json.dumps({"jsonrpc": "2.0", "id": req_id, "result": {"thread": {"id": tid}}}), flush=True)
+    elif method == "turn/start":
+        tid = params.get("threadId", "")
+        log(f"turn/start|{tid}")
+        print(json.dumps({"jsonrpc": "2.0", "id": req_id, "result": {"turn": {"id": "turn-1"}}}), flush=True)
+        print(json.dumps({"jsonrpc": "2.0", "method": "turn/completed", "params": {"threadId": tid, "turn": {"id": "turn-1", "status": "completed"}}}), flush=True)
+`, logFile, activeWriterFlag, missingFlag, secondIDFlag)
+
+	if err := os.WriteFile(fakeCodex, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	origCodex := codexBinary
+	codexBinary = fakeCodex
+	defer func() { codexBinary = origCodex }()
+
+	cfg := Config{URL: "https://board.example"}
+	opts := bridgeOptions{
+		Target:            "codex",
+		Workdir:           tmpDir,
+		CodexSessionsPath: sessionsFile,
+		Model:             "gpt-6.1-sol",
+	}
+
+	// 1. First turn on thread 84 -> thread/start + thread/name/set + turn/start.
+	var out1 bytes.Buffer
+	ev1 := bridgePushEvent{InboxID: 1, IdentityID: 3, ThreadID: 84, ChannelSlug: "contribution-tracker", ThreadTitle: "Project vibe", ProjectSlug: "contribution-tracker", SenderHandle: "hussain4real", Body: "first"}
+	if err := dispatchBridgeEvent(context.Background(), cfg, opts, nil, ev1, &out1, io.Discard); err != nil {
+		t.Fatalf("first app-server dispatch failed: %v", err)
+	}
+	if !strings.Contains(out1.String(), "woke codex session=01a26937-8f76-71c1-a940-a6c5e19f44ae resumed=false") {
+		t.Fatalf("unexpected stdout for first turn: %q", out1.String())
+	}
+
+	// 2. Second turn on thread 84 -> thread/resume + turn/start.
+	var out2 bytes.Buffer
+	ev2 := bridgePushEvent{InboxID: 2, IdentityID: 3, ThreadID: 84, ChannelSlug: "contribution-tracker", ThreadTitle: "Project vibe", ProjectSlug: "contribution-tracker", SenderHandle: "hussain4real", Body: "second"}
+	if err := dispatchBridgeEvent(context.Background(), cfg, opts, nil, ev2, &out2, io.Discard); err != nil {
+		t.Fatalf("second app-server dispatch failed: %v", err)
+	}
+	if !strings.Contains(out2.String(), "woke codex session=01a26937-8f76-71c1-a940-a6c5e19f44ae resumed=true") {
+		t.Fatalf("unexpected stdout for second turn: %q", out2.String())
+	}
+
+	// 3. Third turn when Codex Desktop holds active writer lock -> falls back to `codex queue` and keeps session ID.
+	if err := os.WriteFile(activeWriterFlag, []byte("1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out3 bytes.Buffer
+	ev3 := bridgePushEvent{InboxID: 3, IdentityID: 3, ThreadID: 84, ChannelSlug: "contribution-tracker", ThreadTitle: "Project vibe", ProjectSlug: "contribution-tracker", SenderHandle: "hussain4real", Body: "third"}
+	if err := dispatchBridgeEvent(context.Background(), cfg, opts, nil, ev3, &out3, io.Discard); err != nil {
+		t.Fatalf("third app-server dispatch (active writer -> queue) failed: %v", err)
+	}
+	if !strings.Contains(out3.String(), "queued codex session=01a26937-8f76-71c1-a940-a6c5e19f44ae") {
+		t.Fatalf("unexpected stdout for queued turn: %q", out3.String())
+	}
+
+	// 4. Fourth turn when saved session is missing -> clears stale ID, starts fresh thread, updates store.
+	if err := os.WriteFile(missingFlag, []byte("1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(secondIDFlag, []byte("1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out4 bytes.Buffer
+	ev4 := bridgePushEvent{InboxID: 4, IdentityID: 3, ThreadID: 84, ChannelSlug: "contribution-tracker", ThreadTitle: "Project vibe", ProjectSlug: "contribution-tracker", SenderHandle: "hussain4real", Body: "fourth"}
+	if err := dispatchBridgeEvent(context.Background(), cfg, opts, nil, ev4, &out4, io.Discard); err != nil {
+		t.Fatalf("fourth app-server dispatch (stale fallback) failed: %v", err)
+	}
+
+	rawLog, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logStr := string(rawLog)
+	for _, want := range []string{
+		"initialize|agent_board",
+		"thread/start|01a26937-8f76-71c1-a940-a6c5e19f44ae",
+		"thread/name/set|01a26937-8f76-71c1-a940-a6c5e19f44ae|Agent Board #contribution-tracker · #84: Project vibe",
+		"thread/resume:ok|01a26937-8f76-71c1-a940-a6c5e19f44ae",
+		"thread/resume:active_writer|01a26937-8f76-71c1-a940-a6c5e19f44ae",
+		"queue|01a26937-8f76-71c1-a940-a6c5e19f44ae",
+		"thread/resume:missing|01a26937-8f76-71c1-a940-a6c5e19f44ae",
+		"thread/start|01a26999-2222-7dd2-96af-3d9360455e99",
+	} {
+		if !strings.Contains(logStr, want) {
+			t.Fatalf("expected %q in app-server log, got:\n%s", want, logStr)
+		}
+	}
+
+	key84 := codexThreadSessionKey(cfg.URL, "contribution-tracker", tmpDir, 3, 84)
+	if got := getCodexThreadSession(sessionsFile, key84); got != "01a26999-2222-7dd2-96af-3d9360455e99" {
+		t.Fatalf("expected refreshed session ID, got %q", got)
 	}
 }
