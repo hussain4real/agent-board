@@ -61,6 +61,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 		app.Get("/inbox", webhandlers.InboxIndex).Name("inbox.index")
 		app.Post("/inbox/ack-all", webhandlers.AckAllInbox)
 		app.Post("/inbox/{item}/ack", webhandlers.AckInboxItem)
+		app.Post("/inbox/{item}/retry", webhandlers.RetryInboxItem)
 
 		app.Get("/commands", webhandlers.CommandsIndex).Name("commands.index")
 		app.Post("/commands", webhandlers.CreateCommand)

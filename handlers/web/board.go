@@ -146,7 +146,7 @@ func renderBoard(r *web.Request, slug string, explicitThreadID int64) *web.Respo
 	}
 
 	var activeThread *models.Thread
-	messages := make([]models.Message, 0)
+	messages := make([]boardMessage, 0)
 	commandRuns := make([]models.CommandRun, 0)
 	if selectedID > 0 {
 		t, err := model.Query[models.Thread]().
@@ -156,7 +156,7 @@ func renderBoard(r *web.Request, slug string, explicitThreadID int64) *web.Respo
 			First(r)
 		if err == nil {
 			activeThread = &t
-			messages, err = model.Query[models.Message]().
+			rawMessages, err := model.Query[models.Message]().
 				WhereEq("thread_id", t.ID).
 				OrderBy("id").
 				With("sender").
@@ -164,7 +164,7 @@ func renderBoard(r *web.Request, slug string, explicitThreadID int64) *web.Respo
 			if err != nil {
 				return web.Fail(err)
 			}
-			if err := models.HydrateMessageReplies(r, messages); err != nil {
+			if err := models.HydrateMessageReplies(r, rawMessages); err != nil {
 				return web.Fail(err)
 			}
 			commandRuns, err = model.Query[models.CommandRun]().
@@ -184,6 +184,10 @@ func renderBoard(r *web.Request, slug string, explicitThreadID int64) *web.Respo
 						_, _ = board.AckThreadInboxForIdentity(r, humanID.ID, t.ID)
 					}
 				}
+			}
+			messages, err = buildBoardMessages(r, t.ID, rawMessages, models.CurrentUser(r))
+			if err != nil {
+				return web.Fail(err)
 			}
 		}
 	}
@@ -1126,16 +1130,15 @@ func InboxIndex(r *web.Request) *web.Response {
 		if items[i].Thread != nil && !visibleSet[items[i].Thread.ChannelID] {
 			continue
 		}
-		if items[i].Message != nil {
-			if sender, err := model.Find[models.Identity](r, items[i].Message.SenderIdentityID); err == nil {
-				items[i].Message.Sender = &sender
-			}
-		}
 		filteredItems = append(filteredItems, items[i])
+	}
+	queueItems, err := buildInboxQueueItems(r, filteredItems)
+	if err != nil {
+		return web.Fail(err)
 	}
 
 	return inertia.Render("Inbox/Index", inertia.Props{
-		"items":          filteredItems,
+		"items":          queueItems,
 		"stateFilter":    stateFilter,
 		"identityFilter": identityFilter,
 		"projectFilter":  projectFilter,
