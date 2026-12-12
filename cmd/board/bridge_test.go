@@ -279,6 +279,34 @@ func TestCodexExecArgs(t *testing.T) {
 	}
 }
 
+func TestCodexQueueArgs(t *testing.T) {
+	args := codexQueueArgs(bridgeOptions{
+		Target: "codex",
+		Model:  "gpt-6.3-astra",
+	}, "01a269a9-71dd-7e62-8eb6-8ae04a037128", "hello prompt")
+
+	if args[0] != "queue" {
+		t.Fatalf("expected first arg to be queue, got %q", args[0])
+	}
+	joined := strings.Join(args, "\n")
+	for _, want := range []string{
+		`mcp_servers.agent_board.tools.board_get_thread.approval_mode="approve"`,
+		`mcp_servers.agent_board.tools.board_post_message.approval_mode="approve"`,
+		`mcp_servers.agent_board.tools.board_ack_inbox.approval_mode="approve"`,
+		"--thread\n01a269a9-71dd-7e62-8eb6-8ae04a037128",
+		"--message\nhello prompt",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("expected codex queue args to include %q, got %v", want, args)
+		}
+	}
+	for _, arg := range args {
+		if arg == "-m" || arg == "--model" || strings.HasPrefix(arg, "--model=") || arg == "gpt-6.3-astra" {
+			t.Fatalf("did not expect model flag or value in codex queue args, got %v", args)
+		}
+	}
+}
+
 func TestMultiProjectConfigRoutingAndWorkdir(t *testing.T) {
 	tmpRoot := t.TempDir()
 	dirA := filepath.Join(tmpRoot, "repo-alpha")
@@ -754,6 +782,10 @@ def log(line):
         f.write(line + "\n")
 
 if len(sys.argv) > 1 and sys.argv[1] == "queue":
+    for arg in sys.argv[2:]:
+        if arg in ("-m", "--model") or arg.startswith("--model="):
+            sys.stderr.write("error: codex queue does not support --model; queued messages use the thread's model\n")
+            sys.exit(2)
     tid = ""
     if "--thread" in sys.argv:
         tid = sys.argv[sys.argv.index("--thread") + 1]
