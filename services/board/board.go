@@ -401,8 +401,9 @@ func PostMessage(ctx context.Context, input PostMessageInput) (*PostMessageResul
 		}
 		if shouldPush {
 			if _, err := PushMessageToGitHub(ctx, &result.Thread, &result.Message); err == nil {
-				// Reload message so caller sees github_comment_id
+				// Reload message so caller sees github_comment_id while preserving non-DB ReplyTo preview.
 				if refreshed, err := model.Find[models.Message](ctx, result.Message.ID); err == nil {
+					refreshed.ReplyTo = result.Message.ReplyTo
 					result.Message = refreshed
 				}
 			}

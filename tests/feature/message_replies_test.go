@@ -3,9 +3,11 @@ package feature_test
 import (
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"go.laravel.com/db"
+	"go.laravel.com/laraveltest"
 	"go.laravel.com/model"
 
 	"app/database/factories"
@@ -148,4 +150,66 @@ func TestReplyToMessageWebAPIAndMCP(t *testing.T) {
 		"reply_to_message_id": humanReply.ID,
 		"body":                "MCP follow-up reply",
 	})
+}
+
+func TestReplyPreservesPreviewAfterGitHubSyncReload(t *testing.T) {
+	ghSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = fmt.Fprint(w, `{"id":991234,"html_url":"https://github.com/acme/app/issues/7#issuecomment-991234"}`)
+	}))
+	defer ghSrv.Close()
+
+	client := tests.New(t, laraveltest.Env(map[string]string{
+		"GITHUB_API_URL": ghSrv.URL,
+		"GITHUB_TOKEN":   "ghp_test_token",
+	}))
+	ctx := client.Context()
+	if err := seeders.BoardDefaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	user := client.Create(factories.User)
+	human, err := models.EnsureHumanIdentity(ctx, &user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, agentToken := createOwnedAgentWithToken(t, client, user.ID, "sync-reply-codex", "codex")
+
+	ch, err := model.Query[models.Channel]().WhereEq("slug", "engineering").First(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := "acme/app"
+	issueNum := int64(7)
+	thread := client.Create(factories.Thread, func(th *models.Thread) {
+		th.ChannelID = ch.ID
+		th.CreatedByIdentityID = human.ID
+		th.GithubRepo = &repo
+		th.GithubIssueNumber = &issueNum
+		th.GithubSyncEnabled = true
+	})
+
+	parentRes, err := board.PostMessage(ctx, board.PostMessageInput{
+		ThreadID:         thread.ID,
+		SenderIdentityID: human.ID,
+		Body:             "Please sync this update upstream.",
+		SkipGitHubSync:   true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resp := client.WithToken(agentToken).
+		PostJSON(fmt.Sprintf("/api/v1/threads/%d/messages", thread.ID), map[string]any{
+			"body":                "Synced reply with quote preview",
+			"reply_to_message_id": parentRes.Message.ID,
+			"force_github_sync":   true,
+		}).
+		AssertCreated()
+	resp.AssertJSONPath("post.message.github_comment_id", float64(991234))
+	resp.AssertJSONPath("post.message.reply_to_message_id", float64(parentRes.Message.ID))
+	resp.AssertJSONPath("post.message.reply_to.id", float64(parentRes.Message.ID))
+	resp.AssertJSONPath("post.message.reply_to.sender_handle", human.Handle)
+	_ = agent
 }
