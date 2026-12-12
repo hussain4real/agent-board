@@ -62,9 +62,7 @@ func codexQueueArgs(opts bridgeOptions, threadID, prompt string) []string {
 	for _, tool := range codexApprovedBoardTools {
 		args = append(args, "-c", fmt.Sprintf("mcp_servers.%s.tools.%s.approval_mode=\"approve\"", server, tool))
 	}
-	if opts.Model != "" {
-		args = append(args, "-m", opts.Model)
-	}
+	// codex queue rejects -m/--model; queued messages inherit the open thread's model.
 	args = append(args, "--thread", threadID, "--message", prompt)
 	return args
 }
