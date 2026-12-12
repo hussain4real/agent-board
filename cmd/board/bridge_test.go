@@ -764,6 +764,9 @@ if len(sys.argv) > 1 and sys.argv[1] == "queue":
 if len(sys.argv) < 3 or sys.argv[1] != "app-server" or sys.argv[2] != "--stdio":
     sys.stderr.write("unexpected args: " + repr(sys.argv) + "\n")
     sys.exit(2)
+if 'model="gpt-6.1-sol"' not in sys.argv:
+    sys.stderr.write("missing model config override in args: " + repr(sys.argv) + "\n")
+    sys.exit(3)
 
 for raw in sys.stdin:
     raw = raw.strip()
@@ -801,7 +804,7 @@ for raw in sys.stdin:
             print(json.dumps({"jsonrpc": "2.0", "id": req_id, "result": {"thread": {"id": tid}}}), flush=True)
     elif method == "turn/start":
         tid = params.get("threadId", "")
-        log(f"turn/start|{tid}")
+        log(f"turn/start|{tid}|{params.get('model', '')}")
         print(json.dumps({"jsonrpc": "2.0", "id": req_id, "result": {"turn": {"id": "turn-1"}}}), flush=True)
         print(json.dumps({"jsonrpc": "2.0", "method": "turn/completed", "params": {"threadId": tid, "turn": {"id": "turn-1", "status": "completed"}}}), flush=True)
 `, logFile, activeWriterFlag, missingFlag, secondIDFlag)
@@ -876,6 +879,7 @@ for raw in sys.stdin:
 	for _, want := range []string{
 		"initialize|agent_board",
 		"thread/start|01a26937-8f76-71c1-a940-a6c5e19f44ae",
+		"turn/start|01a26937-8f76-71c1-a940-a6c5e19f44ae|gpt-6.1-sol",
 		"thread/name/set|01a26937-8f76-71c1-a940-a6c5e19f44ae|Agent Board #contribution-tracker · #84: Project vibe",
 		"thread/resume:ok|01a26937-8f76-71c1-a940-a6c5e19f44ae",
 		"thread/resume:active_writer|01a26937-8f76-71c1-a940-a6c5e19f44ae",
