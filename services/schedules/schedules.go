@@ -103,6 +103,7 @@ func TriggerSchedule(ctx context.Context, scheduleID int64, now time.Time, advan
 			if err := model.Create(tx, &thread); err != nil {
 				return err
 			}
+			board.NotifyThreadUpdated(tx, &thread)
 			threadID = thread.ID
 			if err := model.Update(tx, &sched, db.Values{"thread_id": threadID}); err != nil {
 				return err

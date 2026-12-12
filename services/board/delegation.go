@@ -51,6 +51,53 @@ func ResolveDeliveryStatus(ctx context.Context, identity *models.Identity, proje
 	if identity == nil || identity.ID <= 0 {
 		return DeliveryQueuedNoRunner
 	}
+	var wake bool
+	if projectID != nil && *projectID > 0 {
+		binding, err := model.Query[models.IdentityProject]().WhereEq("identity_id", identity.ID).WhereEq("project_id", *projectID).First(ctx)
+		wake = err == nil && binding.HasWakeWebhook()
+	}
+	return deliveryStatus(ctx, identity, projectID, wake)
+}
+
+func BindingDeliveryStatus(ctx context.Context, identity *models.Identity, binding *models.IdentityProject) string {
+	return deliveryStatus(ctx, identity, &binding.ProjectID, binding.HasWakeWebhook())
+}
+
+func ResolveDeliveryStatuses(ctx context.Context, identities []models.Identity, projectIDs []int64) (map[string]string, error) {
+	statuses := make(map[string]string)
+	if len(identities) == 0 {
+		return statuses, nil
+	}
+	ids := make([]int64, 0, len(identities))
+	for i := range identities {
+		id := identities[i].ID
+		ids = append(ids, id)
+		statuses[fmt.Sprintf("%d:0", id)] = deliveryStatus(ctx, &identities[i], nil, false)
+	}
+	if len(projectIDs) == 0 {
+		return statuses, nil
+	}
+	bindings, err := model.Query[models.IdentityProject]().WhereIn("identity_id", ids).WhereIn("project_id", projectIDs).Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+	wake := make(map[[2]int64]bool)
+	for _, b := range bindings {
+		wake[[2]int64{b.IdentityID, b.ProjectID}] = b.HasWakeWebhook()
+	}
+	for i := range identities {
+		id := identities[i].ID
+		for _, pid := range projectIDs {
+			if pid <= 0 {
+				continue
+			}
+			statuses[fmt.Sprintf("%d:%d", id, pid)] = deliveryStatus(ctx, &identities[i], &pid, wake[[2]int64{id, pid}])
+		}
+	}
+	return statuses, nil
+}
+
+func deliveryStatus(ctx context.Context, identity *models.Identity, projectID *int64, bindingWake bool) string {
 	svcs := services.From(ctx)
 	if svcs != nil && svcs.InboxHub != nil {
 		if svcs.InboxHub.HasSubscriber(identity.ID, projectID, inboxhub.ModeSession) {
@@ -60,15 +107,7 @@ func ResolveDeliveryStatus(ctx context.Context, identity *models.Identity, proje
 			return DeliveryLocalSpawner
 		}
 	}
-	if projectID != nil && *projectID > 0 {
-		if binding, err := model.Query[models.IdentityProject]().
-			WhereEq("identity_id", identity.ID).
-			WhereEq("project_id", *projectID).
-			First(ctx); err == nil && binding.HasWakeWebhook() {
-			return DeliveryCloudWake
-		}
-	}
-	if identity.HasWakeWebhook() {
+	if bindingWake || identity.HasWakeWebhook() {
 		return DeliveryCloudWake
 	}
 	return DeliveryQueuedNoRunner
@@ -166,6 +205,7 @@ func Delegate(ctx context.Context, input DelegateInput) (*DelegationResult, erro
 		if err := model.Update(ctx, &thread, threadUpdates); err != nil {
 			return nil, err
 		}
+		NotifyThreadUpdated(ctx, &thread)
 		if input.AssignThread {
 			rid := recipient.ID
 			thread.AssigneeIdentityID = &rid

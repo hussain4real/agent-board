@@ -68,8 +68,8 @@ func TestMCPServerInitializeListAndToolCalls(t *testing.T) {
 	if err := json.Unmarshal([]byte(listResp.Body), &listPayload); err != nil {
 		t.Fatal(err)
 	}
-	if len(listPayload.Result.Tools) != 18 {
-		t.Fatalf("expected 18 MCP tools, got %d", len(listPayload.Result.Tools))
+	if len(listPayload.Result.Tools) != 19 {
+		t.Fatalf("expected 19 MCP tools, got %d", len(listPayload.Result.Tools))
 	}
 
 	// Codex creates a thread and pings @amisha-claude via MCP.

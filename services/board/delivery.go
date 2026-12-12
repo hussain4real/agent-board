@@ -6,10 +6,8 @@ import (
 
 	"go.laravel.com/date"
 	"go.laravel.com/db"
-	"go.laravel.com/event"
 	"go.laravel.com/model"
 
-	"app/events"
 	"app/models"
 	"app/services"
 	"app/services/inboxhub"
@@ -92,6 +90,9 @@ func ReportDelivery(ctx context.Context, identityID, itemID int64, worker, stage
 		item, err = model.Find[models.InboxItem](tx, itemID)
 		return err
 	})
+	if err == nil {
+		notifyInboxUpdated(ctx, item)
+	}
 	return item, err
 }
 
@@ -141,6 +142,6 @@ func RetryInboxAttempt(ctx context.Context, identityID, itemID int64, worker str
 			}
 		}
 	}
-	_ = event.Dispatch(ctx, events.InboxUpdated{IdentityID: identityID, InboxID: itemID, ProjectID: item.ProjectID, State: item.State})
+	notifyInboxUpdated(ctx, item)
 	return item, nil
 }

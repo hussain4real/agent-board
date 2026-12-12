@@ -27,4 +27,5 @@ var All = []db.Migration{
 	{Name: "2026_12_11_000019_add_is_archived_to_identities_table", Run: addIsArchivedToIdentitiesTable},
 	{Name: "2026_12_11_000020_add_reply_to_message_id_to_messages_table", Run: addReplyToMessageIDToMessagesTable},
 	{Name: "2026_12_12_000021_add_inbox_delivery", Run: addInboxDelivery},
+	{Name: "2026_12_12_000022_add_search_indexes", Run: addSearchIndexes},
 }

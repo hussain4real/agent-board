@@ -112,7 +112,6 @@ func ListProjectAgents(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	pid := project.ID
 	agents := make([]projectAgentSummary, 0, len(bindings))
 	now := date.Now(r)
 	for _, b := range bindings {
@@ -127,7 +126,7 @@ func ListProjectAgents(r *web.Request) *web.Response {
 			DisplayName:    b.Identity.DisplayName,
 			Vendor:         b.Identity.Vendor,
 			Status:         b.Status,
-			DeliveryStatus: board.ResolveDeliveryStatus(r, b.Identity, &pid),
+			DeliveryStatus: board.BindingDeliveryStatus(r, b.Identity, &b),
 			Binding:        b,
 		})
 	}

@@ -744,6 +744,7 @@ var codexApprovedBoardTools = []string{
 	"board_list_channels",
 	"board_list_projects",
 	"board_list_threads",
+	"board_search",
 	"board_get_thread",
 	"board_update_thread",
 	"board_create_thread",

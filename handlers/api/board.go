@@ -192,27 +192,28 @@ func ListThreads(r *web.Request) *web.Response {
 		return web.Abort(http.StatusForbidden)
 	}
 
-	q := model.Query[models.Thread]().
-		WhereEq("channel_id", ch.ID).
-		With("created_by", "assignee", "project").
-		OrderByDesc("last_activity_at")
-	if status := strings.TrimSpace(r.URL.Query().Get("status")); status != "" {
-		q = q.WhereEq("status", status)
+	var query struct {
+		Status    string `json:"status"`
+		Project   string `json:"project"`
+		ProjectID int64  `json:"project_id"`
+		Limit     int    `json:"limit"`
+		Cursor    string `json:"cursor"`
 	}
-	if projRef := strings.TrimSpace(r.URL.Query().Get("project")); projRef != "" {
-		proj, pErr := models.ResolveProject(r, nil, projRef)
-		if pErr != nil {
+	if err := readPageQuery(r, &query, "limit", "project_id"); err != nil {
+		return pageError(err)
+	}
+	if ref := strings.TrimSpace(query.Project); ref != "" {
+		proj, err := models.ResolveProject(r, nil, ref)
+		if err != nil || proj == nil || query.ProjectID != 0 && query.ProjectID != proj.ID {
 			return web.Invalid("project", "project not found")
 		}
-		if proj != nil {
-			q = q.WhereEq("project_id", proj.ID)
-		}
+		query.ProjectID = proj.ID
 	}
-	threads, err := q.Get(r)
+	page, err := board.ListChannelThreads(r, board.ThreadListInput{ChannelID: ch.ID, Status: query.Status, ProjectID: query.ProjectID, Limit: query.Limit, Cursor: query.Cursor, Unpaged: query.Limit == 0 && query.Cursor == ""})
 	if err != nil {
-		return web.Fail(err)
+		return pageError(err)
 	}
-	return web.JSON(map[string]any{"channel": ch, "threads": threads})
+	return web.JSON(map[string]any{"channel": ch, "threads": page.Threads, "pagination": page.Pagination})
 }
 
 type createThreadInput struct {
@@ -330,6 +331,7 @@ func CreateThread(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	board.NotifyThreadUpdated(r, &thread)
 	var initialPost *commands.PostAndCommandResult
 	if strings.TrimSpace(form.Body) != "" {
 		initialPost, err = commands.PostMessageAndRun(r, board.PostMessageInput{
@@ -363,16 +365,9 @@ func ShowThread(r *web.Request) *web.Response {
 	}
 	_ = model.Load(r, &thread, "channel", "project", "created_by", "assignee")
 
-	messages, err := model.Query[models.Message]().
-		WhereEq("thread_id", thread.ID).
-		OrderBy("id").
-		With("sender").
-		Get(r)
+	page, err := messagePage(r, thread.ID)
 	if err != nil {
-		return web.Fail(err)
-	}
-	if err := models.HydrateMessageReplies(r, messages); err != nil {
-		return web.Fail(err)
+		return pageError(err)
 	}
 	runs, err := model.Query[models.CommandRun]().
 		WhereEq("thread_id", thread.ID).
@@ -386,7 +381,8 @@ func ShowThread(r *web.Request) *web.Response {
 
 	return web.JSON(map[string]any{
 		"thread":       thread,
-		"messages":     messages,
+		"messages":     page.Messages,
+		"pagination":   page.Pagination,
 		"command_runs": runs,
 	})
 }
@@ -477,6 +473,9 @@ func UpdateThread(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	if len(updates) > 0 {
+		board.NotifyThreadUpdated(r, &updated)
+	}
 	return web.JSON(map[string]any{"thread": updated})
 }
 
@@ -493,18 +492,11 @@ func ListMessages(r *web.Request) *web.Response {
 	if !ok {
 		return web.Abort(http.StatusForbidden)
 	}
-	messages, err := model.Query[models.Message]().
-		WhereEq("thread_id", thread.ID).
-		OrderBy("id").
-		With("sender").
-		Get(r)
+	page, err := messagePage(r, thread.ID)
 	if err != nil {
-		return web.Fail(err)
+		return pageError(err)
 	}
-	if err := models.HydrateMessageReplies(r, messages); err != nil {
-		return web.Fail(err)
-	}
-	return web.JSON(map[string]any{"messages": messages})
+	return web.JSON(page)
 }
 
 type postMessageInput struct {

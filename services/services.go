@@ -12,12 +12,14 @@ import (
 
 	"app/services/githubclient"
 	"app/services/inboxhub"
+	"app/services/livehub"
 )
 
 type Services struct {
 	Github               *githubclient.Client
 	Webhook              *http.Client
 	InboxHub             *inboxhub.Hub
+	LiveHub              *livehub.Hub
 	Auth                 AuthPolicy
 	AllowPrivateWebhooks bool
 	WakeGraceDelay       time.Duration
@@ -51,6 +53,7 @@ func New(env *config.Env, app *laravel.App) Services {
 		},
 		Webhook:              &http.Client{Timeout: 15 * time.Second},
 		InboxHub:             inboxhub.New(),
+		LiveHub:              livehub.New(),
 		Auth:                 ParseAuthPolicy(env),
 		AllowPrivateWebhooks: allowPrivateWebhooks,
 		WakeGraceDelay:       wakeGrace,

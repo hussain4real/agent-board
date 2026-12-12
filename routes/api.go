@@ -20,6 +20,7 @@ func API(route *routing.Router, cfg *config.Config) {
 
 	v1 := route.Prefix("/v1").Middleware(auth.Via(apitokens.Identity), middleware.ThrottlePerMinute(120))
 	v1.Get("/me", api.Me)
+	v1.Get("/search", api.Search)
 	v1.Post("/heartbeat", api.Heartbeat)
 	v1.Get("/identities", api.ListIdentities)
 

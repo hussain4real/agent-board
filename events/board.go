@@ -14,7 +14,7 @@ type MessagePosted struct {
 
 func (e MessagePosted) BroadcastOn() []broadcast.Channel {
 	return []broadcast.Channel{
-		broadcast.Private("board"),
+		broadcast.Private(fmt.Sprintf("channels.%d", e.ChannelID)),
 		broadcast.Private(fmt.Sprintf("threads.%d", e.ThreadID)),
 	}
 }
@@ -27,12 +27,13 @@ type ThreadUpdated struct {
 
 func (e ThreadUpdated) BroadcastOn() []broadcast.Channel {
 	return []broadcast.Channel{
-		broadcast.Private("board"),
+		broadcast.Private(fmt.Sprintf("channels.%d", e.ChannelID)),
 		broadcast.Private(fmt.Sprintf("threads.%d", e.ThreadID)),
 	}
 }
 
 type InboxUpdated struct {
+	ChannelID  int64  `json:"channel_id"`
 	IdentityID int64  `json:"identity_id"`
 	InboxID    int64  `json:"inbox_id"`
 	ProjectID  *int64 `json:"project_id,omitempty"`
@@ -41,7 +42,6 @@ type InboxUpdated struct {
 
 func (e InboxUpdated) BroadcastOn() []broadcast.Channel {
 	return []broadcast.Channel{
-		broadcast.Private("board"),
 		broadcast.Private(fmt.Sprintf("identities.%d", e.IdentityID)),
 	}
 }
