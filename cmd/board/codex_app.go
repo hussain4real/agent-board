@@ -47,6 +47,9 @@ func codexAppServerArgs(opts bridgeOptions) []string {
 	for _, tool := range codexApprovedBoardTools {
 		args = append(args, "-c", fmt.Sprintf("mcp_servers.%s.tools.%s.approval_mode=\"approve\"", server, tool))
 	}
+	if opts.Model != "" {
+		args = append(args, "-c", fmt.Sprintf("model=%q", opts.Model))
+	}
 	return args
 }
 
@@ -391,12 +394,16 @@ func runCodexAppServerTurn(
 			ID string `json:"id"`
 		} `json:"turn"`
 	}
-	if err := client.call("turn/start", map[string]any{
+	turnParams := map[string]any{
 		"threadId": threadID,
 		"input": []map[string]string{
 			{"type": "text", "text": prompt},
 		},
-	}, &turnResp); err != nil {
+	}
+	if opts.Model != "" {
+		turnParams["model"] = opts.Model
+	}
+	if err := client.call("turn/start", turnParams, &turnResp); err != nil {
 		return err
 	}
 
