@@ -120,7 +120,6 @@ export interface MessageRecipientDelivery {
     reason: string;
     state: InboxItem['state'];
     delivery_stage: DeliveryStage;
-    claimed_by: string | null;
     claimed_at: string | null;
     dispatched_at: string | null;
     acked_at: string | null;

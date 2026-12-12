@@ -75,7 +75,11 @@ export function isRetryExhausted(item: {
     delivery_stage?: string | null;
     retry_count?: number;
     can_retry?: boolean;
+    replied?: boolean;
 }): boolean {
+    if (item.replied) {
+        return false;
+    }
     const stage = normalizeDeliveryStage(item.delivery_stage, item.state);
     return (
         item.state === 'failed' && stage === 'failed' && !item.can_retry && (item.retry_count ?? 0) >= MAX_INBOX_RETRIES

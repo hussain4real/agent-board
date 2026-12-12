@@ -28,7 +28,6 @@ type messageRecipientDelivery struct {
 	Reason              string     `json:"reason"`
 	State               string     `json:"state"`
 	DeliveryStage       string     `json:"delivery_stage"`
-	ClaimedBy           *string    `json:"claimed_by"`
 	ClaimedAt           *time.Time `json:"claimed_at"`
 	DispatchedAt        *time.Time `json:"dispatched_at"`
 	AckedAt             *time.Time `json:"acked_at"`
@@ -57,6 +56,26 @@ type inboxQueueItem struct {
 type messageReplyKey struct {
 	parentMessageID  int64
 	senderIdentityID int64
+}
+
+func safePublicLastError(raw *string) *string {
+	if raw == nil {
+		return nil
+	}
+	trimmed := strings.TrimSpace(*raw)
+	switch trimmed {
+	case "Runner unavailable before handoff",
+		"Handoff unconfirmed; check runner status",
+		"processing failed",
+		"timeout",
+		"permission denied",
+		"runner unavailable",
+		"worktree locked":
+		v := trimmed
+		return &v
+	default:
+		return nil
+	}
 }
 
 func effectiveDeliveryStage(item models.InboxItem) string {
@@ -121,6 +140,21 @@ func buildBoardMessages(ctx context.Context, threadID int64, messages []models.M
 			canManage = item.Recipient.CanManageToken(user)
 		}
 
+		replied := false
+		var replyMessageID *int64
+		var repliedAt *time.Time
+		replyKey := messageReplyKey{
+			parentMessageID:  item.MessageID,
+			senderIdentityID: item.RecipientIdentityID,
+		}
+		if reply, ok := repliesByKey[replyKey]; ok {
+			replyID := reply.ID
+			ts := reply.CreatedAt
+			replied = true
+			replyMessageID = &replyID
+			repliedAt = &ts
+		}
+
 		delivery := messageRecipientDelivery{
 			InboxItemID:         item.ID,
 			RecipientIdentityID: item.RecipientIdentityID,
@@ -131,26 +165,16 @@ func buildBoardMessages(ctx context.Context, threadID int64, messages []models.M
 			Reason:              item.Reason,
 			State:               item.State,
 			DeliveryStage:       effectiveDeliveryStage(item),
-			ClaimedBy:           item.ClaimedBy,
 			ClaimedAt:           item.ClaimedAt,
 			DispatchedAt:        item.DispatchedAt,
 			AckedAt:             item.AckedAt,
 			RetryCount:          item.RetryCount,
-			LastError:           item.LastError,
-			Retryable:           item.CanRetry(),
+			LastError:           safePublicLastError(item.LastError),
+			Retryable:           item.CanRetry() && !replied,
+			Replied:             replied,
+			ReplyMessageID:      replyMessageID,
+			RepliedAt:           repliedAt,
 			UpdatedAt:           item.UpdatedAt,
-		}
-
-		replyKey := messageReplyKey{
-			parentMessageID:  item.MessageID,
-			senderIdentityID: item.RecipientIdentityID,
-		}
-		if reply, ok := repliesByKey[replyKey]; ok {
-			replyID := reply.ID
-			repliedAt := reply.CreatedAt
-			delivery.Replied = true
-			delivery.ReplyMessageID = &replyID
-			delivery.RepliedAt = &repliedAt
 		}
 
 		byMessage[item.MessageID] = append(byMessage[item.MessageID], delivery)
@@ -165,7 +189,7 @@ func buildBoardMessages(ctx context.Context, threadID int64, messages []models.M
 	return result, nil
 }
 
-func buildInboxQueueItems(ctx context.Context, items []models.InboxItem) ([]inboxQueueItem, error) {
+func buildInboxQueueItems(ctx context.Context, items []models.InboxItem, user *models.User) ([]inboxQueueItem, error) {
 	result := make([]inboxQueueItem, len(items))
 	if len(items) == 0 {
 		return result, nil
@@ -236,23 +260,35 @@ func buildInboxQueueItems(ctx context.Context, items []models.InboxItem) ([]inbo
 				item.Message.Sender = &s
 			}
 		}
-		retryable := item.CanRetry()
-		item.DeliveryStage = effectiveDeliveryStage(item)
-
-		entry := inboxQueueItem{
-			InboxItem: item,
-			Retryable: retryable,
-		}
+		replied := false
+		var replyMessageID *int64
+		var repliedAt *time.Time
 		replyKey := messageReplyKey{
 			parentMessageID:  item.MessageID,
 			senderIdentityID: item.RecipientIdentityID,
 		}
 		if reply, ok := repliesByKey[replyKey]; ok {
 			replyID := reply.ID
-			repliedAt := reply.CreatedAt
-			entry.Replied = true
-			entry.ReplyMessageID = &replyID
-			entry.RepliedAt = &repliedAt
+			ts := reply.CreatedAt
+			replied = true
+			replyMessageID = &replyID
+			repliedAt = &ts
+		}
+
+		canManage := item.Recipient != nil && item.Recipient.CanManageToken(user)
+		if !canManage {
+			item.ClaimedBy = nil
+		}
+		item.LastError = safePublicLastError(item.LastError)
+		retryable := item.CanRetry() && !replied
+		item.DeliveryStage = effectiveDeliveryStage(item)
+
+		entry := inboxQueueItem{
+			InboxItem:      item,
+			Retryable:      retryable,
+			Replied:        replied,
+			ReplyMessageID: replyMessageID,
+			RepliedAt:      repliedAt,
 		}
 		result[i] = entry
 	}
@@ -272,9 +308,11 @@ func safeDeliveryReturnRedirect(raw string) string {
 	return "/inbox"
 }
 
-func retryConflictMessage(item models.InboxItem, handle string) string {
+func retryConflictMessage(item models.InboxItem, handle string, replied bool) string {
 	stage := effectiveDeliveryStage(item)
 	switch {
+	case replied:
+		return fmt.Sprintf("Cannot retry @%s because a reply already exists", handle)
 	case item.State == "failed" && stage == "failed" && item.RetryCount >= maxInboxRetries:
 		return fmt.Sprintf("Retry limit reached (%d/%d) for @%s", item.RetryCount, maxInboxRetries, handle)
 	case stage == "queued" || stage == "dispatching" || stage == "uncertain":
@@ -316,7 +354,12 @@ func RetryInboxItem(r *web.Request) *web.Response {
 	updated, err := board.RetryInbox(r, item.RecipientIdentityID, item.ID)
 	if err != nil {
 		if errors.Is(err, board.ErrInboxNotRetryable) {
-			inertia.Flash(r, "error", retryConflictMessage(item, recipient.Handle))
+			replied, _ := model.Query[models.Message]().
+				WhereEq("thread_id", item.ThreadID).
+				WhereEq("sender_identity_id", item.RecipientIdentityID).
+				WhereEq("reply_to_message_id", item.MessageID).
+				Exists(r)
+			inertia.Flash(r, "error", retryConflictMessage(item, recipient.Handle, replied))
 			return web.Redirect(redirectTo)
 		}
 		return web.Fail(err)

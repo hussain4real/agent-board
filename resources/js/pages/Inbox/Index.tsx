@@ -360,7 +360,7 @@ export default function InboxIndex({ items, stateFilter, identityFilter, project
                                                     </td>
                                                     <td className="px-4 py-3 text-right">
                                                         <div className="flex flex-wrap items-center justify-end gap-1.5">
-                                                            {item.can_retry && canManage && (
+                                                            {item.can_retry && canManage && !item.replied && (
                                                                 <button
                                                                     type="button"
                                                                     disabled={retryingId === item.id}

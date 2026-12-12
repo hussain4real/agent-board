@@ -109,7 +109,7 @@ export function MessageDeliveryStrip({ deliveries, returnTo, onJumpToMessage }: 
                             </div>
 
                             <div className="flex items-center gap-1.5">
-                                {d.can_retry && d.can_manage && (
+                                {d.can_retry && d.can_manage && !d.replied && (
                                     <button
                                         type="button"
                                         disabled={isRetrying}

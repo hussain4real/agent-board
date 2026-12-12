@@ -3,6 +3,7 @@ package feature_test
 import (
 	"fmt"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -71,9 +72,11 @@ func TestWebInboxRetryPermissionsChannelChecksAndConflicts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. Unauthenticated request redirects to login.
+	// 1. Unauthenticated form request redirects to login; JSON request returns 401.
 	client.Post(fmt.Sprintf("/inbox/%d/retry", itemID), url.Values{}).
 		AssertRedirect("/login")
+	client.PostJSON(fmt.Sprintf("/inbox/%d/retry", itemID), map[string]any{}).
+		AssertUnauthorized()
 
 	// 2. Non-owner user cannot retry another user's agent item.
 	client.ActingAs(&other).
@@ -224,6 +227,37 @@ func TestWebInboxRetryPermissionsChannelChecksAndConflicts(t *testing.T) {
 			})
 		})
 	}
+
+	// 7. Failed item that already has a linked reply cannot be retried.
+	if _, err := db.Table("inbox_items").WhereEq("id", itemID).Update(ctx, db.Values{
+		"state":          "failed",
+		"delivery_stage": "failed",
+		"retry_count":    0,
+		"last_error":     "Runner unavailable before handoff",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := board.PostMessage(ctx, board.PostMessageInput{
+		ThreadID:         publicThread.ID,
+		SenderIdentityID: ownerAgent.ID,
+		ReplyToMessageID: &postRes.Message.ID,
+		Body:             "Already investigated and fixed",
+		SkipGitHubSync:   true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	repliedResp := ownerAuthed.PostJSON(fmt.Sprintf("/inbox/%d/retry", itemID), map[string]any{
+		"return_to": "/inbox?state=failed",
+	}).AssertRedirect("/inbox?state=failed")
+	if msg := repliedResp.Flash[string]("error"); !strings.Contains(msg, "reply already exists") {
+		t.Fatalf("expected conflict flash mentioning existing reply, got %q", msg)
+	}
+	client.AssertDatabaseHas("inbox_items", db.Values{
+		"id":             itemID,
+		"state":          "failed",
+		"delivery_stage": "failed",
+		"retry_count":    0,
+	})
 }
 
 func TestWebMessageDeliveriesAndInboxExposeStageRepliesSeparateFromAck(t *testing.T) {
@@ -243,6 +277,7 @@ func TestWebMessageDeliveriesAndInboxExposeStageRepliesSeparateFromAck(t *testin
 	agentFailed, _ := createOwnedAgentWithToken(t, client, owner.ID, "agent-failed", "codex")
 	agentAcked, _ := createOwnedAgentWithToken(t, client, owner.ID, "agent-acked", "antigravity")
 	agentReplied, _ := createOwnedAgentWithToken(t, client, owner.ID, "agent-replied", "claude-code")
+	agentFailedReplied, _ := createOwnedAgentWithToken(t, client, owner.ID, "agent-failed-replied", "codex")
 	otherQueued, _ := createOwnedAgentWithToken(t, client, other.ID, "other-queued", "codex")
 
 	ch, err := model.Query[models.Channel]().WhereEq("slug", "engineering").First(ctx)
@@ -259,10 +294,11 @@ func TestWebMessageDeliveriesAndInboxExposeStageRepliesSeparateFromAck(t *testin
 		ThreadID:         thread.ID,
 		SenderIdentityID: ownerHuman.ID,
 		Body: fmt.Sprintf(
-			"@%s @%s @%s @%s please review Phase 1",
+			"@%s @%s @%s @%s @%s please review Phase 1",
 			agentFailed.Handle,
 			agentAcked.Handle,
 			agentReplied.Handle,
+			agentFailedReplied.Handle,
 			otherQueued.Handle,
 		),
 		SkipGitHubSync: true,
@@ -270,8 +306,8 @@ func TestWebMessageDeliveriesAndInboxExposeStageRepliesSeparateFromAck(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(parentPost.InboxItems) != 4 {
-		t.Fatalf("expected 4 inbox items, got %d", len(parentPost.InboxItems))
+	if len(parentPost.InboxItems) != 5 {
+		t.Fatalf("expected 5 inbox items, got %d", len(parentPost.InboxItems))
 	}
 
 	itemByRecipient := make(map[int64]models.InboxItem, len(parentPost.InboxItems))
@@ -281,12 +317,13 @@ func TestWebMessageDeliveriesAndInboxExposeStageRepliesSeparateFromAck(t *testin
 
 	now := time.Now().UTC().Truncate(time.Second)
 
-	// agent-failed: confirmed pre-handoff failure with retry_count=1 -> retryable
+	// agent-failed: confirmed pre-handoff failure with sanitized backend error & retry_count=1 -> retryable
 	if _, err := db.Table("inbox_items").WhereEq("id", itemByRecipient[agentFailed.ID].ID).Update(ctx, db.Values{
 		"state":          "failed",
 		"delivery_stage": "failed",
 		"retry_count":    1,
-		"last_error":     "bridge offline",
+		"claimed_by":     "bridge:dev-laptop.local:agent-board:tok1",
+		"last_error":     "Runner unavailable before handoff",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -321,21 +358,50 @@ func TestWebMessageDeliveriesAndInboxExposeStageRepliesSeparateFromAck(t *testin
 		t.Fatal(err)
 	}
 
-	// other-queued: queued in another user's agent -> not retryable, not manageable by owner
+	// agent-failed-replied: state=failed, delivery_stage=failed, legacy raw last_error, AND already replied -> can_retry MUST be false, legacy last_error MUST be stripped
+	if _, err := db.Table("inbox_items").WhereEq("id", itemByRecipient[agentFailedReplied.ID].ID).Update(ctx, db.Values{
+		"state":          "failed",
+		"delivery_stage": "failed",
+		"retry_count":    0,
+		"claimed_by":     "bridge:secret-host.local:agent-board:tok2",
+		"last_error":     "legacy stderr: /Users/dev/secret_token=xyz",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	failedReplyPost, err := board.PostMessage(ctx, board.PostMessageInput{
+		ThreadID:         thread.ID,
+		SenderIdentityID: agentFailedReplied.ID,
+		ReplyToMessageID: &parentPost.Message.ID,
+		Body:             "Completed via fallback",
+		SkipGitHubSync:   true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// other-queued: queued in another user's agent with host claimed_by -> not retryable, not manageable by owner
 	if _, err := db.Table("inbox_items").WhereEq("id", itemByRecipient[otherQueued.ID].ID).Update(ctx, db.Values{
 		"state":          "claimed",
 		"delivery_stage": "queued",
+		"claimed_by":     "bridge:other-host.local:agent-board:tok3",
 		"claimed_at":     now,
 		"dispatched_at":  now,
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	// 1. Thread page exposes per-recipient delivery on the original message.
+	// 1. Thread page exposes per-recipient delivery on the original message without leaking claimed_by or legacy last_error.
 	threadResp := client.ActingAs(&owner).
 		Get(fmt.Sprintf("/threads/%d", thread.ID)).
 		AssertOK().
 		AssertInertia("Board/Index")
+
+	if strings.Contains(threadResp.Body, "dev-laptop.local") ||
+		strings.Contains(threadResp.Body, "secret-host.local") ||
+		strings.Contains(threadResp.Body, "other-host.local") ||
+		strings.Contains(threadResp.Body, "secret_token=xyz") {
+		t.Fatalf("shared thread props leaked claimed_by host data or legacy last_error")
+	}
 
 	type threadMessageProp struct {
 		ID         int64 `json:"id"`
@@ -357,13 +423,13 @@ func TestWebMessageDeliveriesAndInboxExposeStageRepliesSeparateFromAck(t *testin
 		} `json:"deliveries"`
 	}
 	messages := threadResp.Prop[[]threadMessageProp]("messages")
-	if len(messages) < 2 {
-		t.Fatalf("expected at least 2 messages in thread, got %d", len(messages))
+	if len(messages) < 3 {
+		t.Fatalf("expected at least 3 messages in thread, got %d", len(messages))
 	}
 
 	deliveries := messages[0].Deliveries
-	if len(deliveries) != 4 {
-		t.Fatalf("expected 4 deliveries on parent message, got %d", len(deliveries))
+	if len(deliveries) != 5 {
+		t.Fatalf("expected 5 deliveries on parent message, got %d", len(deliveries))
 	}
 
 	byHandle := make(map[string]int, len(deliveries))
@@ -375,8 +441,8 @@ func TestWebMessageDeliveriesAndInboxExposeStageRepliesSeparateFromAck(t *testin
 	if dFailed.State != "failed" || dFailed.DeliveryStage != "failed" || dFailed.RetryCount != 1 || !dFailed.CanRetry || !dFailed.CanManage {
 		t.Fatalf("unexpected failed delivery payload: %+v", dFailed)
 	}
-	if dFailed.LastError == nil || *dFailed.LastError != "bridge offline" {
-		t.Fatalf("expected last_error 'bridge offline', got %v", dFailed.LastError)
+	if dFailed.LastError == nil || *dFailed.LastError != "Runner unavailable before handoff" {
+		t.Fatalf("expected sanitized last_error, got %v", dFailed.LastError)
 	}
 	if dFailed.Replied || dFailed.ReplyMessageID != nil {
 		t.Fatalf("expected failed delivery not replied, got %+v", dFailed)
@@ -398,22 +464,38 @@ func TestWebMessageDeliveriesAndInboxExposeStageRepliesSeparateFromAck(t *testin
 		t.Fatalf("reply must stay separate from ack, got state=%q acked_at=%v", dReplied.State, dReplied.AckedAt)
 	}
 
+	dFailedReplied := deliveries[byHandle[agentFailedReplied.Handle]]
+	if !dFailedReplied.Replied || dFailedReplied.ReplyMessageID == nil || *dFailedReplied.ReplyMessageID != failedReplyPost.Message.ID {
+		t.Fatalf("expected failed-replied delivery linked to message %d, got %+v", failedReplyPost.Message.ID, dFailedReplied)
+	}
+	if dFailedReplied.CanRetry {
+		t.Fatalf("retry must be suppressed when a reply already exists: %+v", dFailedReplied)
+	}
+	if dFailedReplied.LastError != nil {
+		t.Fatalf("legacy raw last_error must be omitted from shared thread props, got %q", *dFailedReplied.LastError)
+	}
+
 	dQueued := deliveries[byHandle[otherQueued.Handle]]
 	if dQueued.DeliveryStage != "queued" || dQueued.CanRetry || dQueued.CanManage || dQueued.Replied {
 		t.Fatalf("unexpected queued delivery payload: %+v", dQueued)
 	}
 
-	// 2. /inbox page exposes matching delivery_stage, can_retry, retry_count, last_error, and replied links.
+	// 2. /inbox page exposes matching delivery_stage, can_retry, retry_count, sanitized last_error, and replied links.
 	inboxResp := client.ActingAs(&owner).
 		Get("/inbox").
 		AssertOK().
 		AssertInertia("Inbox/Index")
+
+	if strings.Contains(inboxResp.Body, "other-host.local") || strings.Contains(inboxResp.Body, "secret_token=xyz") {
+		t.Fatalf("/inbox leaked another user's claimed_by or legacy last_error")
+	}
 
 	type inboxItemProp struct {
 		ID                  int64   `json:"id"`
 		RecipientIdentityID int64   `json:"recipient_identity_id"`
 		State               string  `json:"state"`
 		DeliveryStage       string  `json:"delivery_stage"`
+		ClaimedBy           *string `json:"claimed_by"`
 		DispatchedAt        *string `json:"dispatched_at"`
 		RetryCount          int     `json:"retry_count"`
 		LastError           *string `json:"last_error"`
@@ -435,6 +517,9 @@ func TestWebMessageDeliveriesAndInboxExposeStageRepliesSeparateFromAck(t *testin
 	if !inboxItems[failedIdx].CanRetry || inboxItems[failedIdx].DeliveryStage != "failed" || inboxItems[failedIdx].RetryCount != 1 {
 		t.Fatalf("unexpected failed inbox item: %+v", inboxItems[failedIdx])
 	}
+	if inboxItems[failedIdx].LastError == nil || *inboxItems[failedIdx].LastError != "Runner unavailable before handoff" {
+		t.Fatalf("expected sanitized last_error in /inbox, got %v", inboxItems[failedIdx].LastError)
+	}
 
 	repliedIdx, ok := inboxByID[itemByRecipient[agentReplied.ID].ID]
 	if !ok {
@@ -442,6 +527,22 @@ func TestWebMessageDeliveriesAndInboxExposeStageRepliesSeparateFromAck(t *testin
 	}
 	if !inboxItems[repliedIdx].Replied || inboxItems[repliedIdx].ReplyMessageID == nil || *inboxItems[repliedIdx].ReplyMessageID != replyPost.Message.ID {
 		t.Fatalf("expected replied inbox item linked to %d, got %+v", replyPost.Message.ID, inboxItems[repliedIdx])
+	}
+
+	failedRepliedIdx, ok := inboxByID[itemByRecipient[agentFailedReplied.ID].ID]
+	if !ok {
+		t.Fatalf("expected failed-replied item in /inbox props")
+	}
+	if !inboxItems[failedRepliedIdx].Replied || inboxItems[failedRepliedIdx].CanRetry || inboxItems[failedRepliedIdx].LastError != nil {
+		t.Fatalf("failed-replied /inbox item must suppress retry and legacy error: %+v", inboxItems[failedRepliedIdx])
+	}
+
+	otherQueuedIdx, ok := inboxByID[itemByRecipient[otherQueued.ID].ID]
+	if !ok {
+		t.Fatalf("expected other-queued item in /inbox props")
+	}
+	if inboxItems[otherQueuedIdx].ClaimedBy != nil {
+		t.Fatalf("non-owned /inbox item must not expose claimed_by, got %q", *inboxItems[otherQueuedIdx].ClaimedBy)
 	}
 
 	ackedIdx, ok := inboxByID[itemByRecipient[agentAcked.ID].ID]

@@ -1132,7 +1132,7 @@ func InboxIndex(r *web.Request) *web.Response {
 		}
 		filteredItems = append(filteredItems, items[i])
 	}
-	queueItems, err := buildInboxQueueItems(r, filteredItems)
+	queueItems, err := buildInboxQueueItems(r, filteredItems, models.CurrentUser(r))
 	if err != nil {
 		return web.Fail(err)
 	}
