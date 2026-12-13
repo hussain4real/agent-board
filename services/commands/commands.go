@@ -155,6 +155,7 @@ func Execute(ctx context.Context, input ExecuteInput) (*models.CommandRun, error
 			ThreadID:         thread.ID,
 			SenderIdentityID: bot.ID,
 			Kind:             "command_result",
+			SuppressMentions: cmd.HandlerType == "github_dispatch",
 			Body:             fmt.Sprintf("Command `/%s` failed: %s", cmd.Name, errText),
 			Metadata: map[string]any{
 				"command":        cmd.Name,
@@ -175,6 +176,7 @@ func Execute(ctx context.Context, input ExecuteInput) (*models.CommandRun, error
 		ThreadID:             thread.ID,
 		SenderIdentityID:     bot.ID,
 		Kind:                 "command_result",
+		SuppressMentions:     cmd.HandlerType == "github_dispatch",
 		Body:                 output,
 		Reason:               "command",
 		ExplicitRecipientIDs: explicitTargets,
@@ -518,23 +520,19 @@ func runGithubDispatch(ctx context.Context, cmd *models.Command, thread *models.
 }
 
 func resolveGithubDispatchTarget(ctx context.Context, cmd *models.Command, thread *models.Thread) (string, string, error) {
-	var threadProject *models.Project
-	if thread.ProjectID != nil && *thread.ProjectID > 0 {
-		if p, err := model.Find[models.Project](ctx, *thread.ProjectID); err == nil && !p.IsArchived {
-			threadProject = &p
-		}
+	channel, err := model.Find[models.Channel](ctx, thread.ChannelID)
+	if err != nil {
+		return "", "", err
 	}
-
-	var channel *models.Channel
-	var channelProject *models.Project
-	if ch, err := model.Find[models.Channel](ctx, thread.ChannelID); err == nil {
-		channel = &ch
-		if ch.DefaultProjectID != nil && *ch.DefaultProjectID > 0 {
-			if threadProject != nil && threadProject.ID == *ch.DefaultProjectID {
-				channelProject = threadProject
-			} else if p, err := model.Find[models.Project](ctx, *ch.DefaultProjectID); err == nil && !p.IsArchived {
-				channelProject = &p
-			}
+	threadProject, err := dispatchProject(ctx, thread.ProjectID)
+	if err != nil {
+		return "", "", err
+	}
+	channelProject := threadProject
+	if channel.DefaultProjectID == nil || threadProject == nil || threadProject.ID != *channel.DefaultProjectID {
+		channelProject, err = dispatchProject(ctx, channel.DefaultProjectID)
+		if err != nil {
+			return "", "", err
 		}
 	}
 
@@ -548,32 +546,50 @@ func resolveGithubDispatchTarget(ctx context.Context, cmd *models.Command, threa
 	if repo == "" && channelProject != nil {
 		repo = trimmedString(channelProject.GithubRepo)
 	}
-	if repo == "" && channel != nil {
+	if repo == "" {
 		repo = trimmedString(channel.GithubRepo)
 	}
 	if repo == "" {
 		return "", "", errors.New("github_repo is required for github_dispatch command")
 	}
 
-	ref := resolveProjectDefaultBranch(ctx, repo, threadProject, channelProject)
-	return repo, ref, nil
+	ref, err := resolveProjectDefaultBranch(ctx, repo, threadProject, channelProject)
+	return repo, ref, err
 }
 
-func resolveProjectDefaultBranch(ctx context.Context, repo string, candidates ...*models.Project) string {
+func dispatchProject(ctx context.Context, id *int64) (*models.Project, error) {
+	if id == nil || *id <= 0 {
+		return nil, nil
+	}
+	p, err := model.Find[models.Project](ctx, *id)
+	if err != nil {
+		return nil, err
+	}
+	if p.IsArchived {
+		return nil, nil
+	}
+	return &p, nil
+}
+
+func resolveProjectDefaultBranch(ctx context.Context, repo string, candidates ...*models.Project) (string, error) {
 	for _, p := range candidates {
 		if p == nil || p.IsArchived {
 			continue
 		}
 		if projRepo := trimmedString(p.GithubRepo); projRepo != "" && strings.EqualFold(projRepo, repo) {
 			if branch := trimmedString(p.DefaultBranch); branch != "" {
-				return branch
+				return branch, nil
 			}
 		}
 	}
 
-	if proj, err := findActiveProjectByRepo(ctx, repo); err == nil && proj != nil {
+	proj, err := findActiveProjectByRepo(ctx, repo)
+	if err != nil {
+		return "", err
+	}
+	if proj != nil {
 		if branch := trimmedString(proj.DefaultBranch); branch != "" {
-			return branch
+			return branch, nil
 		}
 	}
 
@@ -583,12 +599,12 @@ func resolveProjectDefaultBranch(ctx context.Context, repo string, candidates ..
 		}
 		if trimmedString(p.GithubRepo) == "" {
 			if branch := trimmedString(p.DefaultBranch); branch != "" {
-				return branch
+				return branch, nil
 			}
 		}
 	}
 
-	return "main"
+	return "main", nil
 }
 
 func findActiveProjectByRepo(ctx context.Context, repo string) (*models.Project, error) {

@@ -55,6 +55,8 @@ func TestCloudWakeRecoveryAndRollback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	pushes, unsubscribe := services.From(ctx).InboxHub.Subscribe(item.RecipientIdentityID)
+	defer unsubscribe()
 	cancel := errors.New("rollback")
 	var rolledBack int64
 	err = db.Transaction(ctx, func(tx context.Context) error {
@@ -71,6 +73,9 @@ func TestCloudWakeRecoveryAndRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	client.AssertDatabaseMissing("cloud_wakes", db.Values{"inbox_id": rolledBack})
+	if len(pushes) != 0 {
+		t.Fatal("rolled-back inbox item reached the live runner")
+	}
 	if err := wake.Drain(ctx); err != nil {
 		t.Fatal(err)
 	}

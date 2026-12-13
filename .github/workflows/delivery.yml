@@ -35,4 +35,4 @@ jobs:
             - run: go vet ./...
             - run: go test -race -count=1 ./cmd/board
             - run: go test -race -count=1 ./services/livehub
-            - run: go test -count=1 ./tests/feature -run 'Inbox|MCP|MessageDeliveries|Presence|WaitingOn|Nudge|Search|Pagination|Broadcast|LiveEvents|Phase3|Wake|GitHub|Github|Workflow|Phase4'
+            - run: go test -count=1 ./tests/feature -run 'Inbox|MCP|MessageDeliveries|Presence|WaitingOn|Nudge|Search|Pagination|Broadcast|LiveEvents|Phase3|Wake|DelayedSpawner|GitHub|Github|Workflow|Phase4'

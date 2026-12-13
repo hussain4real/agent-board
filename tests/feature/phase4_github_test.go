@@ -249,6 +249,7 @@ func TestPhase4WorkflowDispatchSelectsProjectDefaultBranch(t *testing.T) {
 	}
 
 	// Verify command result message in threadAPI mentions the selected branch.
+	client.AssertDatabaseMissing("inbox_items", db.Values{"recipient_identity_id": sender.ID, "reason": "command"})
 	msgs, err := model.Query[models.Message]().
 		WhereEq("thread_id", threadAPI.ID).
 		WhereEq("kind", "command_result").

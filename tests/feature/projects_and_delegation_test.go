@@ -527,9 +527,10 @@ func TestDelayedSpawnerFallbackDeliveredOutOfOrderAfterNewerProjectItem(t *testi
 
 	// Multi-project spawner listens for both projects; hot session only listens for oo-alpha and ignores it.
 	cancelSpawner, spawnerCh := startAsyncStream(t, client, agentToken, "/api/v1/inbox/stream?projects=oo-alpha,oo-beta&mode=spawner", "")
+	defer cancelSpawner()
 	waitForSubscriber(t, ctx, agent.ID)
 
-	_, unsubHot := services.From(ctx).InboxHub.SubscribeWithFilter(agent.ID, inboxhub.SubscriptionFilter{
+	hot, unsubHot := services.From(ctx).InboxHub.SubscribeWithFilter(agent.ID, inboxhub.SubscriptionFilter{
 		ProjectIDs: map[int64]struct{}{projA.ID: {}},
 		Mode:       inboxhub.ModeSession,
 	})
@@ -546,7 +547,13 @@ func TestDelayedSpawnerFallbackDeliveredOutOfOrderAfterNewerProjectItem(t *testi
 		}).AssertCreated()
 	}()
 
-	time.Sleep(15 * time.Millisecond)
+	// The two HTTP requests share a test transaction. Wait for alpha's savepoint
+	// to commit before starting beta, while the spawner is still in its grace period.
+	select {
+	case <-hot:
+	case <-time.After(3 * time.Second):
+		t.Fatal("alpha did not reach the hot session")
+	}
 	client.WithToken(senderToken).PostJSON(fmt.Sprintf("/api/v1/threads/%d/delegate", thread.ID), map[string]any{
 		"recipient_handle": agent.Handle,
 		"project_slug":     projB.Slug,

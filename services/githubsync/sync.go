@@ -175,7 +175,20 @@ func HandleWebhookDelivery(ctx context.Context, eventName, deliveryID string, pa
 		return &SyncResult{Ignored: true, Reason: "pong"}, nil
 	}
 
-	cleanDeliveryID := normalizeKey(deliveryID)
+	// A delivery may write to several linked PRs. Record it only if every post commits.
+	var result *SyncResult
+	err := db.Transaction(ctx, func(tx context.Context) error {
+		var err error
+		result, err = syncDelivery(tx, repo, eventName, normalizeKey(deliveryID), &p)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+func syncDelivery(ctx context.Context, repo, eventName, cleanDeliveryID string, p *webhookPayload) (*SyncResult, error) {
 	if cleanDeliveryID != "" {
 		exists, err := model.Query[models.GithubWebhookEvent]().
 			WhereEq("delivery_id", cleanDeliveryID).
@@ -193,7 +206,9 @@ func HandleWebhookDelivery(ctx context.Context, eventName, deliveryID string, pa
 		if p.Issue == nil {
 			return &SyncResult{Ignored: true, Reason: "missing issue payload"}, nil
 		}
-		if integration, err := findIntegration(ctx, repo); err == nil && integration != nil && !integration.SyncIssues {
+		if integration, err := findIntegration(ctx, repo); err != nil {
+			return nil, err
+		} else if integration != nil && !integration.SyncIssues {
 			return &SyncResult{Ignored: true, Reason: "issue sync disabled"}, nil
 		}
 		kind := "issue"
@@ -206,28 +221,30 @@ func HandleWebhookDelivery(ctx context.Context, eventName, deliveryID string, pa
 		if p.PullRequest == nil {
 			return &SyncResult{Ignored: true, Reason: "missing pull_request payload"}, nil
 		}
-		if integration, err := findIntegration(ctx, repo); err == nil && integration != nil && !integration.SyncIssues {
+		if integration, err := findIntegration(ctx, repo); err != nil {
+			return nil, err
+		} else if integration != nil && !integration.SyncIssues {
 			return &SyncResult{Ignored: true, Reason: "issue/pr sync disabled"}, nil
 		}
 		return syncIssueOrPRWithDelivery(ctx, eventName, cleanDeliveryID, repo, "pr", p.Action, p.PullRequest.Number, p.PullRequest.Title, p.PullRequest.Body, p.PullRequest.State, p.PullRequest.Draft, p.PullRequest.HTMLURL, p.PullRequest.User.Login)
 
 	case "issue_comment":
-		return syncIssueComment(ctx, repo, cleanDeliveryID, &p)
+		return syncIssueComment(ctx, repo, cleanDeliveryID, p)
 
 	case "pull_request_review":
-		return syncPullRequestReview(ctx, repo, cleanDeliveryID, &p)
+		return syncPullRequestReview(ctx, repo, cleanDeliveryID, p)
 
 	case "pull_request_review_comment":
-		return syncPullRequestReviewComment(ctx, repo, cleanDeliveryID, &p)
+		return syncPullRequestReviewComment(ctx, repo, cleanDeliveryID, p)
 
 	case "workflow_run":
-		return syncWorkflowRunFailure(ctx, repo, cleanDeliveryID, &p)
+		return syncWorkflowRunFailure(ctx, repo, cleanDeliveryID, p)
 
 	case "check_suite":
-		return syncCheckSuiteFailure(ctx, repo, cleanDeliveryID, &p)
+		return syncCheckSuiteFailure(ctx, repo, cleanDeliveryID, p)
 
 	case "check_run":
-		return syncCheckRunFailure(ctx, repo, cleanDeliveryID, &p)
+		return syncCheckRunFailure(ctx, repo, cleanDeliveryID, p)
 
 	default:
 		return &SyncResult{Ignored: true, Reason: "unhandled event " + eventName}, nil
@@ -249,10 +266,11 @@ func syncIssueOrPRWithDelivery(ctx context.Context, eventName, deliveryID, repo,
 
 	res, err := syncIssueOrPR(ctx, repo, kind, action, number, title, body, ghState, draft, htmlURL, authorLogin)
 	if err != nil {
-		releaseWebhookEvent(ctx, claimed)
 		return nil, err
 	}
-	completeWebhookEvent(ctx, claimed, res.ThreadID, res.MessageID)
+	if err := completeWebhookEvent(ctx, claimed, res.ThreadID, res.MessageID); err != nil {
+		return nil, err
+	}
 	return res, nil
 }
 
@@ -263,7 +281,9 @@ func syncIssueComment(ctx context.Context, repo, deliveryID string, p *webhookPa
 	if p.Action != "created" {
 		return &SyncResult{Ignored: true, Reason: "ignored comment action " + p.Action}, nil
 	}
-	if integration, err := findIntegration(ctx, repo); err == nil && integration != nil && !integration.SyncComments {
+	if integration, err := findIntegration(ctx, repo); err != nil {
+		return nil, err
+	} else if integration != nil && !integration.SyncComments {
 		return &SyncResult{Ignored: true, Reason: "comment sync disabled"}, nil
 	}
 	if strings.Contains(p.Comment.Body, boardMarkerPrefix) {
@@ -334,13 +354,14 @@ func syncIssueComment(ctx context.Context, repo, deliveryID string, p *webhookPa
 		},
 	})
 	if err != nil {
-		releaseWebhookEvent(ctx, claimed)
 		if db.IsUniqueViolation(err) {
 			return &SyncResult{Ignored: true, Reason: "duplicate github_comment_id"}, nil
 		}
 		return nil, err
 	}
-	completeWebhookEvent(ctx, claimed, thread.ID, res.Message.ID)
+	if err := completeWebhookEvent(ctx, claimed, thread.ID, res.Message.ID); err != nil {
+		return nil, err
+	}
 	return &SyncResult{
 		ThreadID:  thread.ID,
 		MessageID: res.Message.ID,
@@ -354,7 +375,9 @@ func syncPullRequestReview(ctx context.Context, repo, deliveryID string, p *webh
 	if p.Action != "submitted" {
 		return &SyncResult{Ignored: true, Reason: "ignored review action " + p.Action}, nil
 	}
-	if integration, err := findIntegration(ctx, repo); err == nil && integration != nil && !integration.SyncComments {
+	if integration, err := findIntegration(ctx, repo); err != nil {
+		return nil, err
+	} else if integration != nil && !integration.SyncComments {
 		return &SyncResult{Ignored: true, Reason: "comment sync disabled"}, nil
 	}
 	if strings.Contains(p.Review.Body, boardMarkerPrefix) {
@@ -427,10 +450,11 @@ func syncPullRequestReview(ctx context.Context, repo, deliveryID string, p *webh
 		},
 	})
 	if err != nil {
-		releaseWebhookEvent(ctx, claimed)
 		return nil, err
 	}
-	completeWebhookEvent(ctx, claimed, thread.ID, res.Message.ID)
+	if err := completeWebhookEvent(ctx, claimed, thread.ID, res.Message.ID); err != nil {
+		return nil, err
+	}
 	return &SyncResult{
 		ThreadID:  thread.ID,
 		MessageID: res.Message.ID,
@@ -444,7 +468,9 @@ func syncPullRequestReviewComment(ctx context.Context, repo, deliveryID string, 
 	if p.Action != "created" {
 		return &SyncResult{Ignored: true, Reason: "ignored review comment action " + p.Action}, nil
 	}
-	if integration, err := findIntegration(ctx, repo); err == nil && integration != nil && !integration.SyncComments {
+	if integration, err := findIntegration(ctx, repo); err != nil {
+		return nil, err
+	} else if integration != nil && !integration.SyncComments {
 		return &SyncResult{Ignored: true, Reason: "comment sync disabled"}, nil
 	}
 	if strings.Contains(p.Comment.Body, boardMarkerPrefix) {
@@ -521,10 +547,11 @@ func syncPullRequestReviewComment(ctx context.Context, repo, deliveryID string, 
 		},
 	})
 	if err != nil {
-		releaseWebhookEvent(ctx, claimed)
 		return nil, err
 	}
-	completeWebhookEvent(ctx, claimed, thread.ID, res.Message.ID)
+	if err := completeWebhookEvent(ctx, claimed, thread.ID, res.Message.ID); err != nil {
+		return nil, err
+	}
 	return &SyncResult{
 		ThreadID:  thread.ID,
 		MessageID: res.Message.ID,
@@ -782,13 +809,15 @@ func postCIFailureToThreads(
 			Body:             body,
 			Reason:           "github_sync",
 			SkipGitHubSync:   true,
+			SuppressMentions: true,
 			Metadata:         meta,
 		})
 		if err != nil {
-			releaseWebhookEvent(ctx, claimed)
 			return nil, err
 		}
-		completeWebhookEvent(ctx, claimed, tid, res.Message.ID)
+		if err := completeWebhookEvent(ctx, claimed, tid, res.Message.ID); err != nil {
+			return nil, err
+		}
 		if eventDeliveryID != "" {
 			deliveryUsed = true
 		}
@@ -827,10 +856,11 @@ func syncIssueOrPR(ctx context.Context, repo, kind, action string, number int64,
 		statusUpdate = "review"
 	}
 	if statusUpdate != "" && thread.Status != statusUpdate {
-		if err := model.Update(ctx, &thread, db.Values{"status": statusUpdate}); err == nil {
-			thread.Status = statusUpdate
-			board.NotifyThreadUpdated(ctx, &thread)
+		if err := model.Update(ctx, &thread, db.Values{"status": statusUpdate}); err != nil {
+			return nil, err
 		}
+		thread.Status = statusUpdate
+		board.NotifyThreadUpdated(ctx, &thread)
 	}
 
 	if created {
@@ -961,17 +991,6 @@ func findLinkedThreads(ctx context.Context, repo string, numbers []int64) ([]mod
 	if len(numbers) == 0 {
 		return nil, nil
 	}
-	threads, err := model.Query[models.Thread]().
-		WhereEq("github_repo", repo).
-		WhereIn("github_issue_number", numbers).
-		OrderBy("id").
-		Get(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if len(threads) > 0 {
-		return threads, nil
-	}
 	return model.Query[models.Thread]().
 		WhereRaw("LOWER(github_repo) = ?", strings.ToLower(repo)).
 		WhereIn("github_issue_number", numbers).
@@ -1023,16 +1042,9 @@ func claimWebhookEvent(ctx context.Context, dedupeKey, deliveryID, eventName, re
 	return &ev, false, nil
 }
 
-func releaseWebhookEvent(ctx context.Context, ev *models.GithubWebhookEvent) {
+func completeWebhookEvent(ctx context.Context, ev *models.GithubWebhookEvent, threadID, messageID int64) error {
 	if ev == nil || ev.ID <= 0 {
-		return
-	}
-	_ = model.Delete(ctx, ev)
-}
-
-func completeWebhookEvent(ctx context.Context, ev *models.GithubWebhookEvent, threadID, messageID int64) {
-	if ev == nil || ev.ID <= 0 {
-		return
+		return nil
 	}
 	updates := db.Values{}
 	if threadID > 0 {
@@ -1042,9 +1054,9 @@ func completeWebhookEvent(ctx context.Context, ev *models.GithubWebhookEvent, th
 		updates["message_id"] = messageID
 	}
 	if len(updates) == 0 {
-		return
+		return nil
 	}
-	_ = model.Update(ctx, ev, updates)
+	return model.Update(ctx, ev, updates)
 }
 
 func resolveChannelForRepo(ctx context.Context, repo string) (int64, error) {
