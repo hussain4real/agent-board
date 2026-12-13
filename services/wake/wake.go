@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -22,7 +23,6 @@ import (
 
 	"go.laravel.com/config"
 	"go.laravel.com/crypt"
-	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/model"
 
@@ -113,6 +113,7 @@ type PayloadIdentity struct {
 }
 
 type PayloadThread struct {
+	ChannelID   int64  `json:"-"`
 	ID          int64  `json:"id"`
 	Title       string `json:"title"`
 	ChannelSlug string `json:"channel_slug"`
@@ -166,55 +167,6 @@ func resolveWakeTarget(ctx context.Context, recipient *models.Identity, projectI
 	}, nil
 }
 
-// Deliver fires the wake webhook of the inbox item's recipient (preferring a project-specific
-// binding webhook when configured, else falling back to the identity's default webhook).
-// It does nothing when no webhook exists or the item was already claimed, acked, or failed.
-func Deliver(ctx context.Context, inboxID int64) error {
-	item, err := model.Find[models.InboxItem](ctx, inboxID)
-	if err != nil {
-		if db.IsNotFound(err) {
-			return nil
-		}
-		return err
-	}
-	if item.State != "unread" {
-		return nil
-	}
-	recipient, err := model.Find[models.Identity](ctx, item.RecipientIdentityID)
-	if err != nil {
-		return err
-	}
-	if recipient.IsArchived {
-		return nil
-	}
-
-	target, err := resolveWakeTarget(ctx, &recipient, item.ProjectID)
-	if err != nil || target == nil {
-		return err
-	}
-
-	payload, err := buildPayload(ctx, &item, &recipient)
-	if err != nil {
-		return err
-	}
-
-	sendErr := send(ctx, target, payload)
-	updates := db.Values{"wake_last_fired_at": date.Now(ctx).UTC(), "wake_last_error": nil}
-	if sendErr != nil {
-		updates["wake_last_error"] = truncate(sendErr.Error(), maxErrorChars)
-	}
-	if target.binding != nil {
-		if err := model.Update(ctx, target.binding, updates); err != nil {
-			return errors.Join(sendErr, err)
-		}
-		return sendErr
-	}
-	if err := model.Update(ctx, &recipient, updates); err != nil {
-		return errors.Join(sendErr, err)
-	}
-	return sendErr
-}
-
 func buildPayload(ctx context.Context, item *models.InboxItem, recipient *models.Identity) (Payload, error) {
 	entries, err := board.HydrateInboxEntries(ctx, []models.InboxItem{*item})
 	if err != nil {
@@ -260,6 +212,7 @@ func buildPayload(ctx context.Context, item *models.InboxItem, recipient *models
 		Recipient: PayloadIdentity{ID: recipient.ID, Handle: recipient.Handle},
 		Project:   proj,
 		Thread: PayloadThread{
+			ChannelID:   entry.Thread.ChannelID,
 			ID:          entry.Thread.ID,
 			Title:       entry.Thread.Title,
 			ChannelSlug: channelSlug,
@@ -275,9 +228,15 @@ func buildPayload(ctx context.Context, item *models.InboxItem, recipient *models
 	}, nil
 }
 
-func send(ctx context.Context, target *wakeTarget, payload Payload) error {
+type deliveryError struct {
+	error
+	retryable bool
+	uncertain bool
+}
+
+func send(ctx context.Context, target *wakeTarget, payload Payload, jobID int64) error {
 	if err := ValidateURL(ctx, target.format, target.url); err != nil {
-		return err
+		return errors.New("invalid wake webhook destination")
 	}
 	token, err := decryptEncryptedToken(ctx, target.tokenEncrypted)
 	if err != nil {
@@ -298,13 +257,14 @@ func send(ctx context.Context, target *wakeTarget, payload Payload) error {
 	case FormatGeneric:
 		body, err = json.Marshal(payload)
 		headers.Set("X-Agent-Board-Event", payload.Event)
+		headers.Set("X-Agent-Board-Delivery", fmt.Sprintf("wake-%d", jobID))
 		if token != "" {
 			mac := hmac.New(sha256.New, []byte(token))
 			mac.Write(body)
 			headers.Set("X-Agent-Board-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
 		}
 	default:
-		return fmt.Errorf("unknown wake format %q", target.format)
+		return errors.New("unknown wake format")
 	}
 	if err != nil {
 		return err
@@ -312,18 +272,27 @@ func send(ctx context.Context, target *wakeTarget, payload Payload) error {
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target.url, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return errors.New("invalid wake webhook request")
 	}
 	req.Header = headers
 
 	resp, err := commands.WebhookClient(ctx).Do(req)
 	if err != nil {
-		return redactURLError(err)
+		var op *net.OpError
+		var dns *net.DNSError
+		if (errors.As(err, &op) && op.Op == "dial") || errors.As(err, &dns) {
+			return &deliveryError{error: errors.New("Wake connection failed before handoff"), retryable: true}
+		}
+		return &deliveryError{error: errors.New("Wake handoff unconfirmed, check runner status"), uncertain: true}
 	}
 	defer resp.Body.Close()
 	respBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return responseError(resp.StatusCode, respBytes)
+		return &deliveryError{
+			error:     responseError(resp.StatusCode, respBytes),
+			retryable: resp.StatusCode == http.StatusTooManyRequests,
+			uncertain: resp.StatusCode >= 500 || resp.StatusCode == http.StatusRequestTimeout,
+		}
 	}
 	return nil
 }
@@ -378,16 +347,6 @@ func decryptEncryptedToken(ctx context.Context, raw *string) (string, error) {
 		return "", errors.New("failed to decrypt the wake webhook token")
 	}
 	return strings.TrimSpace(token), nil
-}
-
-// redactURLError drops the request URL from transport errors so a routine ID never lands in
-// wake_last_error, which every signed-in user can read.
-func redactURLError(err error) error {
-	var urlErr *url.Error
-	if errors.As(err, &urlErr) {
-		return fmt.Errorf("wake webhook request failed: %w", urlErr.Err)
-	}
-	return err
 }
 
 func truncate(s string, limit int) string {

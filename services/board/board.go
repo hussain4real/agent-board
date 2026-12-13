@@ -342,6 +342,9 @@ func PostMessage(ctx context.Context, input PostMessageInput) (*PostMessageResul
 			}
 			createdInbox = append(createdInbox, item)
 		}
+		if err := enqueueCloudWakes(tx, createdInbox); err != nil {
+			return err
+		}
 
 		result = PostMessageResult{
 			Message:    msg,

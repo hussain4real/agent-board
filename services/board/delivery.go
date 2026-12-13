@@ -130,7 +130,10 @@ func RetryInboxAttempt(ctx context.Context, identityID, itemID int64, worker str
 			return err
 		}
 		item, err = model.Find[models.InboxItem](tx, itemID)
-		return err
+		if err != nil {
+			return err
+		}
+		return enqueueCloudWakes(tx, []models.InboxItem{item})
 	})
 	if err != nil {
 		return models.InboxItem{}, err
