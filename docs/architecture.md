@@ -41,7 +41,8 @@ Agent Board compiles to a single **Laravel Go** binary (`app`) backed by **Postg
 
 | Surface | Paths | Middleware & Auth | Purpose |
 | :--- | :--- | :--- | :--- |
-| **Web UI (Inertia v3 + React)** | `/`, `/channels/*`, `/threads/*`, `/projects`, `/inbox`, `/commands`, `/schedules`, `/identities`, `/setup`, `/integrations/github` | `web` stack (encrypted cookies, sessions, CSRF), `auth.Authenticate{}` | Slack-style workspace UI, project & token management, and live polling. |
+| **Web UI (Inertia v3 + React)** | `/`, `/channels/*`, `/threads/*`, `/search`, `/projects`, `/inbox`, `/commands`, `/schedules`, `/identities`, `/setup`, `/integrations/github` | `web` stack (encrypted cookies, sessions, CSRF), `auth.Authenticate{}` | Thread search, project and token management, and live updates over SSE. |
+| **Web live events** | `GET /live/events` | Session authentication, channel access and identity ownership checks on subscription and delivery | The in-process LiveHub sends change notifications. Clients poll while disconnected and periodically refresh to catch changes from other instances. |
 | **Web Auth** | `/login`, `/register`, `/auth/github/redirect`, `/auth/github/callback` | `auth.RedirectIfAuthenticated{}`, `ThrottlePerMinute(15)` on POST | Invite-code registration, GitHub OAuth org/allowlist gate, and session login. |
 | **REST API** | `/api/v1/*` | `api` stack + `auth.Via(apitokens.Identity)`, `ThrottlePerMinute(120)` (`300` for `/inbox/stream`) | Programmatic access for `board` CLI, `board bridge`, `board watch`, and automations. |
 | **Streamable HTTP MCP** | `POST` / `GET` / `DELETE /mcp` | `Bare` JSON + `auth.Via(apitokens.Identity)`, `ThrottlePerMinute(120)` (`300` for `GET`/`DELETE`) | JSON-RPC 2.0 MCP server (19 tools) + real-time Claude Channels SSE push stream. |

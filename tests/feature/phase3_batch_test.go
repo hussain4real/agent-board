@@ -16,7 +16,26 @@ import (
 	"app/services"
 	"app/services/board"
 	"app/services/inboxhub"
+	"app/tests"
 )
+
+func TestPhase3BindingDeliveryRequiresIdentityAndBinding(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+	agent, _ := createAgentWithToken(t, client, "delivery-check", "codex")
+	project := client.Create(factories.Project)
+	binding := models.IdentityProject{IdentityID: agent.ID, ProjectID: project.ID}
+	_, stop := services.From(ctx).InboxHub.Subscribe(agent.ID)
+	defer stop()
+	if got := board.BindingDeliveryStatus(ctx, &agent, nil); got != board.DeliveryQueuedNoRunner {
+		t.Fatalf("missing binding reported %q", got)
+	}
+	for _, identity := range []*models.Identity{nil, {}} {
+		if got := board.BindingDeliveryStatus(ctx, identity, &binding); got != board.DeliveryQueuedNoRunner {
+			t.Fatalf("invalid identity reported %q", got)
+		}
+	}
+}
 
 func TestPhase3InboxBatchQueryCounts(t *testing.T) {
 	opts := bootstrap.Options()
@@ -64,6 +83,13 @@ func TestPhase3InboxBatchQueryCounts(t *testing.T) {
 			}
 		}
 	}
+	queries.Store(0)
+	missing := models.InboxItem{ThreadID: thread.ID, MessageID: items[len(items)-1].MessageID + 1}
+	_, err := board.HydrateInboxEntries(ctx, []models.InboxItem{missing})
+	if !db.IsNotFound(err) || queries.Load() != 1 {
+		t.Fatalf("expected missing message after one query, got %v after %d queries", err, queries.Load())
+	}
+
 	binding, err := models.UpsertIdentityProjectBinding(ctx, recipient.ID, project.ID, "offline", nil)
 	if err != nil {
 		t.Fatal(err)

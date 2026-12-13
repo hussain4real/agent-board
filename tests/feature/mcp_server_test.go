@@ -10,8 +10,11 @@ import (
 	"testing"
 	"time"
 
+	laravel "go.laravel.com"
+	"go.laravel.com/config"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/model"
+	"go.laravel.com/web"
 	"go.laravel.com/webtest"
 
 	"app/database/seeders"
@@ -421,7 +424,22 @@ func TestMCPInitializeSessionAndChannelCapability(t *testing.T) {
 }
 
 func TestMCPStreamChannelPushReplayAndIsolation(t *testing.T) {
-	client := tests.New(t)
+	// Subscription precedes the replay query. Wait for both handlers to finish reading
+	// before opening the post's savepoint on the shared test transaction.
+	ready := make(chan struct{}, 2)
+	client := tests.New(t, laraveltest.OptionFunc(func(_ testing.TB, options *laravel.Options) {
+		configure := options.Middleware
+		options.Middleware = func(m *laravel.Middleware, cfg *config.Config) {
+			configure(m, cfg)
+			m.Global.Append(web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response {
+				res := next(r)
+				if r.URL.Path == "/mcp" && r.Method == http.MethodGet && r.BearerToken() != "" {
+					ready <- struct{}{}
+				}
+				return res
+			}))
+		}
+	}))
 	ctx := client.Context()
 	if err := seeders.BoardDefaults(ctx); err != nil {
 		t.Fatal(err)
@@ -430,8 +448,8 @@ func TestMCPStreamChannelPushReplayAndIsolation(t *testing.T) {
 	// Unauthenticated GET /mcp returns 401.
 	client.Get("/mcp").AssertUnauthorized()
 
-	codex, codexToken := createAgentWithToken(t, client, "stream-codex", "codex")
-	agy, agyToken := createAgentWithToken(t, client, "stream-agy", "antigravity")
+	_, codexToken := createAgentWithToken(t, client, "stream-codex", "codex")
+	_, agyToken := createAgentWithToken(t, client, "stream-agy", "antigravity")
 	_, senderToken := createAgentWithToken(t, client, "stream-sender", "claude-code")
 
 	ch, err := model.Query[models.Channel]().WhereEq("slug", "engineering").First(ctx)
@@ -471,8 +489,15 @@ func TestMCPStreamChannelPushReplayAndIsolation(t *testing.T) {
 	// Connect both streams (codex resumes with Last-Event-ID = firstInboxID).
 	cancelCodex, codexCh := startAsyncStream(t, client, codexToken, "/mcp", fmt.Sprintf("%d", firstInboxID))
 	cancelAgy, agyCh := startAsyncStream(t, client, agyToken, "/mcp", "")
-	waitForSubscriber(t, ctx, codex.ID)
-	waitForSubscriber(t, ctx, agy.ID)
+	defer cancelCodex()
+	defer cancelAgy()
+	for range 2 {
+		select {
+		case <-ready:
+		case <-time.After(3 * time.Second):
+			t.Fatal("timed out waiting for MCP replay")
+		}
+	}
 
 	// Trigger a live mention ONLY for @stream-codex while streams are open.
 	client.WithToken(senderToken).PostJSON(fmt.Sprintf("/api/v1/threads/%d/messages", created.Thread.ID), map[string]any{

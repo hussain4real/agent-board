@@ -874,6 +874,9 @@ func HydrateInboxEntries(ctx context.Context, items []models.InboxItem) ([]Inbox
 	for _, p := range pairs {
 		messageIDs = append(messageIDs, p.MessageID)
 	}
+	if len(messageIDs) == 0 {
+		return nil, &db.NotFoundError{Table: "messages"}
+	}
 	messages, err := model.Query[models.Message]().WhereIn("id", messageIDs).With("sender").Get(ctx)
 	if err != nil {
 		return nil, err

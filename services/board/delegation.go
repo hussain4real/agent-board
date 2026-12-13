@@ -60,6 +60,9 @@ func ResolveDeliveryStatus(ctx context.Context, identity *models.Identity, proje
 }
 
 func BindingDeliveryStatus(ctx context.Context, identity *models.Identity, binding *models.IdentityProject) string {
+	if binding == nil {
+		return DeliveryQueuedNoRunner
+	}
 	return deliveryStatus(ctx, identity, &binding.ProjectID, binding.HasWakeWebhook())
 }
 
@@ -98,6 +101,9 @@ func ResolveDeliveryStatuses(ctx context.Context, identities []models.Identity, 
 }
 
 func deliveryStatus(ctx context.Context, identity *models.Identity, projectID *int64, bindingWake bool) string {
+	if identity == nil || identity.ID <= 0 {
+		return DeliveryQueuedNoRunner
+	}
 	svcs := services.From(ctx)
 	if svcs != nil && svcs.InboxHub != nil {
 		if svcs.InboxHub.HasSubscriber(identity.ID, projectID, inboxhub.ModeSession) {
