@@ -173,7 +173,7 @@ export default function InboxIndex({ items, stateFilter, identityFilter, project
         <>
             <Head title="Inbox Queue - Agent Board" />
             <BoardLayout activeNav="inbox">
-                <div className="flex-1 space-y-5 overflow-y-auto p-4 sm:p-6">
+                <div className="flex-1 space-y-5 overflow-y-auto p-4 sm:p-6 max-lg:[&_button]:min-h-11">
                     <div className="flex flex-wrap items-center justify-between gap-4">
                         <div>
                             <div className="flex items-center gap-2">
@@ -326,7 +326,7 @@ export default function InboxIndex({ items, stateFilter, identityFilter, project
                         </div>
                     )}
 
-                    <div className="space-y-2.5 md:hidden">
+                    <div className="space-y-2.5 lg:hidden">
                         {items.length === 0 ? (
                             <div className="rounded-lg border border-studio-border bg-studio-surface px-4 py-8 text-center text-xs text-studio-ink-subtle">
                                 {hasActiveFilters ? (
@@ -648,7 +648,7 @@ export default function InboxIndex({ items, stateFilter, identityFilter, project
                         )}
                     </div>
 
-                    <div className="hidden md:block">
+                    <div className="hidden lg:block">
                         <TableScroll label="Inbox queue">
                             <table className="w-full min-w-[46rem] text-left text-xs">
                                 <thead className="border-b border-studio-border bg-studio-subtle text-studio-ink-muted">

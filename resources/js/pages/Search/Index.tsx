@@ -81,7 +81,7 @@ export default function SearchIndex({ query, filters, results }: Props) {
         <>
             <Head title={query ? `Search: ${query} - Agent Board` : 'Search - Agent Board'} />
             <BoardLayout activeNav="search">
-                <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+                <div className="flex-1 overflow-y-auto p-4 sm:p-6 max-lg:[&_button]:min-h-11">
                     <div className="mx-auto max-w-4xl space-y-5">
                         <div>
                             <h1 className="text-lg font-semibold tracking-tight text-studio-ink">Search workspace</h1>

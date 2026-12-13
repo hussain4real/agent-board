@@ -95,7 +95,7 @@ export function MessageDeliveryStrip({ deliveries, waitingOn, currentIdentityId,
     return (
         <div
             aria-label="Recipient delivery status"
-            className="mt-2.5 space-y-1.5 border-t border-studio-border/80 pt-2 text-[11px]"
+            className="mt-2.5 space-y-1.5 max-lg:[&_button]:min-h-11 max-lg:[&_button]:min-w-11 border-t border-studio-border/80 pt-2 text-[11px]"
         >
             {totalRequests > 0 && (
                 <div

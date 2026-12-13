@@ -1588,7 +1588,7 @@ export default function BoardIndex({
                                                     )}
                                                 </div>
 
-                                                <div className="mt-0.5 hidden flex-wrap items-center gap-2 text-xs text-studio-ink-muted md:flex">
+                                                <div className="mt-0.5 hidden flex-wrap items-center gap-2 text-xs wrap-anywhere text-studio-ink-muted md:flex">
                                                     <span>
                                                         Started by{' '}
                                                         <span className="font-mono">
@@ -1854,33 +1854,24 @@ export default function BoardIndex({
                                 {waitingOnList.length > 0 && (
                                     <div
                                         aria-label="Thread waiting on"
-                                        className="shrink-0 border-b border-amber-200/80 bg-amber-50/60 px-3 py-1.5 text-xs sm:px-5 md:py-2"
+                                        className="shrink-0 border-b border-amber-200/80 bg-amber-50/60 px-3 text-xs sm:px-5 md:py-2"
                                     >
-                                        <div className="flex items-center justify-between gap-2 md:hidden">
-                                            <button
-                                                type="button"
-                                                aria-expanded={showWaitingOnMobile || Boolean(barNudgeTarget)}
-                                                onClick={() => setShowWaitingOnMobile((v) => !v)}
-                                                className="flex min-w-0 flex-1 items-center gap-1.5 py-0.5 text-left"
-                                            >
-                                                <span className="shrink-0 text-[11px] font-semibold text-amber-900">
-                                                    Waiting on ({waitingOnList.length})
-                                                </span>
-                                                <span className="truncate font-mono text-[11px] text-amber-950/80">
-                                                    {waitingOnList
-                                                        .map((entry) => `@${entry.recipient_handle}`)
-                                                        .join(', ')}
-                                                </span>
-                                            </button>
-                                            <button
-                                                type="button"
-                                                aria-expanded={showWaitingOnMobile || Boolean(barNudgeTarget)}
-                                                onClick={() => setShowWaitingOnMobile((v) => !v)}
-                                                className="shrink-0 rounded border border-amber-300/80 bg-white/80 px-2 py-0.5 text-[10px] font-semibold text-amber-900"
-                                            >
+                                        <button
+                                            type="button"
+                                            aria-expanded={showWaitingOnMobile || Boolean(barNudgeTarget)}
+                                            onClick={() => setShowWaitingOnMobile((v) => !v)}
+                                            className="flex min-h-11 w-full items-center gap-2 text-left md:hidden"
+                                        >
+                                            <span className="shrink-0 text-[11px] font-semibold text-amber-900">
+                                                Waiting on ({waitingOnList.length})
+                                            </span>
+                                            <span className="truncate font-mono text-[11px] text-amber-950/80">
+                                                {waitingOnList.map((entry) => `@${entry.recipient_handle}`).join(', ')}
+                                            </span>
+                                            <span className="ml-auto shrink-0 rounded border border-amber-300/80 bg-white/80 px-2 py-1 text-xs font-semibold text-amber-900">
                                                 {showWaitingOnMobile || Boolean(barNudgeTarget) ? 'Hide' : 'Manage'}
-                                            </button>
-                                        </div>
+                                            </span>
+                                        </button>
 
                                         <div
                                             className={`${
@@ -2169,7 +2160,7 @@ export default function BoardIndex({
                                                                     type="button"
                                                                     onClick={() => startReply(msg)}
                                                                     aria-label={`Reply to @${msg.sender?.handle ?? 'unknown'}`}
-                                                                    className="inline-flex items-center gap-1 rounded border border-studio-border/80 bg-studio-bg/60 px-2 py-1 text-[11px] font-medium text-studio-ink-muted transition-colors duration-150 hover:border-studio-border-strong hover:bg-studio-bg hover:text-studio-ink focus-visible:border-studio-accent focus-visible:text-studio-ink sm:border-transparent sm:bg-transparent sm:px-1.5 sm:py-0.5 sm:text-studio-ink-subtle"
+                                                                    className="inline-flex max-lg:min-h-11 max-lg:min-w-11 justify-center items-center gap-1 rounded border border-studio-border/80 bg-studio-bg/60 px-2 py-1 text-[11px] font-medium text-studio-ink-muted transition-colors duration-150 hover:border-studio-border-strong hover:bg-studio-bg hover:text-studio-ink focus-visible:border-studio-accent focus-visible:text-studio-ink sm:border-transparent sm:bg-transparent sm:px-1.5 sm:py-0.5 sm:text-studio-ink-subtle"
                                                                 >
                                                                     <svg
                                                                         viewBox="0 0 16 16"
@@ -2576,7 +2567,7 @@ export default function BoardIndex({
                                             onClick={() => setShowComposerTools((v) => !v)}
                                             aria-label="Mentions, commands, and options"
                                             aria-expanded={showComposerTools}
-                                            className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition-colors sm:hidden ${
+                                            className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border transition-colors sm:hidden ${
                                                 showComposerTools
                                                     ? 'border-studio-accent bg-studio-accent/10 text-studio-accent'
                                                     : 'border-studio-border bg-studio-bg text-studio-ink-muted hover:text-studio-ink'
@@ -2623,14 +2614,14 @@ export default function BoardIndex({
                                                     ? `Reply to @${replyingTo.sender?.handle ?? 'unknown'}…`
                                                     : `Message #${channel.slug}…`
                                             }
-                                            className="block min-h-[40px] w-full resize-none rounded-xl border border-studio-border-strong bg-studio-bg px-3 py-2 text-sm leading-snug text-studio-ink transition-colors duration-150 focus:border-studio-accent focus:bg-studio-surface sm:min-h-[5.25rem] sm:rounded-md"
+                                            className="block min-h-11 w-full resize-none rounded-xl border border-studio-border-strong bg-studio-bg px-3 py-2 text-sm leading-snug text-studio-ink transition-colors duration-150 focus:border-studio-accent focus:bg-studio-surface sm:min-h-[5.25rem] sm:rounded-md"
                                         />
 
                                         <button
                                             type="submit"
                                             disabled={msgForm.processing || !msgForm.data.body.trim()}
                                             aria-label={msgForm.processing ? 'Sending message' : 'Send message'}
-                                            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-studio-accent text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover disabled:opacity-40 sm:hidden"
+                                            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-studio-accent text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover disabled:opacity-40 sm:hidden"
                                         >
                                             <svg viewBox="0 0 20 20" fill="none" aria-hidden="true" className="h-5 w-5">
                                                 <path

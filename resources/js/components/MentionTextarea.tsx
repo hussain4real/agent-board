@@ -86,10 +86,16 @@ export function MentionTextarea({
         if (!autoGrow) return;
         const el = textareaRef.current;
         if (!el) return;
-        el.style.height = 'auto';
-        const nextHeight = Math.min(el.scrollHeight, maxHeightPx);
-        el.style.height = `${nextHeight}px`;
-        el.style.overflowY = el.scrollHeight > maxHeightPx ? 'auto' : 'hidden';
+        const resize = () => {
+            el.style.height = 'auto';
+            const border = el.offsetHeight - el.clientHeight;
+            const nextHeight = Math.min(el.scrollHeight + border, maxHeightPx);
+            el.style.height = `${nextHeight}px`;
+            el.style.overflowY = el.scrollHeight > el.clientHeight ? 'auto' : 'hidden';
+        };
+        resize();
+        window.addEventListener('resize', resize);
+        return () => window.removeEventListener('resize', resize);
     }, [autoGrow, maxHeightPx, value]);
 
     useEffect(() => {

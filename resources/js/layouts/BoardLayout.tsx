@@ -142,7 +142,7 @@ export default function BoardLayout({
     function renderSidebar(headerAction?: ReactNode) {
         return (
             <>
-                <div className="flex items-center justify-between gap-2 border-b border-studio-border px-4 py-3.5">
+                <div className="flex items-center justify-between gap-2 border-b border-studio-border px-4 pt-[max(0.875rem,env(safe-area-inset-top))] pb-3.5">
                     <Link
                         href="/"
                         className="flex min-w-0 items-center gap-2 font-semibold tracking-tight text-studio-ink transition-opacity duration-150 hover:opacity-80"
@@ -160,7 +160,7 @@ export default function BoardLayout({
                     </div>
                 </div>
 
-                <div className="flex-1 space-y-6 overflow-y-auto overscroll-contain px-3 py-4">
+                <div className="flex-1 space-y-6 overflow-y-auto overscroll-y-contain px-3 py-4">
                     <div>
                         <button
                             type="button"
