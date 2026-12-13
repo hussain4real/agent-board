@@ -199,8 +199,9 @@ func (c *Client) DispatchWorkflow(ctx context.Context, repo, workflow, ref strin
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(ref) == "" {
-		ref = "dev"
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		ref = "main"
 	}
 	if inputs == nil {
 		inputs = map[string]any{}

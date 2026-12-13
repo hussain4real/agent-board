@@ -29,4 +29,5 @@ var All = []db.Migration{
 	{Name: "2026_12_12_000021_add_inbox_delivery", Run: addInboxDelivery},
 	{Name: "2026_12_12_000022_add_search_indexes", Run: addSearchIndexes},
 	{Name: "2026_12_13_000023_create_cloud_wakes", Run: createCloudWakes},
+	{Name: "2026_12_13_000024_create_github_webhook_events_table", Run: createGithubWebhookEventsTable},
 }
