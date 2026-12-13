@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -31,11 +32,11 @@ type codexAppMessage struct {
 }
 
 type codexAppClient struct {
-	cmd     *exec.Cmd
-	stdin   io.WriteCloser
-	scanner *bufio.Scanner
-	stderr  *syncBuffer
-	nextID  int64
+	cmd    *exec.Cmd
+	stdin  io.WriteCloser
+	reader *bufio.Reader
+	stderr *syncBuffer
+	nextID int64
 }
 
 func codexAppServerArgs(opts bridgeOptions) []string {
@@ -97,13 +98,11 @@ func startCodexAppClient(ctx context.Context, runDir string, opts bridgeOptions,
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	scanner := bufio.NewScanner(stdout)
-	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
 	return &codexAppClient{
-		cmd:     cmd,
-		stdin:   stdin,
-		scanner: scanner,
-		stderr:  stderrBuf,
+		cmd:    cmd,
+		stdin:  stdin,
+		reader: bufio.NewReaderSize(stdout, 64*1024),
+		stderr: stderrBuf,
 	}, nil
 }
 
@@ -153,24 +152,34 @@ func (c *codexAppClient) replyUnsupportedServerRequest(id int64, method string) 
 }
 
 func (c *codexAppClient) readNext() (codexAppMessage, error) {
-	for c.scanner.Scan() {
-		line := strings.TrimSpace(c.scanner.Text())
-		if line == "" {
-			continue
+	for {
+		rawLine, err := c.reader.ReadBytes('\n')
+		if len(rawLine) > 0 {
+			line := bytes.TrimSpace(rawLine)
+			if len(line) > 0 {
+				var msg codexAppMessage
+				if unmarshalErr := json.Unmarshal(line, &msg); unmarshalErr == nil {
+					// Never deadlock if the server sends a server->client JSON-RPC request.
+					if msg.ID != nil && msg.Method != "" {
+						c.replyUnsupportedServerRequest(*msg.ID, msg.Method)
+						if err != nil {
+							if !errors.Is(err, io.EOF) {
+								return codexAppMessage{}, err
+							}
+							break
+						}
+						continue
+					}
+					return msg, nil
+				}
+			}
 		}
-		var msg codexAppMessage
-		if err := json.Unmarshal([]byte(line), &msg); err != nil {
-			continue
+		if err != nil {
+			if !errors.Is(err, io.EOF) {
+				return codexAppMessage{}, err
+			}
+			break
 		}
-		// Never deadlock if the server sends a server->client JSON-RPC request.
-		if msg.ID != nil && msg.Method != "" {
-			c.replyUnsupportedServerRequest(*msg.ID, msg.Method)
-			continue
-		}
-		return msg, nil
-	}
-	if err := c.scanner.Err(); err != nil {
-		return codexAppMessage{}, err
 	}
 	stderrText := strings.TrimSpace(c.stderr.String())
 	if stderrText != "" {
