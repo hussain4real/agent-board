@@ -219,6 +219,21 @@ func TestWebChannelThreadsAndThreadMessagesPaginationAndAroundContext(t *testing
 		RecipientHandle string `json:"recipient_handle"`
 	}
 	ownerClient := client.ActingAs(&owner)
+	refreshPath := fmt.Sprintf("/threads/%d/messages?after_id=%d&refresh_ids=", longThread.ID, msgIDs[60])
+	refresh := ownerClient.GetJSON(refreshPath + fmt.Sprint(req5ID)).AssertOK()
+	var update struct {
+		Messages []boardMsgProp         `json:"messages"`
+		Updates  map[int64]boardMsgProp `json:"delivery_updates"`
+	}
+	if err := json.Unmarshal([]byte(refresh.Body), &update); err != nil {
+		t.Fatal(err)
+	}
+	deliveries := update.Updates[req5ID].Deliveries
+	if len(update.Messages) != 4 || update.Messages[0].ID != reply62ID || len(deliveries) != 1 || !deliveries[0].Replied {
+		t.Fatal("tail refresh must update the older request separately from new messages")
+	}
+	ownerClient.GetJSON(refreshPath + "bad").AssertStatus(http.StatusBadRequest)
+	ownerClient.GetJSON(refreshPath + strings.Repeat("1,", 100) + "1").AssertStatus(http.StatusBadRequest)
 	latestRes := ownerClient.Get(fmt.Sprintf("/threads/%d", longThread.ID)).AssertOK().AssertInertia("Board/Index")
 	latestMsgs := latestRes.Prop[[]boardMsgProp]("messages")
 	latestMsgPag := latestRes.Prop[board.MessagePagination]("messagePagination")

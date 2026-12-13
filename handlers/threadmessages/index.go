@@ -3,8 +3,11 @@ package threadmessages
 import (
 	"errors"
 	"net/http"
+	"strconv"
+	"strings"
 
 	"go.laravel.com/date"
+	"go.laravel.com/db"
 	"go.laravel.com/model"
 	"go.laravel.com/web"
 
@@ -14,16 +17,23 @@ import (
 )
 
 type queryParams struct {
-	BeforeID int64 `json:"before_id"`
-	AfterID  int64 `json:"after_id"`
-	AroundID int64 `json:"around_id"`
-	Limit    int   `json:"limit"`
+	RefreshIDs string `json:"refresh_ids"`
+	BeforeID   int64  `json:"before_id"`
+	AfterID    int64  `json:"after_id"`
+	AroundID   int64  `json:"around_id"`
+	Limit      int    `json:"limit"`
 }
 
 type responsePayload struct {
+	DeliveryUpdates map[int64]deliveryUpdate             `json:"delivery_updates,omitempty"`
 	Messages        []webhandlers.BoardMessage           `json:"messages"`
 	Pagination      board.MessagePagination              `json:"pagination"`
 	ThreadWaitingOn []webhandlers.ThreadWaitingRecipient `json:"thread_waiting_on"`
+}
+
+type deliveryUpdate struct {
+	Deliveries []webhandlers.MessageRecipientDelivery `json:"deliveries"`
+	WaitingOn  *webhandlers.MessageWaitingOn          `json:"waiting_on"`
 }
 
 func Index(r *web.Request) *web.Response {
@@ -101,13 +111,41 @@ func Index(r *web.Request) *web.Response {
 		}
 	}
 
-	messages, waitingOn, err := webhandlers.BuildBoardMessages(r, thread.ID, page.Messages, user, actorIdentityID)
+	// Include already-rendered requests in the same delivery lookup without
+	// reloading their bodies or changing the requested message window.
+	window := page.Messages
+	if q.RefreshIDs != "" {
+		ids := strings.Split(q.RefreshIDs, ",")
+		if len(ids) > 100 {
+			return web.Abort(http.StatusBadRequest)
+		}
+		var refresh []int64
+		for _, raw := range ids {
+			id, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || id <= 0 {
+				return web.Abort(http.StatusBadRequest)
+			}
+			refresh = append(refresh, id)
+		}
+		var existing []models.Message
+		if err := db.Table("messages").Select("id", "sender_identity_id", "created_at").
+			WhereEq("thread_id", thread.ID).WhereIn("id", refresh).GetInto(r, &existing); err != nil {
+			return web.Fail(err)
+		}
+		window = append(window, existing...)
+	}
+	messages, waitingOn, err := webhandlers.BuildBoardMessages(r, thread.ID, window, user, actorIdentityID)
 	if err != nil {
 		return web.Fail(err)
 	}
 
+	updates := make(map[int64]deliveryUpdate)
+	for _, msg := range messages[len(page.Messages):] {
+		updates[msg.ID] = deliveryUpdate{Deliveries: msg.Deliveries, WaitingOn: msg.WaitingOn}
+	}
 	return web.JSON(responsePayload{
-		Messages:        messages,
+		Messages:        messages[:len(page.Messages)],
+		DeliveryUpdates: updates,
 		Pagination:      page.Pagination,
 		ThreadWaitingOn: waitingOn,
 	})

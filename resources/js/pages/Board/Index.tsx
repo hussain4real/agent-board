@@ -162,6 +162,7 @@ function appendThreads(existing: Thread[], more: Thread[]): Thread[] {
 
 interface ThreadMessagesJSONResponse {
     messages: Message[];
+    delivery_updates?: Record<number, Pick<Message, 'deliveries' | 'waiting_on'>>;
     pagination: MessagePagination;
     thread_waiting_on?: ThreadWaitingRecipient[];
 }
@@ -217,7 +218,19 @@ export default function BoardIndex({
     messageListRef.current = messageList;
     const tailFetchInFlightRef = useRef(false);
     const tailFetchPendingRef = useRef(false);
+    const pageScope = useRef<AbortController | null>(null);
     const prependingScrollRef = useRef<{ prevScrollHeight: number; prevScrollTop: number } | null>(null);
+    useLayoutEffect(() => {
+        const scope = new AbortController();
+        pageScope.current = scope;
+        tailFetchPendingRef.current = false;
+        tailFetchInFlightRef.current = false;
+        prependingScrollRef.current = null;
+        setLoadingMoreThreads(false);
+        setLoadingOlder(false);
+        setLoadingNewer(false);
+        return () => scope.abort();
+    }, [activeThread?.id, aroundMessageId, channel.id, statusFilter]);
     const partialReloadTimerRef = useRef<number | null>(null);
     const partialReloadKeysRef = useRef<Set<string>>(new Set());
 
@@ -277,11 +290,9 @@ export default function BoardIndex({
     }, []);
 
     const fetchNewTailMessages = useCallback(async () => {
-        if (!activeThread) return;
-        if (msgPageRef.current?.has_more_after) {
-            setHasNewTailActivity(true);
-            return;
-        }
+        const signal = pageScope.current?.signal;
+        if (!activeThread || !signal || signal.aborted) return;
+        const historical = Boolean(msgPageRef.current?.has_more_after);
         if (tailFetchInFlightRef.current) {
             tailFetchPendingRef.current = true;
             return;
@@ -294,17 +305,45 @@ export default function BoardIndex({
                 iterations++;
                 const currentMsgs = messageListRef.current;
                 const currentNewest = currentMsgs.length > 0 ? currentMsgs[currentMsgs.length - 1].id : 0;
-                const params = new URLSearchParams({ limit: '50' });
+                const params = new URLSearchParams({ limit: historical ? '1' : '50' });
+                const requests = currentMsgs.filter((msg) => msg.deliveries?.length);
+                if (requests.length) {
+                    const visible =
+                        requests.length <= 100
+                            ? []
+                            : requests.filter((msg) => {
+                                  const rect = document.getElementById(`message-${msg.id}`)?.getBoundingClientRect();
+                                  return rect && rect.bottom > 0 && rect.top < window.innerHeight;
+                              });
+                    const ids = new Set([...visible, ...requests.reverse()].map((msg) => msg.id));
+                    params.set('refresh_ids', [...ids].slice(0, 100).join(','));
+                }
                 if (currentNewest > 0) {
                     params.set('after_id', String(currentNewest));
                 }
                 const res = await fetch(`/threads/${threadId}/messages?${params.toString()}`, {
                     headers: { Accept: 'application/json' },
+                    signal,
                 });
                 if (!res.ok) break;
                 const data = (await res.json()) as ThreadMessagesJSONResponse;
+                if (signal.aborted) return;
                 if (data.thread_waiting_on) {
                     setWaitingOnList(data.thread_waiting_on);
+                }
+                const updates = data.delivery_updates;
+                if (updates) {
+                    const refreshed = messageListRef.current.map((msg) =>
+                        updates[msg.id] ? { ...msg, ...updates[msg.id] } : msg,
+                    );
+                    messageListRef.current = refreshed;
+                    setMessageList(refreshed);
+                }
+                if (historical) {
+                    if (data.pagination.total_count > (msgPageRef.current?.total_count ?? 0)) {
+                        setHasNewTailActivity(true);
+                    }
+                    break;
                 }
                 const incoming = Array.isArray(data.messages) ? data.messages : [];
                 if (incoming.length > 0) {
@@ -337,10 +376,12 @@ export default function BoardIndex({
         } catch {
             // Reconnect/fallback refresh will reconcile if transient.
         } finally {
-            tailFetchInFlightRef.current = false;
-            if (tailFetchPendingRef.current) {
-                tailFetchPendingRef.current = false;
-                void fetchNewTailMessages();
+            if (!signal.aborted) {
+                tailFetchInFlightRef.current = false;
+                if (tailFetchPendingRef.current) {
+                    tailFetchPendingRef.current = false;
+                    void fetchNewTailMessages();
+                }
             }
         }
     }, [activeThread?.id]);
@@ -351,26 +392,26 @@ export default function BoardIndex({
                 if (activeThread && ev.thread_id === activeThread.id) {
                     if (msgPageRef.current?.has_more_after) {
                         setHasNewTailActivity(true);
-                    } else {
-                        void fetchNewTailMessages();
                     }
+                    void fetchNewTailMessages();
                 }
                 schedulePartialReload(['threads', 'threadPagination', 'sidebar']);
             } else if (ev.type === 'thread.updated') {
                 schedulePartialReload(['threads', 'threadPagination', 'activeThread', 'commandRuns']);
             } else if (ev.type === 'inbox.updated') {
-                if (activeThread && ev.thread_id === activeThread.id) {
+                if (activeThread && ev.channel_id === channel.id) {
+                    void fetchNewTailMessages();
                     schedulePartialReload(['sidebar', 'threadWaitingOn']);
                 } else {
                     schedulePartialReload(['sidebar']);
                 }
             }
         },
-        [activeThread?.id, fetchNewTailMessages, schedulePartialReload],
+        [activeThread?.id, channel.id, fetchNewTailMessages, schedulePartialReload],
     );
 
     const reconcileBoard = useCallback(() => {
-        if (activeThread && !msgPageRef.current?.has_more_after) {
+        if (activeThread) {
             void fetchNewTailMessages();
         }
         schedulePartialReload(['threads', 'threadPagination', 'activeThread', 'threadWaitingOn', 'sidebar']);
@@ -389,6 +430,7 @@ export default function BoardIndex({
 
     async function loadMoreThreads() {
         if (loadingMoreThreads || !threadPage?.has_more || !threadPage.next_cursor) return;
+        const signal = pageScope.current?.signal;
         setLoadingMoreThreads(true);
         try {
             const params = new URLSearchParams({
@@ -400,14 +442,18 @@ export default function BoardIndex({
             }
             const res = await fetch(`/channels/${encodeURIComponent(channel.slug)}/threads?${params.toString()}`, {
                 headers: { Accept: 'application/json' },
+                signal,
             });
             if (!res.ok) return;
             const data = (await res.json()) as ChannelThreadsJSONResponse;
+            if (signal?.aborted) return;
             hasPagedThreadsRef.current = true;
             setThreadList((prev) => appendThreads(prev, Array.isArray(data.threads) ? data.threads : []));
             setThreadPage(data.pagination);
+        } catch (error) {
+            if (!(error instanceof DOMException && error.name === 'AbortError')) throw error;
         } finally {
-            setLoadingMoreThreads(false);
+            if (!signal?.aborted) setLoadingMoreThreads(false);
         }
     }
 
@@ -415,6 +461,7 @@ export default function BoardIndex({
         if (!activeThread || loadingOlder || !msgPage?.has_more_before) return;
         const oldestId = messageList[0]?.id ?? msgPage.oldest_id;
         if (!oldestId) return;
+        const signal = pageScope.current?.signal;
         const el = messagesContainerRef.current;
         if (el) {
             prependingScrollRef.current = {
@@ -426,12 +473,15 @@ export default function BoardIndex({
         try {
             const res = await fetch(`/threads/${activeThread.id}/messages?before_id=${oldestId}&limit=50`, {
                 headers: { Accept: 'application/json' },
+                signal,
             });
+            if (signal?.aborted) return;
             if (!res.ok) {
                 prependingScrollRef.current = null;
                 return;
             }
             const data = (await res.json()) as ThreadMessagesJSONResponse;
+            if (signal?.aborted) return;
             const incoming = Array.isArray(data.messages) ? data.messages : [];
             setMessageList((prev) => {
                 const merged = mergeMessages(prev, incoming);
@@ -450,9 +500,9 @@ export default function BoardIndex({
                 setWaitingOnList(data.thread_waiting_on);
             }
         } catch {
-            prependingScrollRef.current = null;
+            if (!signal?.aborted) prependingScrollRef.current = null;
         } finally {
-            setLoadingOlder(false);
+            if (!signal?.aborted) setLoadingOlder(false);
         }
     }
 
@@ -460,13 +510,16 @@ export default function BoardIndex({
         if (!activeThread || loadingNewer || !msgPage?.has_more_after) return;
         const newestId = messageList[messageList.length - 1]?.id ?? msgPage.newest_id;
         if (!newestId) return;
+        const signal = pageScope.current?.signal;
         setLoadingNewer(true);
         try {
             const res = await fetch(`/threads/${activeThread.id}/messages?after_id=${newestId}&limit=50`, {
                 headers: { Accept: 'application/json' },
+                signal,
             });
             if (!res.ok) return;
             const data = (await res.json()) as ThreadMessagesJSONResponse;
+            if (signal?.aborted) return;
             const incoming = Array.isArray(data.messages) ? data.messages : [];
             setMessageList((prev) => {
                 const merged = mergeMessages(prev, incoming);
@@ -487,8 +540,10 @@ export default function BoardIndex({
             if (data.thread_waiting_on) {
                 setWaitingOnList(data.thread_waiting_on);
             }
+        } catch (error) {
+            if (!(error instanceof DOMException && error.name === 'AbortError')) throw error;
         } finally {
-            setLoadingNewer(false);
+            if (!signal?.aborted) setLoadingNewer(false);
         }
     }
 
