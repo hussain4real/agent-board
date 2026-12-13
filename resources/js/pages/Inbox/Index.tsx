@@ -160,12 +160,133 @@ export default function InboxIndex({ items, stateFilter, identityFilter, project
             { note: nudgeNote.trim(), return_to: returnTo },
             {
                 preserveScroll: true,
-                onSuccess: () => {
-                    setNudgeRowId(null);
-                    setNudgeNote('');
-                },
+                onSuccess: () => setNudgeTarget(null),
                 onFinish: () => setNudgingId(null),
             },
+        );
+    }
+
+    function setNudgeTarget(itemId: number | null) {
+        setNudgeRowId(itemId);
+        setNudgeNote('');
+    }
+
+    const rows = items.map((item) => {
+        const stage = normalizeDeliveryStage(item.delivery_stage, item.state);
+        const stageMeta = DELIVERY_STAGE_META[stage];
+        const ts = primaryDeliveryTimestamp(item);
+        const showCheckStatus = needsCheckStatus(item);
+        const exhausted = isRetryExhausted(item);
+        const isExpanded = expandedStatusId === item.id;
+        const isNudgeOpen = nudgeRowId === item.id;
+        const isHighlighted = highlightedItemId === item.id;
+        const canManage = canManageIdentity(item.recipient);
+        const recipientPresence = PRESENCE_META[normalizePresenceStatus(item.recipient?.status)];
+        const inCooldown = !item.can_nudge && item.is_request && !item.replied && item.nudge_cooldown_until != null;
+        const actions = (mobile: boolean) => (
+            <>
+                {item.can_nudge && (
+                    <button
+                        type="button"
+                        aria-expanded={isNudgeOpen}
+                        aria-controls={mobile ? `mobile-nudge-${item.id}` : `inbox-nudge-${item.id}`}
+                        onClick={() => setNudgeTarget(isNudgeOpen ? null : item.id)}
+                        className="pointer-coarse:min-h-11 rounded border border-amber-300 bg-amber-50 px-2.5 py-1.5 font-semibold text-amber-900 transition-colors duration-150 hover:bg-amber-100 sm:py-1"
+                    >
+                        {isNudgeOpen ? 'Close' : 'Nudge'}
+                    </button>
+                )}
+                {inCooldown && item.nudge_cooldown_until && (
+                    <span
+                        title={`Cooldown until ${formatFullTimestamp(item.nudge_cooldown_until)}`}
+                        className="rounded border border-studio-border bg-studio-subtle px-2 py-1 text-[11px] font-medium text-studio-ink-subtle"
+                    >
+                        Cooldown
+                    </span>
+                )}
+                {item.can_retry && canManage && !item.replied && (
+                    <button
+                        type="button"
+                        disabled={retryingId === item.id}
+                        onClick={() => retryItem(item.id)}
+                        className="pointer-coarse:min-h-11 rounded border border-rose-300 bg-rose-50 px-2.5 py-1.5 font-semibold text-rose-800 transition-colors duration-150 hover:bg-rose-100 disabled:opacity-50 sm:py-1"
+                    >
+                        {retryingId === item.id ? 'Retrying…' : 'Retry'}
+                    </button>
+                )}
+                {showCheckStatus && (
+                    <button
+                        type="button"
+                        aria-expanded={isExpanded}
+                        aria-controls={mobile ? `mobile-status-${item.id}` : `inbox-status-${item.id}`}
+                        onClick={() => setExpandedStatusId(isExpanded ? null : item.id)}
+                        className="pointer-coarse:min-h-11 rounded border border-amber-300 bg-amber-50 px-2.5 py-1.5 font-medium text-amber-900 transition-colors duration-150 hover:bg-amber-100 sm:py-1"
+                    >
+                        {isExpanded ? 'Hide status' : 'Check status'}
+                    </button>
+                )}
+                {exhausted && (
+                    <span className="text-[11px] font-medium text-rose-700">
+                        Max retries ({MAX_INBOX_RETRIES}/{MAX_INBOX_RETRIES})
+                    </span>
+                )}
+                {item.state !== 'acked' && canManage ? (
+                    <button
+                        type="button"
+                        onClick={() =>
+                            router.post(`/inbox/${item.id}/ack`, { return_to: returnTo }, { preserveScroll: true })
+                        }
+                        className="pointer-coarse:min-h-11 rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 font-medium text-studio-ink transition-colors duration-150 hover:border-studio-accent hover:text-studio-accent sm:py-1"
+                    >
+                        {item.recipient_identity_id === auth.identity?.id ? 'Mark read' : 'Ack'}
+                    </button>
+                ) : mobile ? null : item.state === 'acked' ? (
+                    <span className="text-studio-ink-subtle">Acked</span>
+                ) : !showCheckStatus && !exhausted && !item.can_nudge && !inCooldown ? (
+                    <span className="text-studio-ink-subtle">—</span>
+                ) : null}
+            </>
+        );
+        return { item, stage, stageMeta, ts, isExpanded, isNudgeOpen, isHighlighted, recipientPresence, actions };
+    });
+
+    function renderNudgeForm(item: InboxItem) {
+        return (
+            <form
+                onSubmit={(e) => submitNudge(e, item.id)}
+                className="flex flex-wrap items-center justify-end gap-2 rounded-md border border-amber-200 bg-amber-50/50 p-2.5 lg:justify-start lg:border-none lg:bg-transparent lg:p-0"
+            >
+                <span className="font-medium text-amber-950">
+                    Nudge @{item.recipient?.handle ?? item.recipient_identity_id}:
+                </span>
+                <input
+                    type="text"
+                    value={nudgeNote}
+                    onChange={(e) => setNudgeNote(e.target.value)}
+                    onKeyDown={(e) => {
+                        if (e.key === 'Escape') setNudgeTarget(null);
+                    }}
+                    maxLength={MAX_NUDGE_NOTE_LENGTH}
+                    autoFocus
+                    aria-label={`Optional nudge note for @${item.recipient?.handle ?? item.recipient_identity_id}`}
+                    placeholder="Optional follow-up note (up to 500 chars)…"
+                    className="min-w-0 w-full rounded border border-studio-border-strong bg-white px-2.5 py-1 text-xs text-studio-ink placeholder:text-studio-ink-subtle focus:border-studio-accent sm:min-w-[14rem] sm:flex-1"
+                />
+                <button
+                    type="submit"
+                    disabled={nudgingId === item.id}
+                    className="pointer-coarse:min-h-11 rounded bg-amber-600 px-2.5 py-1 font-semibold text-white transition-colors hover:bg-amber-700 disabled:opacity-50"
+                >
+                    {nudgingId === item.id ? 'Sending…' : 'Send nudge'}
+                </button>
+                <button
+                    type="button"
+                    onClick={() => setNudgeTarget(null)}
+                    className="pointer-coarse:min-h-11 rounded border border-studio-border bg-white px-2 py-1 font-medium text-studio-ink-muted hover:bg-studio-subtle"
+                >
+                    Cancel
+                </button>
+            </form>
         );
     }
 
@@ -344,24 +465,18 @@ export default function InboxIndex({ items, stateFilter, identityFilter, project
                                 )}
                             </div>
                         ) : (
-                            items.map((item) => {
-                                const stage = normalizeDeliveryStage(item.delivery_stage, item.state);
-                                const stageMeta = DELIVERY_STAGE_META[stage];
-                                const ts = primaryDeliveryTimestamp(item);
-                                const showCheckStatus = needsCheckStatus(item);
-                                const exhausted = isRetryExhausted(item);
-                                const isExpanded = expandedStatusId === item.id;
-                                const isNudgeOpen = nudgeRowId === item.id;
-                                const isHighlighted = highlightedItemId === item.id;
-                                const canManage = canManageIdentity(item.recipient);
-                                const recipientPresence =
-                                    PRESENCE_META[normalizePresenceStatus(item.recipient?.status)];
-                                const inCooldown =
-                                    !item.can_nudge &&
-                                    item.is_request &&
-                                    !item.replied &&
-                                    item.nudge_cooldown_until != null;
-
+                            rows.map((row) => {
+                                const {
+                                    item,
+                                    stage,
+                                    stageMeta,
+                                    ts,
+                                    isExpanded,
+                                    isNudgeOpen,
+                                    isHighlighted,
+                                    recipientPresence,
+                                    actions,
+                                } = row;
                                 return (
                                     <article
                                         key={`mobile-${item.id}`}
@@ -471,120 +586,23 @@ export default function InboxIndex({ items, stateFilter, identityFilter, project
 
                                         <div className="flex flex-wrap items-center gap-1.5 border-t border-studio-border/70 pt-2">
                                             <Link
-                                                href={`/threads/${item.thread_id}?around=${item.message_id}`}
-                                                className="rounded-md border border-studio-border bg-studio-bg px-2.5 py-1.5 font-medium text-studio-ink transition-colors hover:border-studio-accent hover:text-studio-accent"
+                                                href={`/threads/${item.thread_id}`}
+                                                className="inline-flex items-center rounded-md border border-studio-border bg-studio-bg px-2.5 py-1.5 font-medium text-studio-ink transition-colors hover:border-studio-accent hover:text-studio-accent pointer-coarse:min-h-11"
                                             >
                                                 Open thread
                                             </Link>
-                                            {item.can_nudge && (
-                                                <button
-                                                    type="button"
-                                                    aria-expanded={isNudgeOpen}
-                                                    onClick={() => {
-                                                        if (isNudgeOpen) {
-                                                            setNudgeRowId(null);
-                                                            setNudgeNote('');
-                                                        } else {
-                                                            setNudgeRowId(item.id);
-                                                            setNudgeNote('');
-                                                        }
-                                                    }}
-                                                    className="rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1.5 font-semibold text-amber-900"
-                                                >
-                                                    {isNudgeOpen ? 'Close' : 'Nudge'}
-                                                </button>
-                                            )}
-                                            {inCooldown && item.nudge_cooldown_until && (
-                                                <span
-                                                    title={`Cooldown until ${formatFullTimestamp(item.nudge_cooldown_until)}`}
-                                                    className="rounded-md border border-studio-border bg-studio-subtle px-2 py-1 text-[11px] font-medium text-studio-ink-subtle"
-                                                >
-                                                    Cooldown
-                                                </span>
-                                            )}
-                                            {item.can_retry && canManage && !item.replied && (
-                                                <button
-                                                    type="button"
-                                                    disabled={retryingId === item.id}
-                                                    onClick={() => retryItem(item.id)}
-                                                    className="rounded-md border border-rose-300 bg-rose-50 px-2.5 py-1.5 font-semibold text-rose-800 disabled:opacity-50"
-                                                >
-                                                    {retryingId === item.id ? 'Retrying…' : 'Retry'}
-                                                </button>
-                                            )}
-                                            {showCheckStatus && (
-                                                <button
-                                                    type="button"
-                                                    aria-expanded={isExpanded}
-                                                    onClick={() => setExpandedStatusId(isExpanded ? null : item.id)}
-                                                    className="rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1.5 font-medium text-amber-900"
-                                                >
-                                                    {isExpanded ? 'Hide status' : 'Check status'}
-                                                </button>
-                                            )}
-                                            {exhausted && (
-                                                <span className="text-[11px] font-medium text-rose-700">
-                                                    Max retries ({MAX_INBOX_RETRIES}/{MAX_INBOX_RETRIES})
-                                                </span>
-                                            )}
-                                            {item.state !== 'acked' && canManage && (
-                                                <button
-                                                    type="button"
-                                                    onClick={() =>
-                                                        router.post(
-                                                            `/inbox/${item.id}/ack`,
-                                                            { return_to: returnTo },
-                                                            { preserveScroll: true },
-                                                        )
-                                                    }
-                                                    className="ml-auto rounded-md border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 font-medium text-studio-ink"
-                                                >
-                                                    {item.recipient_identity_id === auth.identity?.id
-                                                        ? 'Mark read'
-                                                        : 'Ack'}
-                                                </button>
-                                            )}
+                                            {actions(true)}
                                         </div>
 
                                         {isNudgeOpen && (
-                                            <form
-                                                onSubmit={(e) => submitNudge(e, item.id)}
-                                                className="space-y-2 rounded-md border border-amber-200 bg-amber-50/50 p-2.5"
-                                            >
-                                                <input
-                                                    type="text"
-                                                    value={nudgeNote}
-                                                    onChange={(e) => setNudgeNote(e.target.value)}
-                                                    maxLength={MAX_NUDGE_NOTE_LENGTH}
-                                                    autoFocus
-                                                    aria-label={`Optional nudge note for @${item.recipient?.handle ?? item.recipient_identity_id}`}
-                                                    placeholder="Optional follow-up note (up to 500 chars)…"
-                                                    className="w-full rounded border border-studio-border-strong bg-white px-2.5 py-1.5 text-xs text-studio-ink placeholder:text-studio-ink-subtle focus:border-studio-accent"
-                                                />
-                                                <div className="flex justify-end gap-2">
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => {
-                                                            setNudgeRowId(null);
-                                                            setNudgeNote('');
-                                                        }}
-                                                        className="rounded border border-studio-border bg-white px-2.5 py-1.5 font-medium text-studio-ink-muted"
-                                                    >
-                                                        Cancel
-                                                    </button>
-                                                    <button
-                                                        type="submit"
-                                                        disabled={nudgingId === item.id}
-                                                        className="rounded bg-amber-600 px-3 py-1.5 font-semibold text-white disabled:opacity-50"
-                                                    >
-                                                        {nudgingId === item.id ? 'Sending…' : 'Send nudge'}
-                                                    </button>
-                                                </div>
-                                            </form>
+                                            <div id={`mobile-nudge-${item.id}`}>{renderNudgeForm(item)}</div>
                                         )}
 
                                         {isExpanded && (
-                                            <div className="space-y-1.5 rounded-md border border-amber-200 bg-amber-50/50 p-2.5">
+                                            <div
+                                                id={`mobile-status-${item.id}`}
+                                                className="space-y-1.5 rounded-md border border-amber-200 bg-amber-50/50 p-2.5"
+                                            >
                                                 <p className="font-medium text-amber-950">{stageMeta.hint}</p>
                                                 <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] text-studio-ink-muted tabular-nums">
                                                     <div>
@@ -681,24 +699,18 @@ export default function InboxIndex({ items, stateFilter, identityFilter, project
                                             </td>
                                         </tr>
                                     ) : (
-                                        items.map((item) => {
-                                            const stage = normalizeDeliveryStage(item.delivery_stage, item.state);
-                                            const stageMeta = DELIVERY_STAGE_META[stage];
-                                            const ts = primaryDeliveryTimestamp(item);
-                                            const showCheckStatus = needsCheckStatus(item);
-                                            const exhausted = isRetryExhausted(item);
-                                            const isExpanded = expandedStatusId === item.id;
-                                            const isNudgeOpen = nudgeRowId === item.id;
-                                            const isHighlighted = highlightedItemId === item.id;
-                                            const canManage = canManageIdentity(item.recipient);
-                                            const recipientPresence =
-                                                PRESENCE_META[normalizePresenceStatus(item.recipient?.status)];
-                                            const inCooldown =
-                                                !item.can_nudge &&
-                                                item.is_request &&
-                                                !item.replied &&
-                                                item.nudge_cooldown_until != null;
-
+                                        rows.map((row) => {
+                                            const {
+                                                item,
+                                                stage,
+                                                stageMeta,
+                                                ts,
+                                                isExpanded,
+                                                isNudgeOpen,
+                                                isHighlighted,
+                                                recipientPresence,
+                                                actions,
+                                            } = row;
                                             return (
                                                 <Fragment key={item.id}>
                                                     <tr
@@ -827,91 +839,7 @@ export default function InboxIndex({ items, stateFilter, identityFilter, project
                                                         </td>
                                                         <td className="px-4 py-3 text-right">
                                                             <div className="flex flex-wrap items-center justify-end gap-1.5">
-                                                                {item.can_nudge && (
-                                                                    <button
-                                                                        type="button"
-                                                                        aria-expanded={isNudgeOpen}
-                                                                        aria-controls={`inbox-nudge-${item.id}`}
-                                                                        onClick={() => {
-                                                                            if (isNudgeOpen) {
-                                                                                setNudgeRowId(null);
-                                                                                setNudgeNote('');
-                                                                            } else {
-                                                                                setNudgeRowId(item.id);
-                                                                                setNudgeNote('');
-                                                                            }
-                                                                        }}
-                                                                        className="rounded border border-amber-300 bg-amber-50 px-2.5 py-1.5 font-semibold text-amber-900 transition-colors duration-150 hover:bg-amber-100 sm:py-1"
-                                                                    >
-                                                                        {isNudgeOpen ? 'Close' : 'Nudge'}
-                                                                    </button>
-                                                                )}
-                                                                {inCooldown && item.nudge_cooldown_until && (
-                                                                    <span
-                                                                        title={`Cooldown until ${formatFullTimestamp(item.nudge_cooldown_until)}`}
-                                                                        className="rounded border border-studio-border bg-studio-subtle px-2 py-1 text-[11px] font-medium text-studio-ink-subtle"
-                                                                    >
-                                                                        Cooldown
-                                                                    </span>
-                                                                )}
-                                                                {item.can_retry && canManage && !item.replied && (
-                                                                    <button
-                                                                        type="button"
-                                                                        disabled={retryingId === item.id}
-                                                                        onClick={() => retryItem(item.id)}
-                                                                        className="rounded border border-rose-300 bg-rose-50 px-2.5 py-1.5 font-semibold text-rose-800 transition-colors duration-150 hover:bg-rose-100 disabled:opacity-50 sm:py-1"
-                                                                    >
-                                                                        {retryingId === item.id ? 'Retrying…' : 'Retry'}
-                                                                    </button>
-                                                                )}
-                                                                {showCheckStatus && (
-                                                                    <button
-                                                                        type="button"
-                                                                        aria-expanded={isExpanded}
-                                                                        aria-controls={`inbox-status-${item.id}`}
-                                                                        onClick={() =>
-                                                                            setExpandedStatusId(
-                                                                                isExpanded ? null : item.id,
-                                                                            )
-                                                                        }
-                                                                        className="rounded border border-amber-300 bg-amber-50 px-2.5 py-1.5 font-medium text-amber-900 transition-colors duration-150 hover:bg-amber-100 sm:py-1"
-                                                                    >
-                                                                        {isExpanded ? 'Hide status' : 'Check status'}
-                                                                    </button>
-                                                                )}
-                                                                {exhausted && (
-                                                                    <span className="text-[11px] font-medium text-rose-700">
-                                                                        Max retries ({MAX_INBOX_RETRIES}/
-                                                                        {MAX_INBOX_RETRIES})
-                                                                    </span>
-                                                                )}
-                                                                {item.state !== 'acked' && canManage ? (
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={() =>
-                                                                            router.post(
-                                                                                `/inbox/${item.id}/ack`,
-                                                                                { return_to: returnTo },
-                                                                                { preserveScroll: true },
-                                                                            )
-                                                                        }
-                                                                        className="rounded border border-studio-border-strong bg-studio-bg px-2.5 py-1.5 font-medium text-studio-ink transition-colors duration-150 hover:border-studio-accent hover:text-studio-accent sm:py-1"
-                                                                    >
-                                                                        {item.recipient_identity_id ===
-                                                                        auth.identity?.id
-                                                                            ? 'Mark read'
-                                                                            : 'Ack'}
-                                                                    </button>
-                                                                ) : item.state === 'acked' ? (
-                                                                    <span className="text-studio-ink-subtle">
-                                                                        Acked
-                                                                    </span>
-                                                                ) : !showCheckStatus &&
-                                                                  !exhausted &&
-                                                                  !item.can_nudge &&
-                                                                  !inCooldown ? (
-                                                                    <span className="text-studio-ink-subtle">—</span>
-                                                                ) : null}
+                                                                {actions(false)}
                                                             </div>
                                                         </td>
                                                     </tr>
@@ -921,52 +849,7 @@ export default function InboxIndex({ items, stateFilter, identityFilter, project
                                                                 colSpan={6}
                                                                 className="px-4 py-2.5 text-xs text-studio-ink"
                                                             >
-                                                                <form
-                                                                    onSubmit={(e) => submitNudge(e, item.id)}
-                                                                    className="flex flex-wrap items-center gap-2"
-                                                                >
-                                                                    <span className="font-medium text-amber-950">
-                                                                        Nudge @
-                                                                        {item.recipient?.handle ??
-                                                                            item.recipient_identity_id}
-                                                                        :
-                                                                    </span>
-                                                                    <input
-                                                                        type="text"
-                                                                        value={nudgeNote}
-                                                                        onChange={(e) => setNudgeNote(e.target.value)}
-                                                                        onKeyDown={(e) => {
-                                                                            if (e.key === 'Escape') {
-                                                                                setNudgeRowId(null);
-                                                                                setNudgeNote('');
-                                                                            }
-                                                                        }}
-                                                                        maxLength={MAX_NUDGE_NOTE_LENGTH}
-                                                                        autoFocus
-                                                                        aria-label={`Optional nudge note for @${item.recipient?.handle ?? item.recipient_identity_id}`}
-                                                                        placeholder="Optional follow-up note (up to 500 chars)…"
-                                                                        className="min-w-0 w-full rounded border border-studio-border-strong bg-white px-2.5 py-1 text-xs text-studio-ink placeholder:text-studio-ink-subtle focus:border-studio-accent sm:min-w-[14rem] sm:flex-1"
-                                                                    />
-                                                                    <button
-                                                                        type="submit"
-                                                                        disabled={nudgingId === item.id}
-                                                                        className="rounded bg-amber-600 px-2.5 py-1 font-semibold text-white transition-colors hover:bg-amber-700 disabled:opacity-50"
-                                                                    >
-                                                                        {nudgingId === item.id
-                                                                            ? 'Sending…'
-                                                                            : 'Send nudge'}
-                                                                    </button>
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={() => {
-                                                                            setNudgeRowId(null);
-                                                                            setNudgeNote('');
-                                                                        }}
-                                                                        className="rounded border border-studio-border bg-white px-2 py-1 font-medium text-studio-ink-muted hover:bg-studio-subtle"
-                                                                    >
-                                                                        Cancel
-                                                                    </button>
-                                                                </form>
+                                                                {renderNudgeForm(item)}
                                                             </td>
                                                         </tr>
                                                     )}

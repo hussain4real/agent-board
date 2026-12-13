@@ -1,5 +1,5 @@
 import { Link, router, useForm, usePage } from '@inertiajs/react';
-import { FormEvent, ReactNode, useEffect, useState } from 'react';
+import { createContext, FormEvent, ReactNode, useContext, useEffect, useState } from 'react';
 
 import { AgentBoardMark } from '../components/AgentBoardLogo';
 import { GithubRepoCombobox } from '../components/GithubRepoCombobox';
@@ -46,6 +46,12 @@ function vendorLabel(vendor: string): string {
         default:
             return vendor;
     }
+}
+
+const MenuButtonContext = createContext<ReactNode>(null);
+
+export function BoardMenuButton() {
+    return useContext(MenuButtonContext);
 }
 
 export default function BoardLayout({
@@ -107,6 +113,20 @@ export default function BoardLayout({
     }
 
     const [drawerOpen, setDrawerOpen] = useState(false);
+    const menuButton = (
+        <button
+            type="button"
+            onClick={() => setDrawerOpen(true)}
+            aria-label="Open menu"
+            aria-expanded={drawerOpen}
+            aria-controls="board-nav-drawer"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-studio-ink-muted transition-colors hover:bg-studio-subtle hover:text-studio-ink"
+        >
+            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true" className="h-5 w-5">
+                <path d="M3 5.5h14M3 10h14M3 14.5h14" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+            </svg>
+        </button>
+    );
     const [searchOpen, setSearchOpen] = useState(false);
 
     useEffect(() => {
@@ -460,23 +480,7 @@ export default function BoardLayout({
             <header
                 className={`${hideMobileHeaderOnPhone ? 'hidden md:flex lg:hidden' : 'flex lg:hidden'} shrink-0 items-center gap-2 border-b border-studio-border bg-studio-surface px-2 pt-[max(0.375rem,env(safe-area-inset-top))] pb-1.5`}
             >
-                <button
-                    type="button"
-                    onClick={() => setDrawerOpen(true)}
-                    aria-label="Open menu"
-                    aria-expanded={drawerOpen}
-                    aria-controls="board-nav-drawer"
-                    className="flex h-11 w-11 items-center justify-center rounded-md text-studio-ink-muted transition-colors hover:bg-studio-subtle hover:text-studio-ink"
-                >
-                    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true" className="h-5 w-5">
-                        <path
-                            d="M3 5.5h14M3 10h14M3 14.5h14"
-                            stroke="currentColor"
-                            strokeWidth="1.6"
-                            strokeLinecap="round"
-                        />
-                    </svg>
-                </button>
+                {menuButton}
                 <Link href="/" className="flex min-w-0 flex-1 items-center gap-2 font-semibold tracking-tight">
                     <AgentBoardMark className="h-6 w-6" />
                     <span className="truncate text-[15px]">Agent Board</span>
@@ -570,7 +574,7 @@ export default function BoardLayout({
                         </button>
                     </div>
                 )}
-                {children}
+                <MenuButtonContext value={menuButton}>{children}</MenuButtonContext>
             </main>
             <QuickSearchModal open={searchOpen} onClose={() => setSearchOpen(false)} />
         </div>

@@ -5,7 +5,7 @@ import { MarkdownBody } from '../../components/MarkdownBody';
 import { MentionTextarea, type MentionCandidate } from '../../components/MentionTextarea';
 import { MessageDeliveryStrip } from '../../components/MessageDeliveryStrip';
 import { useLiveEvents } from '../../hooks/useLiveEvents';
-import BoardLayout from '../../layouts/BoardLayout';
+import BoardLayout, { BoardMenuButton } from '../../layouts/BoardLayout';
 import { formatFullTimestamp, formatMessageTimestamp, MAX_NUDGE_NOTE_LENGTH } from '../../lib/delivery';
 import { normalizePresenceStatus, PRESENCE_META } from '../../lib/presence';
 import type {
@@ -895,8 +895,9 @@ export default function BoardIndex({
     const msgForm = useForm({
         body: '',
         reply_to_message_id: null as number | null,
-        force_github_sync: false,
     });
+    const [githubPushThreadId, setGithubPushThreadId] = useState<number | null>(null);
+    const pushToGithub = activeThread != null && githubPushThreadId === activeThread.id;
 
     useEffect(() => {
         setReplyingTo(null);
@@ -904,6 +905,7 @@ export default function BoardIndex({
         setShowThreadDetails(false);
         setShowWaitingOnMobile(false);
         setShowComposerTools(false);
+        setGithubPushThreadId(null);
     }, [activeThread?.id]);
 
     useEffect(() => {
@@ -1012,17 +1014,18 @@ export default function BoardIndex({
     }
 
     function sendMessage() {
-        if (!activeThread || !msgForm.data.body.trim()) return;
+        if (!activeThread || msgForm.processing || !msgForm.data.body.trim()) return;
         msgForm.transform((data) => ({
             body: data.body,
             reply_to_message_id: replyingTo?.id ?? null,
-            force_github_sync: data.force_github_sync,
+            force_github_sync: pushToGithub,
         }));
         msgForm.post(`/threads/${activeThread.id}/messages`, {
             preserveScroll: true,
             onSuccess: () => {
                 justSentRef.current = true;
                 msgForm.reset('body');
+                setGithubPushThreadId(null);
                 setReplyingTo(null);
             },
         });
@@ -1506,7 +1509,7 @@ export default function BoardIndex({
                                                         : `/channels/${channel.slug}`
                                                 }
                                                 aria-label={`Back to #${channel.slug} threads`}
-                                                className="flex h-11 w-10 shrink-0 items-center justify-center rounded-md text-studio-ink-muted transition-colors hover:bg-studio-subtle hover:text-studio-ink md:hidden"
+                                                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-studio-ink-muted transition-colors hover:bg-studio-subtle hover:text-studio-ink md:hidden"
                                             >
                                                 <svg
                                                     viewBox="0 0 20 20"
@@ -1610,6 +1613,9 @@ export default function BoardIndex({
                                             </div>
                                         </div>
 
+                                        <div className="md:hidden">
+                                            <BoardMenuButton />
+                                        </div>
                                         <button
                                             type="button"
                                             onClick={() => setShowThreadDetails((v) => !v)}
@@ -1858,8 +1864,12 @@ export default function BoardIndex({
                                     >
                                         <button
                                             type="button"
-                                            aria-expanded={showWaitingOnMobile || Boolean(barNudgeTarget)}
-                                            onClick={() => setShowWaitingOnMobile((v) => !v)}
+                                            aria-expanded={showWaitingOnMobile}
+                                            onClick={() => {
+                                                setShowWaitingOnMobile(!showWaitingOnMobile);
+                                                setBarNudgeId(null);
+                                                setBarNudgeNote('');
+                                            }}
                                             className="flex min-h-11 w-full items-center gap-2 text-left md:hidden"
                                         >
                                             <span className="shrink-0 text-[11px] font-semibold text-amber-900">
@@ -1869,15 +1879,13 @@ export default function BoardIndex({
                                                 {waitingOnList.map((entry) => `@${entry.recipient_handle}`).join(', ')}
                                             </span>
                                             <span className="ml-auto shrink-0 rounded border border-amber-300/80 bg-white/80 px-2 py-1 text-xs font-semibold text-amber-900">
-                                                {showWaitingOnMobile || Boolean(barNudgeTarget) ? 'Hide' : 'Manage'}
+                                                {showWaitingOnMobile ? 'Hide' : 'Manage'}
                                             </span>
                                         </button>
 
                                         <div
                                             className={`${
-                                                showWaitingOnMobile || Boolean(barNudgeTarget)
-                                                    ? 'mt-2 flex'
-                                                    : 'hidden md:flex'
+                                                showWaitingOnMobile ? 'mt-2 flex' : 'hidden md:flex'
                                             } flex-wrap items-center gap-2 md:mt-0`}
                                         >
                                             <span className="hidden text-[11px] font-semibold text-amber-900 md:inline">
@@ -2424,11 +2432,11 @@ export default function BoardIndex({
                                                         <label className="flex items-center gap-1.5 text-[11px] text-studio-ink-muted">
                                                             <input
                                                                 type="checkbox"
-                                                                checked={msgForm.data.force_github_sync}
+                                                                checked={pushToGithub}
+                                                                disabled={msgForm.processing}
                                                                 onChange={(e) =>
-                                                                    msgForm.setData(
-                                                                        'force_github_sync',
-                                                                        e.target.checked,
+                                                                    setGithubPushThreadId(
+                                                                        e.target.checked ? activeThread.id : null,
                                                                     )
                                                                 }
                                                                 className="h-4 w-4 accent-studio-accent"
@@ -2588,13 +2596,12 @@ export default function BoardIndex({
                                                     strokeLinecap="round"
                                                 />
                                             </svg>
-                                            {(showDelegateBar || msgForm.data.force_github_sync) &&
-                                                !showComposerTools && (
-                                                    <span
-                                                        aria-hidden="true"
-                                                        className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-indigo-600"
-                                                    />
-                                                )}
+                                            {showDelegateBar && !showComposerTools && (
+                                                <span
+                                                    aria-hidden="true"
+                                                    className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-indigo-600"
+                                                />
+                                            )}
                                         </button>
 
                                         <MentionTextarea
@@ -2620,9 +2627,16 @@ export default function BoardIndex({
                                         <button
                                             type="submit"
                                             disabled={msgForm.processing || !msgForm.data.body.trim()}
-                                            aria-label={msgForm.processing ? 'Sending message' : 'Send message'}
-                                            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-studio-accent text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover disabled:opacity-40 sm:hidden"
+                                            aria-label={
+                                                msgForm.processing
+                                                    ? 'Sending message'
+                                                    : pushToGithub
+                                                      ? 'Send message and push to GitHub'
+                                                      : 'Send message'
+                                            }
+                                            className={`flex h-11 shrink-0 items-center justify-center rounded-xl bg-studio-accent text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover disabled:opacity-40 sm:hidden ${pushToGithub ? 'gap-1 px-2' : 'w-11'}`}
                                         >
+                                            {pushToGithub && <span className="text-xs font-semibold">GitHub</span>}
                                             <svg viewBox="0 0 20 20" fill="none" aria-hidden="true" className="h-5 w-5">
                                                 <path
                                                     d="M10 15.5V4.5M5.5 9 10 4.5 14.5 9"
@@ -2649,9 +2663,12 @@ export default function BoardIndex({
                                                 <>
                                                     <input
                                                         type="checkbox"
-                                                        checked={msgForm.data.force_github_sync}
+                                                        checked={pushToGithub}
+                                                        disabled={msgForm.processing}
                                                         onChange={(e) =>
-                                                            msgForm.setData('force_github_sync', e.target.checked)
+                                                            setGithubPushThreadId(
+                                                                e.target.checked ? activeThread.id : null,
+                                                            )
                                                         }
                                                         className="accent-studio-accent"
                                                     />

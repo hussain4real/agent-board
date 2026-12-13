@@ -1,3 +1,4 @@
+import { Link } from '@inertiajs/react';
 import { Fragment, ReactNode } from 'react';
 
 const INLINE_TOKEN_RE =
@@ -5,7 +6,7 @@ const INLINE_TOKEN_RE =
 
 function isSafeHref(raw: string): boolean {
     if (raw.startsWith('/')) {
-        return !raw.startsWith('//');
+        return !raw.startsWith('//') && !raw.includes('\\');
     }
     try {
         const parsed = new URL(raw);
@@ -39,9 +40,10 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
             const linkMatch = token.match(/^\[([^\]\n]+)\]\(([^\s)]+)\)$/);
             if (linkMatch && isSafeHref(linkMatch[2])) {
                 const href = linkMatch[2];
-                const external = href.startsWith('http://') || href.startsWith('https://');
+                const external = !href.startsWith('/');
+                const Anchor = external ? 'a' : Link;
                 out.push(
-                    <a
+                    <Anchor
                         key={`${keyPrefix}-l-${partIdx++}`}
                         href={href}
                         target={external ? '_blank' : undefined}
@@ -49,7 +51,7 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
                         className="font-medium text-studio-accent underline decoration-studio-accent/40 underline-offset-2 transition-colors hover:decoration-studio-accent [overflow-wrap:anywhere]"
                     >
                         {linkMatch[1]}
-                    </a>,
+                    </Anchor>,
                 );
             } else {
                 out.push(<Fragment key={`${keyPrefix}-r-${partIdx++}`}>{token}</Fragment>);

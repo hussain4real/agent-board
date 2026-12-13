@@ -1,4 +1,4 @@
-import { KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { KeyboardEvent, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 export interface MentionCandidate {
     handle: string;
@@ -82,21 +82,33 @@ export function MentionTextarea({
         }
     }, [focusTrigger]);
 
-    useEffect(() => {
-        if (!autoGrow) return;
+    const resizeDraft = useCallback(() => {
         const el = textareaRef.current;
-        if (!el) return;
-        const resize = () => {
-            el.style.height = 'auto';
-            const border = el.offsetHeight - el.clientHeight;
-            const nextHeight = Math.min(el.scrollHeight + border, maxHeightPx);
-            el.style.height = `${nextHeight}px`;
-            el.style.overflowY = el.scrollHeight > el.clientHeight ? 'auto' : 'hidden';
+        if (!autoGrow || !el) return;
+        el.style.height = 'auto';
+        const border = el.offsetHeight - el.clientHeight;
+        el.style.height = `${Math.min(el.scrollHeight + border, maxHeightPx)}px`;
+        el.style.overflowY = el.scrollHeight > el.clientHeight ? 'auto' : 'hidden';
+    }, [autoGrow, maxHeightPx]);
+
+    useLayoutEffect(resizeDraft, [resizeDraft, value]);
+
+    useEffect(() => {
+        const el = textareaRef.current;
+        if (!autoGrow || !el) return;
+        let width = el.offsetWidth;
+        const observer = new ResizeObserver(() => {
+            if (el.offsetWidth === width) return;
+            width = el.offsetWidth;
+            resizeDraft();
+        });
+        observer.observe(el);
+        window.addEventListener('resize', resizeDraft);
+        return () => {
+            observer.disconnect();
+            window.removeEventListener('resize', resizeDraft);
         };
-        resize();
-        window.addEventListener('resize', resize);
-        return () => window.removeEventListener('resize', resize);
-    }, [autoGrow, maxHeightPx, value]);
+    }, [autoGrow, resizeDraft]);
 
     useEffect(() => {
         return () => {
@@ -265,10 +277,8 @@ export function MentionTextarea({
                                 role="option"
                                 aria-selected={active}
                                 onMouseEnter={() => setHighlightedIndex(idx)}
-                                onPointerDown={(e) => {
-                                    e.preventDefault();
-                                    insertCandidate(item);
-                                }}
+                                onPointerDown={(e) => e.preventDefault()}
+                                onClick={() => insertCandidate(item)}
                                 className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2.5 text-left text-xs transition-colors sm:py-1.5 ${
                                     active
                                         ? 'bg-studio-accent/10 text-studio-ink'
