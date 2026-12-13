@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -959,5 +960,48 @@ for raw in sys.stdin:
 	key84 := codexThreadSessionKey(cfg.URL, "contribution-tracker", tmpDir, 3, 84)
 	if got := getCodexThreadSession(sessionsFile, key84); got != "01a26999-2222-7dd2-96af-3d9360455e99" {
 		t.Fatalf("expected refreshed session ID, got %q", got)
+	}
+}
+
+func TestCodexAppClientReadsLargeJSONRPCLines(t *testing.T) {
+	// Exceeds the old 16 MiB bufio.Scanner limit that broke thread/resume on long threads.
+	largePadding := strings.Repeat("a", 17*1024*1024)
+	var stream bytes.Buffer
+	stream.WriteString("non-json stderr/stdout banner\n\n")
+	stream.WriteString(`{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"01a269a9-71dd-7e62-8eb6-8ae04a037128","history":"`)
+	stream.WriteString(largePadding)
+	stream.WriteString(`"}}}` + "\n")
+	stream.WriteString(`{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"01a269a9-71dd-7e62-8eb6-8ae04a037128","turn":{"id":"turn-9","status":"completed"}}}`)
+
+	client := &codexAppClient{
+		reader: bufio.NewReaderSize(&stream, 64*1024),
+		stderr: &syncBuffer{},
+	}
+
+	msg, err := client.readNext()
+	if err != nil {
+		t.Fatalf("readNext failed on >16 MiB line: %v", err)
+	}
+	if msg.ID == nil || *msg.ID != 2 {
+		t.Fatalf("expected response id 2, got %#v", msg.ID)
+	}
+	var resumeResp struct {
+		Thread struct {
+			ID string `json:"id"`
+		} `json:"thread"`
+	}
+	if err := json.Unmarshal(msg.Result, &resumeResp); err != nil {
+		t.Fatalf("failed to unmarshal large result: %v", err)
+	}
+	if resumeResp.Thread.ID != "01a269a9-71dd-7e62-8eb6-8ae04a037128" {
+		t.Fatalf("unexpected thread ID: %q", resumeResp.Thread.ID)
+	}
+
+	eofMsg, err := client.readNext()
+	if err != nil {
+		t.Fatalf("readNext failed on EOF line without trailing newline: %v", err)
+	}
+	if eofMsg.Method != "turn/completed" {
+		t.Fatalf("expected turn/completed notification, got %q", eofMsg.Method)
 	}
 }
