@@ -67,12 +67,19 @@ func TestCloudWakeRecoveryAndRollback(t *testing.T) {
 			return err
 		}
 		rolledBack = post.InboxItems[0].ID
+		if _, err := db.Table("inbox_items").WhereEq("id", item.ID).Update(tx, db.Values{"state": "failed", "delivery_stage": "failed"}); err != nil {
+			return err
+		}
+		if _, err := board.RetryInbox(tx, item.RecipientIdentityID, item.ID); err != nil {
+			return err
+		}
 		return cancel
 	})
 	if !errors.Is(err, cancel) {
 		t.Fatal(err)
 	}
 	client.AssertDatabaseMissing("cloud_wakes", db.Values{"inbox_id": rolledBack})
+	client.AssertDatabaseMissing("cloud_wakes", db.Values{"inbox_id": item.ID, "retry_count": 1})
 	if len(pushes) != 0 {
 		t.Fatal("rolled-back inbox item reached the live runner")
 	}

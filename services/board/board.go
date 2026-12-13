@@ -392,13 +392,7 @@ func PostMessage(ctx context.Context, input PostMessageInput) (*PostMessageResul
 				GithubRepo:   resolvedGithubRepo,
 				CreatedAt:    item.CreatedAt,
 			}
-			_ = db.AfterCommit(ctx, func(context.Context) error {
-				hotCount := svcs.InboxHub.PublishToMode(pushEv, inboxhub.ModeSession)
-				if hotCount == 0 {
-					svcs.InboxHub.PublishToMode(pushEv, inboxhub.ModeSpawner)
-				}
-				return nil
-			})
+			publishInboxAfterCommit(ctx, svcs.InboxHub, pushEv)
 		}
 		dispatchInboxUpdate(ctx, item, result.Thread.ChannelID)
 	}

@@ -41,7 +41,7 @@ func enqueueCloudWakes(ctx context.Context, items []models.InboxItem) error {
 	for _, t := range targets {
 		due := now
 		for _, mode := range []string{inboxhub.ModeSession, inboxhub.ModeSpawner} {
-			if svcs.InboxHub.HasSubscriber(t.RecipientIdentityID, t.ProjectID, mode) {
+			if svcs != nil && svcs.InboxHub != nil && svcs.InboxHub.HasSubscriber(t.RecipientIdentityID, t.ProjectID, mode) {
 				due = due.Add(svcs.WakeGraceDelay)
 			}
 		}
