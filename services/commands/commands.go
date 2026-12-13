@@ -536,10 +536,7 @@ func resolveGithubDispatchTarget(ctx context.Context, cmd *models.Command, threa
 		}
 	}
 
-	repo := trimmedString(cmd.GithubRepo)
-	if repo == "" {
-		repo = trimmedString(thread.GithubRepo)
-	}
+	repo := trimmedString(thread.GithubRepo)
 	if repo == "" && threadProject != nil {
 		repo = trimmedString(threadProject.GithubRepo)
 	}
@@ -549,11 +546,16 @@ func resolveGithubDispatchTarget(ctx context.Context, cmd *models.Command, threa
 	if repo == "" {
 		repo = trimmedString(channel.GithubRepo)
 	}
+	override := trimmedString(cmd.GithubRepo)
+	changedRepo := override != "" && !strings.EqualFold(override, repo)
+	if override != "" {
+		repo = override
+	}
 	if repo == "" {
 		return "", "", errors.New("github_repo is required for github_dispatch command")
 	}
 
-	ref, err := resolveProjectDefaultBranch(ctx, repo, threadProject, channelProject)
+	ref, err := resolveProjectDefaultBranch(ctx, repo, changedRepo, threadProject, channelProject)
 	return repo, ref, err
 }
 
@@ -571,7 +573,7 @@ func dispatchProject(ctx context.Context, id *int64) (*models.Project, error) {
 	return &p, nil
 }
 
-func resolveProjectDefaultBranch(ctx context.Context, repo string, candidates ...*models.Project) (string, error) {
+func resolveProjectDefaultBranch(ctx context.Context, repo string, changedRepo bool, candidates ...*models.Project) (string, error) {
 	for _, p := range candidates {
 		if p == nil || p.IsArchived {
 			continue
@@ -591,6 +593,10 @@ func resolveProjectDefaultBranch(ctx context.Context, repo string, candidates ..
 		if branch := trimmedString(proj.DefaultBranch); branch != "" {
 			return branch, nil
 		}
+		return "main", nil
+	}
+	if changedRepo {
+		return "main", nil
 	}
 
 	for _, p := range candidates {

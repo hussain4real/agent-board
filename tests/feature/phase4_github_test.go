@@ -224,6 +224,24 @@ func TestPhase4WorkflowDispatchSelectsProjectDefaultBranch(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// A project without a repo can supply a branch for its thread, but not for a different command target.
+	localProject := models.Project{Slug: "local-ops", Name: "Local Ops", DefaultBranch: strPtr("hotfix")}
+	if err := model.Create(ctx, &localProject); err != nil {
+		t.Fatal(err)
+	}
+	localThread := client.Create(factories.Thread, func(th *models.Thread) {
+		th.ChannelID = ch.ID
+		th.ProjectID = &localProject.ID
+		th.GithubRepo = strPtr("acme/local")
+		th.CreatedByIdentityID = sender.ID
+	})
+	for _, command := range []string{"deploy", "deploy-other"} {
+		client.WithToken(senderToken).
+			PostJSON("/api/v1/commands/"+command+"/run", map[string]any{"thread_id": localThread.ID}).
+			AssertCreated().
+			AssertJSONPath("command_run.status", "succeeded")
+	}
+
 	expected := []struct {
 		path string
 		ref  string
@@ -235,6 +253,8 @@ func TestPhase4WorkflowDispatchSelectsProjectDefaultBranch(t *testing.T) {
 		{"/repos/acme/unregistered/actions/workflows/other.yml/dispatches", "main"},
 		{"/repos/acme/blank/actions/workflows/deploy.yml/dispatches", "main"},
 		{"/repos/acme/direct/actions/workflows/ci.yml/dispatches", "main"},
+		{"/repos/acme/local/actions/workflows/deploy.yml/dispatches", "hotfix"},
+		{"/repos/acme/unregistered/actions/workflows/other.yml/dispatches", "main"},
 	}
 
 	mu.Lock()
