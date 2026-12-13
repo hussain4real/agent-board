@@ -1,6 +1,7 @@
 package websearch
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
@@ -40,7 +41,7 @@ func Index(r *web.Request) *web.Response {
 		if wantsJSON(r, r.URL.Query().Get("format")) {
 			return web.JSON(map[string]string{"error": "invalid search parameters"}).WithStatus(http.StatusBadRequest)
 		}
-		return web.Fail(err)
+		return web.Abort(http.StatusBadRequest)
 	}
 
 	jsonMode := wantsJSON(r, q.Format)
@@ -117,7 +118,17 @@ func Index(r *web.Request) *web.Response {
 			Offset:            q.Offset,
 		})
 		if err != nil {
-			return web.Fail(err)
+			switch {
+			case errors.Is(err, board.ErrInvalidSearch):
+				if jsonMode {
+					return web.JSON(map[string]string{"error": err.Error()}).WithStatus(http.StatusBadRequest)
+				}
+				return web.Abort(http.StatusBadRequest)
+			case errors.Is(err, board.ErrSearchAccess):
+				return web.Abort(http.StatusForbidden)
+			default:
+				return web.Fail(err)
+			}
 		}
 		if found != nil {
 			result = found

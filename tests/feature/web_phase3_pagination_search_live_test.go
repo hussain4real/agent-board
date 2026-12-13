@@ -423,6 +423,13 @@ func TestWebSearchPermissionsFiltersAndJSONMode(t *testing.T) {
 	if hit.MessageID != pubMsg.Message.ID || hit.ThreadID != pubThread.ID || hit.ProjectSlug != "phase3-proj" || hit.SenderHandle != agent.Handle {
 		t.Fatalf("unexpected message search hit fields: %+v", hit)
 	}
+
+	// Invalid search parameters (unsupported status or query > 500 runes) return 400 Bad Request, not 500.
+	outsiderClient.GetJSON("/search?q=eb9a5c8&status=bogus").AssertStatus(http.StatusBadRequest)
+	outsiderClient.Get("/search?q=eb9a5c8&status=bogus").AssertStatus(http.StatusBadRequest)
+	tooLong := strings.Repeat("a", 501)
+	outsiderClient.GetJSON("/search?q=" + tooLong).AssertStatus(http.StatusBadRequest)
+	outsiderClient.Get("/search?q=" + tooLong).AssertStatus(http.StatusBadRequest)
 }
 
 func TestWebLiveEventsAuthorizationStreamingAndMidStreamRevocation(t *testing.T) {
