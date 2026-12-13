@@ -162,6 +162,12 @@ func renderBoard(r *web.Request, slug string, explicitThreadID int64) *web.Respo
 		}
 	}
 	threadSelected := selectedID > 0
+	// A partial reload must keep the preview paired with its existing message window.
+	if selectedID == 0 && r.Header.Get("X-Inertia-Partial-Component") == "Board/Index" {
+		if preview, err := strconv.ParseInt(r.Header.Get("X-Board-Preview"), 10, 64); err == nil && preview > 0 {
+			selectedID = preview
+		}
+	}
 	if selectedID == 0 && len(threads) > 0 {
 		selectedID = threads[0].ID
 	}

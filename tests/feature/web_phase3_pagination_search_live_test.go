@@ -159,6 +159,22 @@ func TestWebChannelThreadsAndThreadMessagesPaginationAndAroundContext(t *testing
 		t.Fatalf("expected has_more=false on final thread page")
 	}
 
+	preview := func(id int64) *models.Thread {
+		res := outsiderClient.WithHeader("X-Board-Preview", fmt.Sprint(id)).
+			Get("/channels/engineering").ReloadOnly("activeThread", "threadSelected").
+			AssertOK().AssertInertia("Board/Index").AssertPropMissing("messages")
+		if res.Prop[bool]("threadSelected") {
+			t.Fatal("a preview must not select a thread on mobile or mark it as read")
+		}
+		return res.Prop[*models.Thread]("activeThread")
+	}
+	if got := preview(page2.Threads[0].ID); got == nil || got.ID != page2.Threads[0].ID {
+		t.Fatal("partial reload replaced the preview with the latest thread")
+	}
+	if got := preview(privThread.ID); got != nil {
+		t.Fatal("preview exposed a thread outside the requested channel")
+	}
+
 	// Invalid cursor returns 400.
 	outsiderClient.GetJSON("/channels/engineering/threads?cursor=not-a-valid-cursor").AssertStatus(http.StatusBadRequest)
 

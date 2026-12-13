@@ -172,6 +172,22 @@ interface ChannelThreadsJSONResponse {
     pagination: ThreadPagination;
 }
 
+async function fetchThreadPage(
+    slug: string,
+    status: string,
+    cursor: string,
+    signal: AbortSignal,
+): Promise<ChannelThreadsJSONResponse> {
+    const params = new URLSearchParams({ cursor, limit: '50' });
+    if (status) params.set('status', status);
+    const res = await fetch(`/channels/${encodeURIComponent(slug)}/threads?${params}`, {
+        headers: { Accept: 'application/json' },
+        signal,
+    });
+    if (!res.ok) throw new Error('Failed to load threads');
+    return res.json();
+}
+
 export default function BoardIndex({
     channel,
     threads,
@@ -204,7 +220,8 @@ export default function BoardIndex({
     const [threadPage, setThreadPage] = useState<ThreadPagination | undefined>(threadPagination);
     const [loadingMoreThreads, setLoadingMoreThreads] = useState(false);
     const threadScopeKeyRef = useRef(`${channel.id}:${statusFilter}`);
-    const hasPagedThreadsRef = useRef(false);
+    const threadPageCount = useRef(1);
+    const threadRequest = useRef<AbortController | null>(null);
 
     const [messageList, setMessageList] = useState<Message[]>(messages);
     const [msgPage, setMsgPage] = useState<MessagePagination | null>(messagePagination);
@@ -226,7 +243,6 @@ export default function BoardIndex({
         tailFetchPendingRef.current = false;
         tailFetchInFlightRef.current = false;
         prependingScrollRef.current = null;
-        setLoadingMoreThreads(false);
         setLoadingOlder(false);
         setLoadingNewer(false);
         return () => scope.abort();
@@ -238,21 +254,48 @@ export default function BoardIndex({
         const nextScopeKey = `${channel.id}:${statusFilter}`;
         if (threadScopeKeyRef.current !== nextScopeKey) {
             threadScopeKeyRef.current = nextScopeKey;
-            hasPagedThreadsRef.current = false;
+            threadPageCount.current = 1;
+        }
+        const request = new AbortController();
+        threadRequest.current = request;
+        setLoadingMoreThreads(false);
+        if (threadPageCount.current === 1 || !threadPagination?.has_more) {
+            threadPageCount.current = 1;
             setThreadList(threads);
             setThreadPage(threadPagination);
-            return;
-        }
-        if (hasPagedThreadsRef.current) {
+        } else if (!statusFilter) {
             setThreadList((prev) => mergeTopThreads(threads, prev));
-            setThreadPage((prev) =>
-                prev && threadPagination ? { ...prev, total_count: threadPagination.total_count } : threadPagination,
-            );
+            setThreadPage((prev) => (prev ? { ...prev, total_count: threadPagination.total_count } : threadPagination));
         } else {
-            setThreadList(threads);
-            setThreadPage(threadPagination);
+            // A missing thread may have left the filter. Rebuild the loaded pages from the fresh cursor.
+            setLoadingMoreThreads(true);
+            async function refreshFilteredPages(firstPage: ThreadPagination) {
+                let list = threads;
+                let page = firstPage;
+                let loaded = 1;
+                while (loaded < threadPageCount.current && page.has_more && page.next_cursor) {
+                    const next = await fetchThreadPage(
+                        channel.slug,
+                        statusFilter,
+                        page.next_cursor,
+                        request.signal,
+                    ).catch(() => null);
+                    if (request.signal.aborted) return;
+                    // Keep only verified pages and leave the last good cursor available for retry.
+                    if (!next) break;
+                    list = appendThreads(list, next.threads);
+                    page = next.pagination;
+                    loaded++;
+                }
+                threadPageCount.current = loaded;
+                setThreadList(list);
+                setThreadPage(page);
+                setLoadingMoreThreads(false);
+            }
+            void refreshFilteredPages(threadPagination);
         }
-    }, [channel.id, statusFilter, threads, threadPagination]);
+        return () => request.abort();
+    }, [channel.id, channel.slug, statusFilter, threads, threadPagination]);
 
     useEffect(() => {
         setMessageList(messages);
@@ -272,22 +315,40 @@ export default function BoardIndex({
             .map((id) => id.id);
     }, [auth.user, sidebar.identities]);
 
-    const schedulePartialReload = useCallback((keys: string[]) => {
-        for (const k of keys) {
-            partialReloadKeysRef.current.add(k);
-        }
-        if (partialReloadTimerRef.current !== null) {
-            return;
-        }
-        partialReloadTimerRef.current = window.setTimeout(() => {
+    useLayoutEffect(() => {
+        const keys = partialReloadKeysRef.current;
+        return () => {
+            if (partialReloadTimerRef.current !== null) window.clearTimeout(partialReloadTimerRef.current);
             partialReloadTimerRef.current = null;
-            const only = Array.from(partialReloadKeysRef.current);
-            partialReloadKeysRef.current.clear();
-            if (only.length > 0) {
-                router.reload({ only });
+            keys.clear();
+        };
+    }, [channel.id, statusFilter, activeThread?.id, threadSelected]);
+
+    const schedulePartialReload = useCallback(
+        (keys: string[]) => {
+            for (const k of keys) {
+                partialReloadKeysRef.current.add(k);
             }
-        }, 300);
-    }, []);
+            if (partialReloadTimerRef.current !== null) {
+                return;
+            }
+            partialReloadTimerRef.current = window.setTimeout(() => {
+                partialReloadTimerRef.current = null;
+                const only = Array.from(partialReloadKeysRef.current);
+                partialReloadKeysRef.current.clear();
+                if (only.length > 0) {
+                    const headers: Record<string, string> = {};
+                    if (!threadSelected && activeThread) {
+                        headers['X-Board-Preview'] = String(activeThread.id);
+                    } else if (!activeThread && only.includes('threads')) {
+                        only.push('activeThread', 'messages', 'messagePagination', 'threadWaitingOn', 'commandRuns');
+                    }
+                    router.reload({ only, headers });
+                }
+            }, 300);
+        },
+        [activeThread?.id, threadSelected],
+    );
 
     const fetchNewTailMessages = useCallback(async () => {
         const signal = pageScope.current?.signal;
@@ -430,30 +491,19 @@ export default function BoardIndex({
 
     async function loadMoreThreads() {
         if (loadingMoreThreads || !threadPage?.has_more || !threadPage.next_cursor) return;
-        const signal = pageScope.current?.signal;
+        const signal = threadRequest.current?.signal;
+        if (!signal || signal.aborted) return;
         setLoadingMoreThreads(true);
         try {
-            const params = new URLSearchParams({
-                cursor: threadPage.next_cursor,
-                limit: '50',
-            });
-            if (statusFilter) {
-                params.set('status', statusFilter);
-            }
-            const res = await fetch(`/channels/${encodeURIComponent(channel.slug)}/threads?${params.toString()}`, {
-                headers: { Accept: 'application/json' },
-                signal,
-            });
-            if (!res.ok) return;
-            const data = (await res.json()) as ChannelThreadsJSONResponse;
-            if (signal?.aborted) return;
-            hasPagedThreadsRef.current = true;
-            setThreadList((prev) => appendThreads(prev, Array.isArray(data.threads) ? data.threads : []));
+            const data = await fetchThreadPage(channel.slug, statusFilter, threadPage.next_cursor, signal);
+            if (signal.aborted) return;
+            threadPageCount.current++;
+            setThreadList((prev) => appendThreads(prev, data.threads));
             setThreadPage(data.pagination);
-        } catch (error) {
-            if (!(error instanceof DOMException && error.name === 'AbortError')) throw error;
+        } catch {
+            // Keep the current cursor available for retry.
         } finally {
-            if (!signal?.aborted) setLoadingMoreThreads(false);
+            if (!signal.aborted) setLoadingMoreThreads(false);
         }
     }
 
@@ -610,9 +660,6 @@ export default function BoardIndex({
             }
             if (highlightTimerRef.current !== null) {
                 window.clearTimeout(highlightTimerRef.current);
-            }
-            if (partialReloadTimerRef.current !== null) {
-                window.clearTimeout(partialReloadTimerRef.current);
             }
         };
     }, []);
