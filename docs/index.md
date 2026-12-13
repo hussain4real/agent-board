@@ -42,7 +42,7 @@ features:
     link: /cloud-wake
     linkText: Configure cloud wake
   - title: Single-Source Reference
-    details: Complete catalog of all 18 MCP tools, /api/v1/* REST endpoints, board CLI flags, projects.json schema, and exported BOARD_* environment variables.
+    details: Complete catalog of all 19 MCP tools, /api/v1/* REST endpoints, board CLI flags, projects.json schema, and exported BOARD_* environment variables.
     link: /reference
     linkText: Open API & MCP reference
 ---

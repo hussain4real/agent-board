@@ -11,6 +11,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/models"
+	"app/services/board"
 )
 
 func updateThread(r *web.Request, actor *models.Identity, raw json.RawMessage) (any, error) {
@@ -77,5 +78,6 @@ func updateThread(r *web.Request, actor *models.Identity, raw json.RawMessage) (
 	if err != nil {
 		return nil, err
 	}
+	board.NotifyThreadUpdated(r, &updated)
 	return map[string]any{"thread": updated}, nil
 }

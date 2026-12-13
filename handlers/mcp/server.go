@@ -293,23 +293,47 @@ func toolDefinitions() []toolSpec {
 		},
 		{
 			Name:        "board_list_threads",
-			Description: "List threads in a channel (optionally filtered by status).",
+			Description: "List threads by recent activity. Use limit and the returned next_cursor to read successive pages.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"channel_slug": map[string]any{"type": "string", "description": "Channel slug (default: general)"},
 					"status":       map[string]any{"type": "string", "description": "Optional status filter: open, in_progress, review, blocked, done"},
+					"limit":        map[string]any{"type": "integer", "minimum": 1, "maximum": 100},
+					"cursor":       map[string]any{"type": "string"},
+					"project_id":   map[string]any{"type": "integer", "minimum": 1},
 				},
 			},
 		},
 		{
 			Name:        "board_get_thread",
-			Description: "Read a thread's metadata, GitHub link, messages, and recent command runs.",
+			Description: "Read a thread, messages and recent command runs. Supply limit for latest messages, or one of before_id, after_id or around_id for context.",
 			InputSchema: map[string]any{
 				"type":     "object",
 				"required": []string{"thread_id"},
 				"properties": map[string]any{
 					"thread_id": map[string]any{"type": "integer"},
+					"limit":     map[string]any{"type": "integer", "minimum": 1, "maximum": 100},
+					"before_id": map[string]any{"type": "integer", "minimum": 1},
+					"after_id":  map[string]any{"type": "integer", "minimum": 1},
+					"around_id": map[string]any{"type": "integer", "minimum": 1},
+				},
+			},
+		},
+		{
+			Name:        "board_search",
+			Description: "Search visible thread titles and messages. Use a hit's thread_id and message_id with board_get_thread around_id for context.",
+			InputSchema: map[string]any{
+				"type": "object", "required": []string{"q"},
+				"properties": map[string]any{
+					"q":                  map[string]any{"type": "string", "minLength": 1, "maxLength": 500},
+					"scope":              map[string]any{"type": "string", "enum": []string{"all", "messages", "threads"}},
+					"channel_id":         map[string]any{"type": "integer", "minimum": 1},
+					"project_id":         map[string]any{"type": "integer", "minimum": 1},
+					"sender_identity_id": map[string]any{"type": "integer", "minimum": 1},
+					"status":             map[string]any{"type": "string", "enum": []string{"open", "in_progress", "review", "blocked", "done"}},
+					"limit":              map[string]any{"type": "integer", "minimum": 1, "maximum": 50},
+					"offset":             map[string]any{"type": "integer", "minimum": 0},
 				},
 			},
 		},
@@ -530,7 +554,6 @@ func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.
 		out := make([]map[string]any, 0, len(projects))
 		now := date.Now(r)
 		for _, p := range projects {
-			pid := p.ID
 			agents := make([]map[string]any, 0, len(p.Bindings))
 			for i := range p.Bindings {
 				b := &p.Bindings[i]
@@ -540,7 +563,7 @@ func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.
 						"handle":          ident.Handle,
 						"vendor":          ident.Vendor,
 						"status":          b.Status,
-						"delivery_status": board.ResolveDeliveryStatus(r, &ident, &pid),
+						"delivery_status": board.BindingDeliveryStatus(r, &ident, b),
 					})
 				}
 			}
@@ -551,10 +574,19 @@ func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.
 		}
 		return map[string]any{"projects": out}, nil
 
+	case "board_search":
+		args, err := decodeArgs[board.SearchInput](rawArgs)
+		if err != nil {
+			return nil, err
+		}
+		return board.SearchForIdentity(r, actor, args)
 	case "board_list_threads":
 		args, err := decodeArgs[struct {
 			ChannelSlug string `json:"channel_slug"`
 			Status      string `json:"status"`
+			ProjectID   int64  `json:"project_id"`
+			Limit       int    `json:"limit"`
+			Cursor      string `json:"cursor"`
 		}](rawArgs)
 		if err != nil {
 			return nil, err
@@ -574,22 +606,16 @@ func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.
 		if !ok {
 			return nil, fmt.Errorf("access denied: private channel")
 		}
-		q := model.Query[models.Thread]().WhereEq("channel_id", ch.ID).OrderByDesc("last_activity_at").With("created_by", "assignee")
-		if strings.TrimSpace(args.Status) != "" {
-			q = q.WhereEq("status", strings.TrimSpace(args.Status))
-		}
-		threads, err := q.Get(r)
+		page, err := board.ListChannelThreads(r, board.ThreadListInput{ChannelID: ch.ID, Status: args.Status, ProjectID: args.ProjectID, Cursor: args.Cursor, Limit: args.Limit, Unpaged: args.Limit == 0 && args.Cursor == ""})
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"channel": ch, "threads": threads}, nil
+		return map[string]any{"channel": ch, "threads": page.Threads, "pagination": page.Pagination}, nil
 
 	case "board_update_thread":
 		return updateThread(r, actor, rawArgs)
 	case "board_get_thread":
-		args, err := decodeArgs[struct {
-			ThreadID int64 `json:"thread_id"`
-		}](rawArgs)
+		args, err := decodeArgs[board.MessagePageInput](rawArgs)
 		if err != nil {
 			return nil, err
 		}
@@ -605,18 +631,16 @@ func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.
 			return nil, fmt.Errorf("access denied: private channel")
 		}
 		_ = model.Load(r, &thread, "channel", "project", "created_by", "assignee")
-		msgs, err := model.Query[models.Message]().WhereEq("thread_id", thread.ID).OrderBy("id").With("sender").Get(r)
+		args.Unpaged = args.Limit == 0 && args.BeforeID == 0 && args.AfterID == 0 && args.AroundID == 0
+		page, err := board.ListThreadMessages(r, args)
 		if err != nil {
-			return nil, err
-		}
-		if err := models.HydrateMessageReplies(r, msgs); err != nil {
 			return nil, err
 		}
 		runs, err := model.Query[models.CommandRun]().WhereEq("thread_id", thread.ID).OrderByDesc("id").Limit(10).With("command").Get(r)
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"thread": thread, "messages": msgs, "command_runs": runs}, nil
+		return map[string]any{"thread": thread, "messages": page.Messages, "pagination": page.Pagination, "command_runs": runs}, nil
 
 	case "board_create_thread":
 		args, err := decodeArgs[struct {
@@ -702,6 +726,7 @@ func callTool(r *web.Request, actor *models.Identity, name string, rawArgs json.
 		if err := model.Create(r, &thread); err != nil {
 			return nil, err
 		}
+		board.NotifyThreadUpdated(r, &thread)
 		var initial *commands.PostAndCommandResult
 		if strings.TrimSpace(args.Body) != "" {
 			initial, err = commands.PostMessageAndRun(r, board.PostMessageInput{

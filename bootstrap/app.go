@@ -163,9 +163,9 @@ func share(r *web.Request) (inertia.Props, error) {
 		if err != nil {
 			return nil, err
 		}
-		visibleChannelIDs := make(map[int64]bool, len(channels))
+		visibleChannelIDs := make([]int64, 0, len(channels))
 		for _, ch := range channels {
-			visibleChannelIDs[ch.ID] = true
+			visibleChannelIDs = append(visibleChannelIDs, ch.ID)
 		}
 
 		projects, err := model.Query[models.Project]().
@@ -186,15 +186,24 @@ func share(r *web.Request) (inertia.Props, error) {
 		}
 		board.ApplyIdentityPresence(ctx, identities, date.Now(ctx).UTC())
 
-		var unreadRows []struct {
-			RecipientIdentityID int64 `db:"recipient_identity_id"`
-			ChannelID           int64 `db:"channel_id"`
-		}
-		_ = db.SelectInto(ctx, &unreadRows, `SELECT inbox_items.recipient_identity_id, threads.channel_id FROM inbox_items JOIN threads ON threads.id = inbox_items.thread_id WHERE inbox_items.state = 'unread'`)
 		unreadCounts := make(map[int64]int)
-		for _, row := range unreadRows {
-			if visibleChannelIDs[row.ChannelID] {
-				unreadCounts[row.RecipientIdentityID]++
+		if len(visibleChannelIDs) > 0 {
+			type unreadCountRow struct {
+				RecipientIdentityID int64 `db:"recipient_identity_id"`
+				UnreadCount         int   `db:"unread_count"`
+			}
+			rows, countErr := db.Table("inbox_items").
+				Join("threads", "threads.id", "=", "inbox_items.thread_id").
+				Select("inbox_items.recipient_identity_id").
+				SelectRaw("count(*) as unread_count").
+				WhereEq("inbox_items.state", "unread").
+				WhereIn("threads.channel_id", visibleChannelIDs).
+				GroupBy("inbox_items.recipient_identity_id").
+				Get[unreadCountRow](ctx)
+			if countErr == nil {
+				for _, row := range rows {
+					unreadCounts[row.RecipientIdentityID] = row.UnreadCount
+				}
 			}
 		}
 

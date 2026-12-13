@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go.laravel.com/date"
+	"go.laravel.com/db"
 	"go.laravel.com/model"
 
 	"app/models"
@@ -17,7 +18,7 @@ import (
 
 const nudgeCooldownWindow = 60 * time.Second
 
-type messageRecipientDelivery struct {
+type MessageRecipientDelivery struct {
 	InboxItemID         int64      `json:"inbox_item_id"`
 	RecipientIdentityID int64      `json:"recipient_identity_id"`
 	RecipientHandle     string     `json:"recipient_handle"`
@@ -45,26 +46,26 @@ type messageRecipientDelivery struct {
 	UpdatedAt           time.Time  `json:"updated_at"`
 }
 
-type messageWaitingOn struct {
+type MessageWaitingOn struct {
 	TotalCount   int `json:"total_count"`
 	RepliedCount int `json:"replied_count"`
 	PendingCount int `json:"pending_count"`
 }
 
-type messageNudgeInfo struct {
+type MessageNudgeInfo struct {
 	ForMessageID     int64  `json:"for_message_id"`
 	NudgedIdentityID int64  `json:"nudged_identity_id"`
 	NudgedHandle     string `json:"nudged_handle,omitempty"`
 }
 
-type boardMessage struct {
+type BoardMessage struct {
 	models.Message
-	Deliveries []messageRecipientDelivery `json:"deliveries,omitempty"`
-	WaitingOn  *messageWaitingOn          `json:"waiting_on,omitempty"`
-	Nudge      *messageNudgeInfo          `json:"nudge,omitempty"`
+	Deliveries []MessageRecipientDelivery `json:"deliveries,omitempty"`
+	WaitingOn  *MessageWaitingOn          `json:"waiting_on,omitempty"`
+	Nudge      *MessageNudgeInfo          `json:"nudge,omitempty"`
 }
 
-type threadWaitingRecipient struct {
+type ThreadWaitingRecipient struct {
 	InboxItemID         int64      `json:"inbox_item_id"`
 	MessageID           int64      `json:"message_id"`
 	RecipientIdentityID int64      `json:"recipient_identity_id"`
@@ -184,80 +185,186 @@ func safePublicLastError(raw *string) *string {
 	}
 }
 
-func buildBoardMessages(ctx context.Context, threadID int64, messages []models.Message, user *models.User, actorIdentityID int64) ([]boardMessage, []threadWaitingRecipient, error) {
-	result := make([]boardMessage, len(messages))
-	waitingList := make([]threadWaitingRecipient, 0)
-	if len(messages) == 0 {
-		return result, waitingList, nil
-	}
+type lightMessageMeta struct {
+	ID               int64     `db:"id"`
+	SenderIdentityID int64     `db:"sender_identity_id"`
+	CreatedAt        time.Time `db:"created_at"`
+}
+
+type lightReplyRow struct {
+	ID               int64     `db:"id"`
+	SenderIdentityID int64     `db:"sender_identity_id"`
+	ReplyToMessageID *int64    `db:"reply_to_message_id"`
+	CreatedAt        time.Time `db:"created_at"`
+	MetadataJSON     string    `db:"metadata_json"`
+}
+
+func BuildBoardMessages(ctx context.Context, threadID int64, messages []models.Message, user *models.User, actorIdentityID int64) ([]BoardMessage, []ThreadWaitingRecipient, error) {
+	result := make([]BoardMessage, len(messages))
+	waitingList := make([]ThreadWaitingRecipient, 0)
 
 	now := date.Now(ctx).UTC()
-	msgByID := make(map[int64]models.Message, len(messages))
-	nudgeByMessageID := make(map[int64]nudgeMeta)
-	nudgesByTarget := make(map[nudgeTargetKey]nudgeStats)
+	windowMsgIDs := make([]int64, 0, len(messages))
+	windowMsgSet := make(map[int64]bool, len(messages))
+	msgMetaByID := make(map[int64]lightMessageMeta, len(messages))
+	windowNudgeByMessageID := make(map[int64]nudgeMeta)
 	handleByID := make(map[int64]string)
 
 	for _, m := range messages {
-		msgByID[m.ID] = m
+		windowMsgIDs = append(windowMsgIDs, m.ID)
+		windowMsgSet[m.ID] = true
+		msgMetaByID[m.ID] = lightMessageMeta{
+			ID:               m.ID,
+			SenderIdentityID: m.SenderIdentityID,
+			CreatedAt:        m.CreatedAt,
+		}
 		if m.Sender != nil && strings.TrimSpace(m.Sender.Handle) != "" {
 			handleByID[m.Sender.ID] = m.Sender.Handle
 		}
 		if nm, ok := parseNudgeMeta(m.MetadataJSON); ok {
-			nudgeByMessageID[m.ID] = nm
-			if nm.NudgedIdentityID > 0 {
-				tKey := nudgeTargetKey{
-					forMessageID:     nm.ForMessageID,
-					nudgedIdentityID: nm.NudgedIdentityID,
-				}
-				st := nudgesByTarget[tKey]
-				st.count++
-				if st.lastAt.IsZero() || m.CreatedAt.After(st.lastAt) {
-					st.lastAt = m.CreatedAt
-				}
-				nudgesByTarget[tKey] = st
-			}
+			windowNudgeByMessageID[m.ID] = nm
 		}
 	}
 
-	repliesByKey := make(map[messageReplyKey]models.Message)
-	for _, m := range messages {
-		if _, isNudge := nudgeByMessageID[m.ID]; isNudge {
-			continue
-		}
-		if m.ReplyToMessageID == nil || *m.ReplyToMessageID <= 0 {
-			continue
-		}
-		parentID := *m.ReplyToMessageID
-		directKey := messageReplyKey{
-			parentMessageID:  parentID,
-			senderIdentityID: m.SenderIdentityID,
-		}
-		if _, exists := repliesByKey[directKey]; !exists {
-			repliesByKey[directKey] = m
-		}
-		if nm, repliedToNudge := nudgeByMessageID[parentID]; repliedToNudge {
-			if nm.NudgedIdentityID <= 0 || nm.NudgedIdentityID == m.SenderIdentityID {
-				origKey := messageReplyKey{
-					parentMessageID:  nm.ForMessageID,
-					senderIdentityID: m.SenderIdentityID,
-				}
-				if _, exists := repliesByKey[origKey]; !exists {
-					repliesByKey[origKey] = m
-				}
-			}
-		}
-	}
-
-	items, err := model.Query[models.InboxItem]().
+	iq := model.Query[models.InboxItem]().
 		WhereEq("thread_id", threadID).
 		OrderBy("id").
-		With("recipient").
-		Get(ctx)
+		With("recipient")
+	if len(windowMsgIDs) > 0 {
+		iq = iq.WhereGroup(func(q *model.Builder[models.InboxItem]) *model.Builder[models.InboxItem] {
+			return q.WhereIn("message_id", windowMsgIDs).
+				OrWhereEq("reason", "mention").
+				OrWhereEq("reason", "direct").
+				OrWhereEq("reason", "delegation")
+		})
+	} else {
+		iq = iq.WhereIn("reason", []string{"mention", "direct", "delegation"})
+	}
+	items, err := iq.Get(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	byMessage := make(map[int64][]messageRecipientDelivery)
+	trackedMsgSet := make(map[int64]bool, len(items))
+	trackedMsgIDs := make([]int64, 0, len(items))
+	missingMetaIDs := make([]int64, 0)
+	for _, item := range items {
+		if item.MessageID <= 0 {
+			continue
+		}
+		if !trackedMsgSet[item.MessageID] {
+			trackedMsgSet[item.MessageID] = true
+			trackedMsgIDs = append(trackedMsgIDs, item.MessageID)
+			if _, ok := msgMetaByID[item.MessageID]; !ok {
+				missingMetaIDs = append(missingMetaIDs, item.MessageID)
+			}
+		}
+	}
+
+	if len(missingMetaIDs) > 0 {
+		var metaRows []lightMessageMeta
+		if err := db.Table("messages").
+			Select("id", "sender_identity_id", "created_at").
+			WhereEq("thread_id", threadID).
+			WhereIn("id", missingMetaIDs).
+			GetInto(ctx, &metaRows); err != nil {
+			return nil, nil, err
+		}
+		for _, row := range metaRows {
+			msgMetaByID[row.ID] = row
+		}
+	}
+
+	repliesByKey := make(map[messageReplyKey]lightReplyRow)
+	nudgeByMessageID := make(map[int64]nudgeMeta)
+	nudgesByTarget := make(map[nudgeTargetKey]nudgeStats)
+	nudgeMsgIDs := make([]int64, 0)
+
+	if len(trackedMsgIDs) > 0 {
+		var children []lightReplyRow
+		if err := db.Table("messages").
+			Select("id", "sender_identity_id", "reply_to_message_id", "created_at", "metadata_json").
+			WhereEq("thread_id", threadID).
+			WhereIn("reply_to_message_id", trackedMsgIDs).
+			OrderBy("id").
+			GetInto(ctx, &children); err != nil {
+			return nil, nil, err
+		}
+		for _, child := range children {
+			if nm, ok := parseNudgeMeta(child.MetadataJSON); ok {
+				nudgeByMessageID[child.ID] = nm
+				nudgeMsgIDs = append(nudgeMsgIDs, child.ID)
+				if nm.NudgedIdentityID > 0 {
+					tKey := nudgeTargetKey{
+						forMessageID:     nm.ForMessageID,
+						nudgedIdentityID: nm.NudgedIdentityID,
+					}
+					st := nudgesByTarget[tKey]
+					st.count++
+					if st.lastAt.IsZero() || child.CreatedAt.After(st.lastAt) {
+						st.lastAt = child.CreatedAt
+					}
+					nudgesByTarget[tKey] = st
+				}
+				continue
+			}
+			if child.ReplyToMessageID == nil || *child.ReplyToMessageID <= 0 {
+				continue
+			}
+			key := messageReplyKey{
+				parentMessageID:  *child.ReplyToMessageID,
+				senderIdentityID: child.SenderIdentityID,
+			}
+			if _, exists := repliesByKey[key]; !exists {
+				repliesByKey[key] = child
+			}
+		}
+	}
+
+	if len(nudgeMsgIDs) > 0 {
+		var nudgeReplies []lightReplyRow
+		if err := db.Table("messages").
+			Select("id", "sender_identity_id", "reply_to_message_id", "created_at", "metadata_json").
+			WhereEq("thread_id", threadID).
+			WhereIn("reply_to_message_id", nudgeMsgIDs).
+			OrderBy("id").
+			GetInto(ctx, &nudgeReplies); err != nil {
+			return nil, nil, err
+		}
+		for _, reply := range nudgeReplies {
+			if _, isNudge := parseNudgeMeta(reply.MetadataJSON); isNudge {
+				continue
+			}
+			if reply.ReplyToMessageID == nil || *reply.ReplyToMessageID <= 0 {
+				continue
+			}
+			nm, ok := nudgeByMessageID[*reply.ReplyToMessageID]
+			if !ok {
+				continue
+			}
+			if nm.NudgedIdentityID <= 0 || nm.NudgedIdentityID == reply.SenderIdentityID {
+				origKey := messageReplyKey{
+					parentMessageID:  nm.ForMessageID,
+					senderIdentityID: reply.SenderIdentityID,
+				}
+				if _, exists := repliesByKey[origKey]; !exists {
+					repliesByKey[origKey] = reply
+				}
+			}
+		}
+	}
+
+	// Sort items by (message_id ASC, id ASC) so latestWaitingByRecipient keeps the
+	// most recent unanswered request per recipient across the entire thread.
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].MessageID != items[j].MessageID {
+			return items[i].MessageID < items[j].MessageID
+		}
+		return items[i].ID < items[j].ID
+	})
+
+	byMessage := make(map[int64][]MessageRecipientDelivery)
+	latestWaitingByRecipient := make(map[int64]ThreadWaitingRecipient)
 	for _, item := range items {
 		handle := fmt.Sprintf("%d", item.RecipientIdentityID)
 		vendor := "agent"
@@ -296,8 +403,8 @@ func buildBoardMessages(ctx context.Context, threadID int64, messages []models.M
 			repliedAt = &ts
 		}
 
-		msgSenderID := msgByID[item.MessageID].SenderIdentityID
-		isRequest := isRequestReason(item.Reason) && !recipientArchived && item.RecipientIdentityID != msgSenderID
+		msgMeta := msgMetaByID[item.MessageID]
+		isRequest := isRequestReason(item.Reason) && !recipientArchived && item.RecipientIdentityID != msgMeta.SenderIdentityID
 
 		var nudgeCount int
 		var lastNudgedAt *time.Time
@@ -317,7 +424,7 @@ func buildBoardMessages(ctx context.Context, threadID int64, messages []models.M
 		canNudge := isRequest && !replied && !cooldownActive &&
 			(actorIdentityID == 0 || item.RecipientIdentityID != actorIdentityID)
 
-		delivery := messageRecipientDelivery{
+		delivery := MessageRecipientDelivery{
 			InboxItemID:         item.ID,
 			RecipientIdentityID: item.RecipientIdentityID,
 			RecipientHandle:     handle,
@@ -345,12 +452,32 @@ func buildBoardMessages(ctx context.Context, threadID int64, messages []models.M
 			UpdatedAt:           item.UpdatedAt,
 		}
 
-		byMessage[item.MessageID] = append(byMessage[item.MessageID], delivery)
+		if windowMsgSet[item.MessageID] {
+			byMessage[item.MessageID] = append(byMessage[item.MessageID], delivery)
+		}
+		if isRequest && !replied {
+			latestWaitingByRecipient[item.RecipientIdentityID] = ThreadWaitingRecipient{
+				InboxItemID:         delivery.InboxItemID,
+				MessageID:           item.MessageID,
+				RecipientIdentityID: delivery.RecipientIdentityID,
+				RecipientHandle:     delivery.RecipientHandle,
+				RecipientVendor:     delivery.RecipientVendor,
+				RecipientStatus:     delivery.RecipientStatus,
+				Reason:              delivery.Reason,
+				State:               delivery.State,
+				DeliveryStage:       delivery.DeliveryStage,
+				CanNudge:            delivery.CanNudge,
+				NudgeCount:          delivery.NudgeCount,
+				LastNudgedAt:        delivery.LastNudgedAt,
+				NudgeCooldownUntil:  delivery.NudgeCooldownUntil,
+				RequestedAt:         msgMeta.CreatedAt,
+			}
+		}
 	}
 
 	// Fill any missing handles for nudge badges that weren't in messages or inbox items.
 	missingHandles := make([]int64, 0)
-	for _, nm := range nudgeByMessageID {
+	for _, nm := range windowNudgeByMessageID {
 		if nm.NudgedIdentityID > 0 {
 			if _, ok := handleByID[nm.NudgedIdentityID]; !ok {
 				missingHandles = append(missingHandles, nm.NudgedIdentityID)
@@ -367,10 +494,9 @@ func buildBoardMessages(ctx context.Context, threadID int64, messages []models.M
 		}
 	}
 
-	latestWaitingByRecipient := make(map[int64]threadWaitingRecipient)
 	for i, m := range messages {
 		deliveries := byMessage[m.ID]
-		var waitingOn *messageWaitingOn
+		var waitingOn *MessageWaitingOn
 		totalReq := 0
 		repliedReq := 0
 		for _, d := range deliveries {
@@ -380,43 +506,26 @@ func buildBoardMessages(ctx context.Context, threadID int64, messages []models.M
 			totalReq++
 			if d.Replied {
 				repliedReq++
-				continue
-			}
-			latestWaitingByRecipient[d.RecipientIdentityID] = threadWaitingRecipient{
-				InboxItemID:         d.InboxItemID,
-				MessageID:           m.ID,
-				RecipientIdentityID: d.RecipientIdentityID,
-				RecipientHandle:     d.RecipientHandle,
-				RecipientVendor:     d.RecipientVendor,
-				RecipientStatus:     d.RecipientStatus,
-				Reason:              d.Reason,
-				State:               d.State,
-				DeliveryStage:       d.DeliveryStage,
-				CanNudge:            d.CanNudge,
-				NudgeCount:          d.NudgeCount,
-				LastNudgedAt:        d.LastNudgedAt,
-				NudgeCooldownUntil:  d.NudgeCooldownUntil,
-				RequestedAt:         m.CreatedAt,
 			}
 		}
 		if totalReq > 0 {
-			waitingOn = &messageWaitingOn{
+			waitingOn = &MessageWaitingOn{
 				TotalCount:   totalReq,
 				RepliedCount: repliedReq,
 				PendingCount: totalReq - repliedReq,
 			}
 		}
 
-		var nudgeInfo *messageNudgeInfo
-		if nm, ok := nudgeByMessageID[m.ID]; ok {
-			nudgeInfo = &messageNudgeInfo{
+		var nudgeInfo *MessageNudgeInfo
+		if nm, ok := windowNudgeByMessageID[m.ID]; ok {
+			nudgeInfo = &MessageNudgeInfo{
 				ForMessageID:     nm.ForMessageID,
 				NudgedIdentityID: nm.NudgedIdentityID,
 				NudgedHandle:     handleByID[nm.NudgedIdentityID],
 			}
 		}
 
-		result[i] = boardMessage{
+		result[i] = BoardMessage{
 			Message:    m,
 			Deliveries: deliveries,
 			WaitingOn:  waitingOn,

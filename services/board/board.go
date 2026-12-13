@@ -393,12 +393,7 @@ func PostMessage(ctx context.Context, input PostMessageInput) (*PostMessageResul
 				svcs.InboxHub.PublishToMode(pushEv, inboxhub.ModeSpawner)
 			}
 		}
-		_ = event.Dispatch(ctx, events.InboxUpdated{
-			IdentityID: item.RecipientIdentityID,
-			InboxID:    item.ID,
-			ProjectID:  item.ProjectID,
-			State:      item.State,
-		})
+		dispatchInboxUpdate(ctx, item, result.Thread.ChannelID)
 	}
 
 	if !input.SkipGitHubSync && result.Thread.GithubSyncEnabled && result.Thread.GithubRepo != nil && result.Thread.GithubIssueNumber != nil && kind != "github_sync" {
@@ -599,7 +594,13 @@ func ClaimInboxForProjects(ctx context.Context, identityID int64, projectIDs []i
 		return nil, err
 	}
 
-	return HydrateInboxEntries(ctx, claimed)
+	entries, err := HydrateInboxEntries(ctx, claimed)
+	if err == nil {
+		for _, entry := range entries {
+			dispatchInboxUpdate(ctx, entry.InboxItem, entry.Thread.ChannelID)
+		}
+	}
+	return entries, err
 }
 
 // ClaimInboxItem atomically claims a single specific inbox item if unread or lease-expired.
@@ -664,6 +665,7 @@ func ClaimInboxItem(ctx context.Context, identityID, itemID int64, leaseSeconds 
 	if len(entries) == 0 {
 		return nil, &db.NotFoundError{Table: "inbox_items"}
 	}
+	dispatchInboxUpdate(ctx, entries[0].InboxItem, entries[0].Thread.ChannelID)
 	return &entries[0], nil
 }
 
@@ -692,21 +694,13 @@ func AckInbox(ctx context.Context, identityID, itemID int64) (models.InboxItem, 
 	if err != nil {
 		return models.InboxItem{}, err
 	}
+	notifyInboxUpdated(ctx, item)
 	return item, nil
 }
 
 // AckThreadInboxForIdentity marks unread inbox items for identityID in threadID as acked.
 func AckThreadInboxForIdentity(ctx context.Context, identityID, threadID int64) (int64, error) {
-	now := date.Now(ctx).UTC()
-	return db.Table("inbox_items").
-		WhereEq("recipient_identity_id", identityID).
-		WhereEq("thread_id", threadID).
-		WhereEq("state", "unread").
-		Update(ctx, db.Values{
-			"state":      "acked",
-			"acked_at":   now,
-			"updated_at": now,
-		})
+	return ackUnread(ctx, identityID, "t.id = ?", threadID)
 }
 
 // ForceAckInbox marks any inbox item as acked regardless of expired lease state so humans can clear it from /inbox.
@@ -738,6 +732,7 @@ func ForceAckInbox(ctx context.Context, itemID int64) (models.InboxItem, error) 
 	if err != nil {
 		return models.InboxItem{}, err
 	}
+	notifyInboxUpdated(ctx, item)
 	return item, nil
 }
 
@@ -746,42 +741,28 @@ func AckAllUnreadForIdentity(ctx context.Context, identityID int64, visibleChann
 	if len(visibleChannelIDs) == 0 {
 		return 0, nil
 	}
-	visibleSet := make(map[int64]bool, len(visibleChannelIDs))
-	for _, cid := range visibleChannelIDs {
-		visibleSet[cid] = true
-	}
+	return ackUnread(ctx, identityID, "t.channel_id in (?)", db.In(visibleChannelIDs))
+}
 
-	var rows []struct {
-		ID        int64 `db:"id"`
-		ChannelID int64 `db:"channel_id"`
-	}
-	if err := db.SelectInto(
-		ctx,
-		&rows,
-		`SELECT inbox_items.id, threads.channel_id FROM inbox_items JOIN threads ON threads.id = inbox_items.thread_id WHERE inbox_items.recipient_identity_id = $1 AND inbox_items.state = 'unread'`,
-		identityID,
-	); err != nil {
+func ackUnread(ctx context.Context, identityID int64, filter string, value any) (int64, error) {
+	now := date.Now(ctx).UTC()
+	rows, err := db.Select[struct{ ChannelID, Total int64 }](ctx, `
+		with changed as (
+			update inbox_items i set state = 'acked', acked_at = ?, updated_at = ?
+			from threads t
+			where i.thread_id = t.id and i.recipient_identity_id = ? and i.state = 'unread' and `+filter+`
+			returning t.channel_id
+		)
+		select channel_id, count(*) as total from changed group by channel_id`, now, now, identityID, value)
+	if err != nil {
 		return 0, err
 	}
-
-	ids := make([]int64, 0, len(rows))
+	var total int64
 	for _, row := range rows {
-		if visibleSet[row.ChannelID] {
-			ids = append(ids, row.ID)
-		}
+		total += row.Total
+		dispatchInboxUpdate(ctx, models.InboxItem{RecipientIdentityID: identityID, State: "acked"}, row.ChannelID)
 	}
-	if len(ids) == 0 {
-		return 0, nil
-	}
-
-	now := date.Now(ctx).UTC()
-	return db.Table("inbox_items").
-		WhereIn("id", ids).
-		Update(ctx, db.Values{
-			"state":      "acked",
-			"acked_at":   now,
-			"updated_at": now,
-		})
+	return total, nil
 }
 
 func FailInbox(ctx context.Context, identityID, itemID int64, reason string) (models.InboxItem, error) {
@@ -819,6 +800,7 @@ func FailInbox(ctx context.Context, identityID, itemID int64, reason string) (mo
 	if err != nil {
 		return models.InboxItem{}, err
 	}
+	notifyInboxUpdated(ctx, item)
 	return item, nil
 }
 
@@ -867,47 +849,77 @@ func RenewInboxAttempt(ctx context.Context, identityID, itemID int64, leaseSecon
 // HydrateInboxEntries enriches inbox items with their message, sender, thread, and recent thread context.
 func HydrateInboxEntries(ctx context.Context, items []models.InboxItem) ([]InboxEntry, error) {
 	entries := make([]InboxEntry, 0, len(items))
+	if len(items) == 0 {
+		return entries, nil
+	}
+	var anchors, threadIDs, projectIDs []int64
 	for _, item := range items {
-		msg, err := model.Find[models.Message](ctx, item.MessageID)
+		anchors = append(anchors, item.MessageID)
+		threadIDs = append(threadIDs, item.ThreadID)
+		if item.ProjectID != nil {
+			projectIDs = append(projectIDs, *item.ProjectID)
+		}
+	}
+
+	pairs, err := db.Select[struct{ AnchorID, MessageID int64 }](ctx, `
+		select a.id as anchor_id, recent.id as message_id
+		from messages a cross join lateral (
+			select id from messages where thread_id = a.thread_id and id <= a.id order by id desc limit 5
+		) recent
+		where a.id in (?) order by a.id, recent.id`, db.In(anchors))
+	if err != nil {
+		return nil, err
+	}
+	messageIDs := make([]int64, 0, len(pairs))
+	for _, p := range pairs {
+		messageIDs = append(messageIDs, p.MessageID)
+	}
+	if len(messageIDs) == 0 {
+		return nil, &db.NotFoundError{Table: "messages"}
+	}
+	messages, err := model.Query[models.Message]().WhereIn("id", messageIDs).With("sender").Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+	threads, err := model.Query[models.Thread]().WhereIn("id", threadIDs).Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+	projects := map[int64]*models.Project{}
+	if len(projectIDs) > 0 {
+		rows, err := model.Query[models.Project]().WhereIn("id", projectIDs).Get(ctx)
 		if err != nil {
 			return nil, err
 		}
-		sender, err := model.Find[models.Identity](ctx, msg.SenderIdentityID)
-		if err != nil {
-			return nil, err
+		for i := range rows {
+			projects[rows[i].ID] = &rows[i]
 		}
-		thread, err := model.Find[models.Thread](ctx, item.ThreadID)
-		if err != nil {
-			return nil, err
+	}
+	byThread := make(map[int64]models.Thread, len(threads))
+	for _, thread := range threads {
+		byThread[thread.ID] = thread
+	}
+	byMessage := make(map[int64]models.Message, len(messages))
+	for _, msg := range messages {
+		byMessage[msg.ID] = msg
+	}
+	recent := make(map[int64][]models.Message, len(items))
+	for _, p := range pairs {
+		recent[p.AnchorID] = append(recent[p.AnchorID], byMessage[p.MessageID])
+	}
+	for _, item := range items {
+		thread, ok := byThread[item.ThreadID]
+		msg := byMessage[item.MessageID]
+		if !ok || msg.Sender == nil || msg.ThreadID != thread.ID {
+			return nil, &db.NotFoundError{Table: "messages"}
 		}
-		recent, err := model.Query[models.Message]().
-			WhereEq("thread_id", thread.ID).
-			Where("id", "<=", msg.ID).
-			OrderByDesc("id").
-			Limit(5).
-			With("sender").
-			Get(ctx)
-		if err != nil {
-			return nil, err
+		var project *models.Project
+		if item.ProjectID != nil {
+			project = projects[*item.ProjectID]
 		}
-		// Reverse recent into chronological order
-		for l, r := 0, len(recent)-1; l < r; l, r = l+1, r-1 {
-			recent[l], recent[r] = recent[r], recent[l]
-		}
-		var proj *models.Project
-		if item.ProjectID != nil && *item.ProjectID > 0 {
-			if p, pErr := model.Find[models.Project](ctx, *item.ProjectID); pErr == nil {
-				proj = &p
-			}
-		}
-		entries = append(entries, InboxEntry{
-			InboxItem:      item,
-			Message:        msg,
-			Sender:         sender,
-			Thread:         thread,
-			Project:        proj,
-			RecentMessages: recent,
-		})
+		sender := *msg.Sender
+		msg.Sender = nil
+		entries = append(entries, InboxEntry{InboxItem: item, Message: msg, Sender: sender, Thread: thread, Project: project, RecentMessages: recent[item.MessageID]})
 	}
 	return entries, nil
 }

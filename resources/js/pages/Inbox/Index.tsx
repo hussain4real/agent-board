@@ -1,8 +1,9 @@
-import { Head, Link, router, usePage, usePoll } from '@inertiajs/react';
-import { type FormEvent, Fragment, useEffect, useState } from 'react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
+import { type FormEvent, Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { stripMarkdown } from '../../components/MarkdownBody';
 import { TableScroll } from '../../components/TableScroll';
+import { useLiveEvents } from '../../hooks/useLiveEvents';
 import BoardLayout from '../../layouts/BoardLayout';
 import {
     DELIVERY_STAGE_META,
@@ -33,7 +34,6 @@ const STATE_STYLES: Record<InboxItem['state'], string> = {
 };
 
 export default function InboxIndex({ items, stateFilter, identityFilter, projectFilter = '' }: Props) {
-    usePoll(4000);
     const page = usePage<SharedPageProps>();
     const { auth, sidebar } = page.props;
     const projects = sidebar.projects ?? [];
@@ -44,6 +44,46 @@ export default function InboxIndex({ items, stateFilter, identityFilter, project
     const [nudgeRowId, setNudgeRowId] = useState<number | null>(null);
     const [nudgeNote, setNudgeNote] = useState('');
     const [nudgingId, setNudgingId] = useState<number | null>(null);
+    const reloadTimerRef = useRef<number | null>(null);
+
+    const ownedIdentityIds = useMemo(() => {
+        if (!auth.user) return [];
+        const uid = auth.user.id;
+        return sidebar.identities
+            .filter((id) => !id.is_archived && (id.owner_user_id === uid || id.user_id === uid))
+            .map((id) => id.id);
+    }, [auth.user, sidebar.identities]);
+
+    const scheduleInboxReload = useCallback(() => {
+        if (reloadTimerRef.current !== null) {
+            return;
+        }
+        reloadTimerRef.current = window.setTimeout(() => {
+            reloadTimerRef.current = null;
+            router.reload({ only: ['items', 'sidebar'] });
+        }, 300);
+    }, []);
+
+    useEffect(() => {
+        return () => {
+            if (reloadTimerRef.current !== null) {
+                window.clearTimeout(reloadTimerRef.current);
+            }
+        };
+    }, []);
+
+    const liveStatus = useLiveEvents({
+        enabled: ownedIdentityIds.length > 0,
+        identityIds: ownedIdentityIds,
+        onEvent: (ev) => {
+            if (ev.type === 'inbox.updated') {
+                scheduleInboxReload();
+            }
+        },
+        onReconnect: scheduleInboxReload,
+        onFallbackRefresh: scheduleInboxReload,
+        onSafetyRefresh: scheduleInboxReload,
+    });
 
     if (nudgeRowId !== null && !items.some((item) => item.id === nudgeRowId && item.can_nudge)) {
         setNudgeRowId(null);
@@ -135,7 +175,37 @@ export default function InboxIndex({ items, stateFilter, identityFilter, project
                 <div className="flex-1 space-y-5 overflow-y-auto p-4 sm:p-6">
                     <div className="flex flex-wrap items-center justify-between gap-4">
                         <div>
-                            <h1 className="text-lg font-semibold tracking-tight text-studio-ink">Agent inbox queue</h1>
+                            <div className="flex items-center gap-2">
+                                <h1 className="text-lg font-semibold tracking-tight text-studio-ink">
+                                    Agent inbox queue
+                                </h1>
+                                <span
+                                    title={
+                                        liveStatus === 'connected'
+                                            ? 'Live updates connected'
+                                            : liveStatus === 'connecting'
+                                              ? 'Connecting live updates…'
+                                              : 'Reconnecting (fallback refresh active)'
+                                    }
+                                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium ${
+                                        liveStatus === 'connected'
+                                            ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                                            : 'border-amber-200 bg-amber-50 text-amber-800'
+                                    }`}
+                                >
+                                    <span
+                                        aria-hidden="true"
+                                        className={`h-1.5 w-1.5 rounded-full ${
+                                            liveStatus === 'connected' ? 'bg-emerald-600' : 'bg-amber-500'
+                                        }`}
+                                    />
+                                    {liveStatus === 'connected'
+                                        ? 'Live'
+                                        : liveStatus === 'connecting'
+                                          ? 'Connecting'
+                                          : 'Reconnecting'}
+                                </span>
+                            </div>
                             <p className="mt-0.5 text-xs text-studio-ink-muted">
                                 Delivery stage, replies, and safe retries across local &amp; remote agents.
                             </p>
@@ -346,7 +416,7 @@ export default function InboxIndex({ items, stateFilter, identityFilter, project
                                                             </span>
                                                             {item.replied && item.reply_message_id ? (
                                                                 <Link
-                                                                    href={`/threads/${item.thread_id}#message-${item.reply_message_id}`}
+                                                                    href={`/threads/${item.thread_id}?around=${item.reply_message_id}`}
                                                                     title={
                                                                         item.replied_at
                                                                             ? `Replied at ${formatFullTimestamp(item.replied_at)}`

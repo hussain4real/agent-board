@@ -128,16 +128,17 @@ func renderBoard(r *web.Request, slug string, explicitThreadID int64) *web.Respo
 
 	statusFilter := strings.TrimSpace(r.URL.Query().Get("status"))
 	_ = model.Load(r, &ch, "default_project")
-	tq := model.Query[models.Thread]().
-		WhereEq("channel_id", ch.ID).
-		With("created_by", "assignee", "project").
-		OrderByDesc("last_activity_at")
-	if statusFilter != "" {
-		tq = tq.WhereEq("status", statusFilter)
-	}
-	threads, err := tq.Get(r)
+	threadPage, err := board.ListChannelThreads(r, board.ThreadListInput{
+		ChannelID: ch.ID,
+		Status:    statusFilter,
+		Limit:     50,
+	})
 	if err != nil {
 		return web.Fail(err)
+	}
+	threads := threadPage.Threads
+	if threads == nil {
+		threads = make([]models.Thread, 0)
 	}
 	now := date.Now(r).UTC()
 	for i := range threads {
@@ -161,14 +162,29 @@ func renderBoard(r *web.Request, slug string, explicitThreadID int64) *web.Respo
 		}
 	}
 	threadSelected := selectedID > 0
+	// A partial reload must keep the preview paired with its existing message window.
+	if selectedID == 0 && r.Header.Get("X-Inertia-Partial-Component") == "Board/Index" {
+		if preview, err := strconv.ParseInt(r.Header.Get("X-Board-Preview"), 10, 64); err == nil && preview > 0 {
+			selectedID = preview
+		}
+	}
 	if selectedID == 0 && len(threads) > 0 {
 		selectedID = threads[0].ID
 	}
 
+	var aroundID int64
+	if rawAround := strings.TrimSpace(r.URL.Query().Get("around")); rawAround != "" {
+		if parsed, parseErr := strconv.ParseInt(rawAround, 10, 64); parseErr == nil && parsed > 0 {
+			aroundID = parsed
+		}
+	}
+
 	var activeThread *models.Thread
-	messages := make([]boardMessage, 0)
-	threadWaitingOn := make([]threadWaitingRecipient, 0)
+	messages := make([]BoardMessage, 0)
+	threadWaitingOn := make([]ThreadWaitingRecipient, 0)
 	commandRuns := make([]models.CommandRun, 0)
+	var messagePagination *board.MessagePagination
+	var aroundMessageID int64
 	if selectedID > 0 {
 		t, err := model.Query[models.Thread]().
 			WhereEq("id", selectedID).
@@ -179,20 +195,40 @@ func renderBoard(r *web.Request, slug string, explicitThreadID int64) *web.Respo
 			applyPresenceToIdentity(r, t.CreatedBy, now)
 			applyPresenceToIdentity(r, t.Assignee, now)
 			activeThread = &t
-			rawMessages, err := model.Query[models.Message]().
-				WhereEq("thread_id", t.ID).
-				OrderBy("id").
-				With("sender").
-				Get(r)
+			msgPage, err := board.ListThreadMessages(r, board.MessagePageInput{
+				ThreadID: t.ID,
+				Limit:    50,
+				AroundID: aroundID,
+			})
+			if err != nil && aroundID > 0 && errors.Is(err, board.ErrMessageNotFound) {
+				aroundID = 0
+				msgPage, err = board.ListThreadMessages(r, board.MessagePageInput{
+					ThreadID: t.ID,
+					Limit:    50,
+				})
+			}
 			if err != nil {
 				return web.Fail(err)
 			}
+			rawMessages := msgPage.Messages
 			for i := range rawMessages {
 				applyPresenceToIdentity(r, rawMessages[i].Sender, now)
 			}
-			if err := models.HydrateMessageReplies(r, rawMessages); err != nil {
-				return web.Fail(err)
+			needsReplyHydration := false
+			for i := range rawMessages {
+				if rawMessages[i].ReplyToMessageID != nil && *rawMessages[i].ReplyToMessageID > 0 && rawMessages[i].ReplyTo == nil {
+					needsReplyHydration = true
+					break
+				}
 			}
+			if needsReplyHydration {
+				if err := models.HydrateMessageReplies(r, rawMessages); err != nil {
+					return web.Fail(err)
+				}
+			}
+			pag := msgPage.Pagination
+			messagePagination = &pag
+			aroundMessageID = pag.AroundID
 			commandRuns, err = model.Query[models.CommandRun]().
 				WhereEq("thread_id", t.ID).
 				OrderByDesc("id").
@@ -207,7 +243,7 @@ func renderBoard(r *web.Request, slug string, explicitThreadID int64) *web.Respo
 			if threadSelected && actorIdentityID > 0 {
 				_, _ = board.AckThreadInboxForIdentity(r, actorIdentityID, t.ID)
 			}
-			messages, threadWaitingOn, err = buildBoardMessages(r, t.ID, rawMessages, models.CurrentUser(r), actorIdentityID)
+			messages, threadWaitingOn, err = BuildBoardMessages(r, t.ID, rawMessages, models.CurrentUser(r), actorIdentityID)
 			if err != nil {
 				return web.Fail(err)
 			}
@@ -262,16 +298,18 @@ func renderBoard(r *web.Request, slug string, explicitThreadID int64) *web.Respo
 	deliveryStatuses := make(map[string]string)
 	if allProjects, pErr := model.Query[models.Project]().WhereEq("is_archived", false).Get(r); pErr == nil {
 		if allIdents, iErr := model.Query[models.Identity]().WhereEq("is_archived", false).Get(r); iErr == nil {
-			for i := range allIdents {
-				ident := &allIdents[i]
-				if ident.Kind == "human" {
-					continue
+			agentIdents := make([]models.Identity, 0, len(allIdents))
+			for _, ident := range allIdents {
+				if ident.Kind != "human" {
+					agentIdents = append(agentIdents, ident)
 				}
-				deliveryStatuses[fmt.Sprintf("%d:0", ident.ID)] = board.ResolveDeliveryStatus(r, ident, nil)
-				for _, p := range allProjects {
-					pid := p.ID
-					deliveryStatuses[fmt.Sprintf("%d:%d", ident.ID, pid)] = board.ResolveDeliveryStatus(r, ident, &pid)
-				}
+			}
+			projectIDs := make([]int64, 0, len(allProjects))
+			for _, p := range allProjects {
+				projectIDs = append(projectIDs, p.ID)
+			}
+			if resolved, rErr := board.ResolveDeliveryStatuses(r, agentIdents, projectIDs); rErr == nil {
+				deliveryStatuses = resolved
 			}
 		}
 	}
@@ -279,9 +317,12 @@ func renderBoard(r *web.Request, slug string, explicitThreadID int64) *web.Respo
 	return inertia.Render("Board/Index", inertia.Props{
 		"channel":           ch,
 		"threads":           threads,
+		"threadPagination":  threadPage.Pagination,
 		"activeThread":      activeThread,
 		"threadSelected":    threadSelected,
 		"messages":          messages,
+		"messagePagination": messagePagination,
+		"aroundMessageId":   aroundMessageID,
 		"threadWaitingOn":   threadWaitingOn,
 		"commandRuns":       commandRuns,
 		"commands":          cmds,
@@ -626,6 +667,7 @@ func CreateThread(r *web.Request) *web.Response {
 	if err := model.Create(r, &thread); err != nil {
 		return web.Fail(err)
 	}
+	board.NotifyThreadUpdated(r, &thread)
 
 	if strings.TrimSpace(form.Body) != "" {
 		if _, err := commands.PostMessageAndRun(r, board.PostMessageInput{
@@ -694,6 +736,10 @@ func UpdateThread(r *web.Request) *web.Response {
 		if err := model.Update(r, &thread, updates); err != nil {
 			return web.Fail(err)
 		}
+		if refreshed, findErr := model.Find[models.Thread](r, thread.ID); findErr == nil {
+			thread = refreshed
+		}
+		board.NotifyThreadUpdated(r, &thread)
 	}
 	return web.Back()
 }

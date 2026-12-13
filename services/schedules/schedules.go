@@ -50,10 +50,11 @@ func Tick(ctx context.Context, now time.Time) (int, error) {
 func TriggerSchedule(ctx context.Context, scheduleID int64, now time.Time, advanceNext bool) (*board.PostMessageResult, error) {
 	nowUTC := now.UTC()
 	var (
-		sched     models.Schedule
-		threadID  int64
-		targetIDs []int64
-		body      string
+		sched         models.Schedule
+		createdThread *models.Thread
+		threadID      int64
+		targetIDs     []int64
+		body          string
 	)
 
 	err := db.Transaction(ctx, func(tx context.Context) error {
@@ -103,6 +104,7 @@ func TriggerSchedule(ctx context.Context, scheduleID int64, now time.Time, advan
 			if err := model.Create(tx, &thread); err != nil {
 				return err
 			}
+			createdThread = &thread
 			threadID = thread.ID
 			if err := model.Update(tx, &sched, db.Values{"thread_id": threadID}); err != nil {
 				return err
@@ -133,6 +135,9 @@ func TriggerSchedule(ctx context.Context, scheduleID int64, now time.Time, advan
 	})
 	if err != nil {
 		return nil, err
+	}
+	if createdThread != nil {
+		board.NotifyThreadUpdated(ctx, createdThread)
 	}
 	if threadID == 0 || body == "" {
 		return nil, nil

@@ -198,7 +198,10 @@ func syncIssueOrPR(ctx context.Context, repo, kind, action string, number int64,
 		statusUpdate = "review"
 	}
 	if statusUpdate != "" && thread.Status != statusUpdate {
-		_ = model.Update(ctx, &thread, db.Values{"status": statusUpdate})
+		if err := model.Update(ctx, &thread, db.Values{"status": statusUpdate}); err == nil {
+			thread.Status = statusUpdate
+			board.NotifyThreadUpdated(ctx, &thread)
+		}
 	}
 
 	if created {
@@ -293,6 +296,7 @@ func ensureLinkedThread(ctx context.Context, repo, kind string, number int64, ti
 		}
 		return models.Thread{}, false, err
 	}
+	board.NotifyThreadUpdated(ctx, &thread)
 	return thread, true, nil
 }
 
