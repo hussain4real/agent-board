@@ -14,6 +14,7 @@ type NavKey = 'board' | 'search' | 'setup' | 'projects' | 'inbox' | 'commands' |
 interface Props {
     activeChannelSlug?: string;
     activeNav?: NavKey;
+    hideMobileHeaderOnPhone?: boolean;
     children: ReactNode;
 }
 
@@ -47,7 +48,12 @@ function vendorLabel(vendor: string): string {
     }
 }
 
-export default function BoardLayout({ activeChannelSlug, activeNav = 'board', children }: Props) {
+export default function BoardLayout({
+    activeChannelSlug,
+    activeNav = 'board',
+    hideMobileHeaderOnPhone = false,
+    children,
+}: Props) {
     const page = usePage<SharedPageProps>();
     const { auth, github, sidebar } = page.props;
     const flash = (page.flash ?? {}) as FlashData;
@@ -451,7 +457,9 @@ export default function BoardLayout({ activeChannelSlug, activeNav = 'board', ch
             >
                 Skip to main content
             </a>
-            <header className="flex shrink-0 items-center gap-2 border-b border-studio-border bg-studio-surface px-2 py-1.5 lg:hidden">
+            <header
+                className={`${hideMobileHeaderOnPhone ? 'hidden md:flex lg:hidden' : 'flex lg:hidden'} shrink-0 items-center gap-2 border-b border-studio-border bg-studio-surface px-2 pt-[max(0.375rem,env(safe-area-inset-top))] pb-1.5`}
+            >
                 <button
                     type="button"
                     onClick={() => setDrawerOpen(true)}

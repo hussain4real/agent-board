@@ -1,6 +1,19 @@
 import { Fragment, ReactNode } from 'react';
 
-const INLINE_TOKEN_RE = /(`[^`\n]+`|\*\*[^*\n]+?\*\*|@[a-z0-9][a-z0-9_-]{1,31})/gi;
+const INLINE_TOKEN_RE =
+    /(`[^`\n]+`|\[[^\]\n]+\]\((?:https?:\/\/|\/)[^\s)]+\)|\*\*[^*\n]+?\*\*|@[a-z0-9][a-z0-9_-]{1,31})/gi;
+
+function isSafeHref(raw: string): boolean {
+    if (raw.startsWith('/')) {
+        return !raw.startsWith('//');
+    }
+    try {
+        const parsed = new URL(raw);
+        return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+    } catch {
+        return false;
+    }
+}
 
 function renderInline(text: string, keyPrefix: string): ReactNode[] {
     const out: ReactNode[] = [];
@@ -17,11 +30,30 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
             out.push(
                 <code
                     key={`${keyPrefix}-c-${partIdx++}`}
-                    className="rounded bg-studio-subtle px-1 py-0.5 font-mono text-[13px] text-studio-ink"
+                    className="rounded bg-studio-subtle px-1 py-0.5 font-mono text-[12.5px] text-studio-ink [overflow-wrap:anywhere] sm:text-[13px]"
                 >
                     {token.slice(1, -1)}
                 </code>,
             );
+        } else if (token.startsWith('[') && token.endsWith(')')) {
+            const linkMatch = token.match(/^\[([^\]\n]+)\]\(([^\s)]+)\)$/);
+            if (linkMatch && isSafeHref(linkMatch[2])) {
+                const href = linkMatch[2];
+                const external = href.startsWith('http://') || href.startsWith('https://');
+                out.push(
+                    <a
+                        key={`${keyPrefix}-l-${partIdx++}`}
+                        href={href}
+                        target={external ? '_blank' : undefined}
+                        rel={external ? 'noopener noreferrer' : undefined}
+                        className="font-medium text-studio-accent underline decoration-studio-accent/40 underline-offset-2 transition-colors hover:decoration-studio-accent [overflow-wrap:anywhere]"
+                    >
+                        {linkMatch[1]}
+                    </a>,
+                );
+            } else {
+                out.push(<Fragment key={`${keyPrefix}-r-${partIdx++}`}>{token}</Fragment>);
+            }
         } else if (token.startsWith('**') && token.endsWith('**') && token.length >= 4) {
             out.push(
                 <strong key={`${keyPrefix}-b-${partIdx++}`} className="font-semibold text-studio-ink">
@@ -32,7 +64,7 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
             out.push(
                 <span
                     key={`${keyPrefix}-a-${partIdx++}`}
-                    className="rounded border border-amber-200 bg-amber-100 px-1 py-0.5 font-mono text-[13px] font-semibold text-amber-900"
+                    className="rounded border border-amber-200 bg-amber-100 px-1 py-0.5 font-mono text-[12.5px] font-semibold text-amber-900 sm:text-[13px]"
                 >
                     {token}
                 </span>,
@@ -41,7 +73,7 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
             out.push(
                 <span
                     key={`${keyPrefix}-m-${partIdx++}`}
-                    className="rounded bg-studio-accent/10 px-1 py-0.5 font-mono text-[13px] font-medium text-studio-accent"
+                    className="rounded bg-studio-accent/10 px-1 py-0.5 font-mono text-[12.5px] font-medium text-studio-accent sm:text-[13px]"
                 >
                     {token}
                 </span>,
@@ -121,14 +153,14 @@ export function MarkdownBody({ body }: { body: string }) {
     const segments = body.split(/(```[\s\S]*?```)/g);
 
     return (
-        <div className="space-y-1.5 text-sm leading-relaxed text-studio-ink">
+        <div className="min-w-0 space-y-1.5 text-sm leading-relaxed text-studio-ink [overflow-wrap:anywhere]">
             {segments.map((seg, idx) => {
                 if (seg.startsWith('```') && seg.endsWith('```') && seg.length >= 6) {
                     const inner = seg.slice(3, -3).replace(/^[a-z0-9_-]+\n/i, '');
                     return (
                         <pre
                             key={`code-${idx}`}
-                            className="my-1.5 overflow-x-auto rounded border border-studio-border bg-studio-bg p-2.5 font-mono text-xs leading-relaxed text-studio-ink"
+                            className="my-1.5 max-w-full overflow-x-auto rounded border border-studio-border bg-studio-bg p-2 font-mono text-[11px] leading-relaxed text-studio-ink sm:p-2.5 sm:text-xs"
                         >
                             <code>{inner.replace(/\n$/, '')}</code>
                         </pre>
@@ -147,6 +179,7 @@ export function stripMarkdown(body: string): string {
     return body
         .replace(/```[a-z0-9_-]*\n?/gi, '')
         .replace(/```/g, '')
+        .replace(/\[([^\]\n]+)\]\((?:https?:\/\/|\/)[^\s)]+\)/g, '$1')
         .replace(/^#{1,6}\s+/gm, '')
         .replace(/^\s*[-*]\s+/gm, '• ')
         .replace(/\*\*(.+?)\*\*/g, '$1')

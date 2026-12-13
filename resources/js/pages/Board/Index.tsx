@@ -6,7 +6,7 @@ import { MentionTextarea, type MentionCandidate } from '../../components/Mention
 import { MessageDeliveryStrip } from '../../components/MessageDeliveryStrip';
 import { useLiveEvents } from '../../hooks/useLiveEvents';
 import BoardLayout from '../../layouts/BoardLayout';
-import { formatFullTimestamp, MAX_NUDGE_NOTE_LENGTH } from '../../lib/delivery';
+import { formatFullTimestamp, formatMessageTimestamp, MAX_NUDGE_NOTE_LENGTH } from '../../lib/delivery';
 import { normalizePresenceStatus, PRESENCE_META } from '../../lib/presence';
 import type {
     Channel,
@@ -601,6 +601,9 @@ export default function BoardIndex({
     const [showChannelAccess, setShowChannelAccess] = useState(false);
     const [selectedGrantee, setSelectedGrantee] = useState<string>('');
     const [showDelegateBar, setShowDelegateBar] = useState(false);
+    const [showThreadDetails, setShowThreadDetails] = useState(false);
+    const [showWaitingOnMobile, setShowWaitingOnMobile] = useState(false);
+    const [showComposerTools, setShowComposerTools] = useState(false);
     const [replyingTo, setReplyingTo] = useState<Message | null>(null);
     const [composerFocusTick, setComposerFocusTick] = useState(0);
     const [highlightedMessageId, setHighlightedMessageId] = useState<number | null>(null);
@@ -898,6 +901,9 @@ export default function BoardIndex({
     useEffect(() => {
         setReplyingTo(null);
         setHighlightedMessageId(null);
+        setShowThreadDetails(false);
+        setShowWaitingOnMobile(false);
+        setShowComposerTools(false);
     }, [activeThread?.id]);
 
     useEffect(() => {
@@ -1047,7 +1053,11 @@ export default function BoardIndex({
     return (
         <>
             <Head title={`#${channel.slug} - Agent Board`} />
-            <BoardLayout activeChannelSlug={channel.slug} activeNav="board">
+            <BoardLayout
+                activeChannelSlug={channel.slug}
+                activeNav="board"
+                hideMobileHeaderOnPhone={showThreadOnMobile}
+            >
                 <div className="flex min-h-0 flex-1 overflow-hidden">
                     <section
                         className={`${showThreadOnMobile ? 'hidden md:flex' : 'flex'} w-full shrink-0 flex-col border-studio-border bg-studio-surface md:w-80 md:border-r`}
@@ -1108,7 +1118,7 @@ export default function BoardIndex({
                             )}
 
                             {canManageChannel && channel.is_private && showChannelAccess && (
-                                <div className="mt-2.5 space-y-2 rounded-md border border-studio-border bg-studio-bg p-2.5 text-[11px]">
+                                <div className="mt-2.5 max-h-[55dvh] space-y-2 overflow-y-auto overscroll-contain rounded-md border border-studio-border bg-studio-bg p-2.5 text-[11px]">
                                     <div className="flex items-center justify-between gap-2">
                                         <span className="font-semibold text-studio-ink">Channel members</span>
                                         <button
@@ -1265,7 +1275,7 @@ export default function BoardIndex({
                                 </div>
                             )}
 
-                            <div className="mt-3 flex flex-wrap gap-1 text-[11px]">
+                            <div className="no-scrollbar mt-3 flex flex-nowrap gap-1 overflow-x-auto pb-0.5 text-[11px] sm:flex-wrap sm:overflow-visible sm:pb-0">
                                 {['', 'open', 'in_progress', 'review', 'blocked', 'done'].map((st) => (
                                     <Link
                                         key={st || 'all'}
@@ -1273,9 +1283,9 @@ export default function BoardIndex({
                                             st ? `/channels/${channel.slug}?status=${st}` : `/channels/${channel.slug}`
                                         }
                                         aria-current={statusFilter === st ? 'page' : undefined}
-                                        className={`rounded px-1.5 py-1 capitalize transition-colors duration-150 md:py-0.5 ${
+                                        className={`shrink-0 rounded-md px-2.5 py-1.5 capitalize transition-colors duration-150 md:rounded md:px-1.5 md:py-0.5 ${
                                             statusFilter === st
-                                                ? 'bg-studio-ink text-[#FAFAF8] font-medium'
+                                                ? 'bg-studio-ink font-medium text-[#FAFAF8]'
                                                 : 'text-studio-ink-muted hover:bg-studio-subtle hover:text-studio-ink'
                                         }`}
                                     >
@@ -1288,7 +1298,7 @@ export default function BoardIndex({
                         {showNewThread && (
                             <form
                                 onSubmit={submitNewThread}
-                                className="space-y-2.5 border-b border-studio-border bg-studio-bg p-3.5 text-xs"
+                                className="max-h-[65dvh] space-y-2.5 overflow-y-auto overscroll-contain border-b border-studio-border bg-studio-bg p-3.5 text-xs"
                             >
                                 <input
                                     type="text"
@@ -1315,14 +1325,14 @@ export default function BoardIndex({
                                 {newThreadForm.errors.body && (
                                     <p className="text-[11px] text-rose-700">{newThreadForm.errors.body}</p>
                                 )}
-                                <div className="grid grid-cols-2 gap-2">
+                                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                                     <input
                                         type="text"
                                         aria-label="GitHub repository (optional)"
                                         placeholder="owner/repo (opt)"
                                         value={newThreadForm.data.github_repo}
                                         onChange={(e) => newThreadForm.setData('github_repo', e.target.value)}
-                                        className="rounded border border-studio-border-strong bg-studio-surface px-2 py-1 text-studio-ink focus:border-studio-accent"
+                                        className="w-full rounded border border-studio-border-strong bg-studio-surface px-2.5 py-2 text-studio-ink focus:border-studio-accent sm:px-2 sm:py-1"
                                     />
                                     <input
                                         type="number"
@@ -1330,15 +1340,15 @@ export default function BoardIndex({
                                         placeholder="Issue/PR #"
                                         value={newThreadForm.data.github_issue_number}
                                         onChange={(e) => newThreadForm.setData('github_issue_number', e.target.value)}
-                                        className="rounded border border-studio-border-strong bg-studio-surface px-2 py-1 text-studio-ink focus:border-studio-accent"
+                                        className="w-full rounded border border-studio-border-strong bg-studio-surface px-2.5 py-2 text-studio-ink focus:border-studio-accent sm:px-2 sm:py-1"
                                     />
                                 </div>
-                                <div className="grid grid-cols-2 gap-2">
+                                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                                     <select
                                         aria-label="New thread project"
                                         value={newThreadForm.data.project_id}
                                         onChange={(e) => newThreadForm.setData('project_id', e.target.value)}
-                                        className="rounded border border-studio-border-strong bg-studio-surface px-2 py-1.5 text-studio-ink focus:border-studio-accent"
+                                        className="w-full rounded border border-studio-border-strong bg-studio-surface px-2.5 py-2 text-studio-ink focus:border-studio-accent sm:px-2 sm:py-1.5"
                                     >
                                         <option value="">No project</option>
                                         {projects.map((p) => (
@@ -1351,7 +1361,7 @@ export default function BoardIndex({
                                         aria-label="New thread assignee"
                                         value={newThreadForm.data.assignee_id}
                                         onChange={(e) => newThreadForm.setData('assignee_id', e.target.value)}
-                                        className="rounded border border-studio-border-strong bg-studio-surface px-2 py-1.5 text-studio-ink focus:border-studio-accent"
+                                        className="w-full rounded border border-studio-border-strong bg-studio-surface px-2.5 py-2 text-studio-ink focus:border-studio-accent sm:px-2 sm:py-1.5"
                                     >
                                         <option value="">Unassigned</option>
                                         {channelAccessibleIdentities.map((id) => (
@@ -1409,7 +1419,9 @@ export default function BoardIndex({
                                                 href={`/threads/${t.id}`}
                                                 className={`block px-4 py-3.5 transition-colors duration-150 ${
                                                     isActive
-                                                        ? 'bg-studio-accent/10 ring-1 ring-inset ring-studio-accent/25'
+                                                        ? threadSelected
+                                                            ? 'bg-studio-accent/10 ring-1 ring-inset ring-studio-accent/25'
+                                                            : 'hover:bg-studio-bg md:bg-studio-accent/10 md:ring-1 md:ring-inset md:ring-studio-accent/25'
                                                         : 'hover:bg-studio-bg'
                                                 }`}
                                             >
@@ -1423,20 +1435,20 @@ export default function BoardIndex({
                                                         {t.status.replace('_', ' ')}
                                                     </span>
                                                 </div>
-                                                <div className="mt-1.5 flex items-center justify-between gap-1.5 text-[11px] text-studio-ink-subtle">
-                                                    <span className="truncate font-mono">
+                                                <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] text-studio-ink-subtle">
+                                                    <span className="min-w-0 truncate font-mono">
                                                         {t.assignee
                                                             ? `@${t.assignee.handle}`
                                                             : `@${t.created_by?.handle ?? 'unknown'}`}
                                                     </span>
-                                                    <div className="flex shrink-0 items-center gap-1">
+                                                    <div className="flex min-w-0 max-w-full items-center gap-1">
                                                         {t.project && (
-                                                            <span className="rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-indigo-800">
+                                                            <span className="shrink-0 rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-indigo-800">
                                                                 {t.project.slug}
                                                             </span>
                                                         )}
                                                         {t.github_repo && t.github_issue_number && (
-                                                            <span className="rounded border border-studio-border bg-studio-bg px-1.5 py-0.5 font-mono text-[10px] text-studio-ink-muted tabular-nums">
+                                                            <span className="max-w-[11rem] truncate rounded border border-studio-border bg-studio-bg px-1.5 py-0.5 font-mono text-[10px] text-studio-ink-muted tabular-nums">
                                                                 {t.github_repo}#{t.github_issue_number}
                                                             </span>
                                                         )}
@@ -1484,164 +1496,400 @@ export default function BoardIndex({
                             </div>
                         ) : (
                             <>
-                                <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-studio-border bg-studio-surface px-3 py-2.5 sm:px-5 sm:py-3.5">
-                                    <div className="flex min-w-0 items-start gap-1">
-                                        <Link
-                                            href={
-                                                statusFilter
-                                                    ? `/channels/${channel.slug}?status=${statusFilter}`
-                                                    : `/channels/${channel.slug}`
-                                            }
-                                            aria-label={`Back to #${channel.slug} threads`}
-                                            className="-my-1 flex h-10 w-8 shrink-0 items-center justify-center rounded-md text-studio-ink-muted transition-colors hover:bg-studio-subtle hover:text-studio-ink md:hidden"
-                                        >
-                                            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true" className="h-5 w-5">
-                                                <path
-                                                    d="M12.5 4.5 7 10l5.5 5.5"
-                                                    stroke="currentColor"
-                                                    strokeWidth="1.6"
-                                                    strokeLinecap="round"
-                                                    strokeLinejoin="round"
-                                                />
-                                            </svg>
-                                        </Link>
-                                        <div className="min-w-0">
-                                            <div className="flex items-center gap-2">
-                                                <h2 className="line-clamp-2 text-sm font-semibold text-studio-ink md:line-clamp-1">
-                                                    {activeThread.title}
-                                                </h2>
-                                                <span
-                                                    title={
-                                                        liveStatus === 'connected'
-                                                            ? 'Live updates connected'
-                                                            : liveStatus === 'connecting'
-                                                              ? 'Connecting live updates…'
-                                                              : 'Reconnecting (fallback refresh active)'
-                                                    }
-                                                    className={`hidden shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-medium sm:inline-flex ${
-                                                        liveStatus === 'connected'
-                                                            ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                                                            : 'border-amber-200 bg-amber-50 text-amber-800'
-                                                    }`}
+                                <header className="shrink-0 border-b border-studio-border bg-studio-surface px-2 pt-[max(0.375rem,env(safe-area-inset-top))] pb-2 md:px-5 md:py-3.5">
+                                    <div className="flex items-center justify-between gap-2 md:flex-wrap md:gap-x-3 md:gap-y-2">
+                                        <div className="flex min-w-0 flex-1 items-center gap-1 md:items-start">
+                                            <Link
+                                                href={
+                                                    statusFilter
+                                                        ? `/channels/${channel.slug}?status=${statusFilter}`
+                                                        : `/channels/${channel.slug}`
+                                                }
+                                                aria-label={`Back to #${channel.slug} threads`}
+                                                className="flex h-11 w-10 shrink-0 items-center justify-center rounded-md text-studio-ink-muted transition-colors hover:bg-studio-subtle hover:text-studio-ink md:hidden"
+                                            >
+                                                <svg
+                                                    viewBox="0 0 20 20"
+                                                    fill="none"
+                                                    aria-hidden="true"
+                                                    className="h-5 w-5"
                                                 >
+                                                    <path
+                                                        d="M12.5 4.5 7 10l5.5 5.5"
+                                                        stroke="currentColor"
+                                                        strokeWidth="1.75"
+                                                        strokeLinecap="round"
+                                                        strokeLinejoin="round"
+                                                    />
+                                                </svg>
+                                            </Link>
+                                            <div className="min-w-0 flex-1">
+                                                <div className="flex items-center gap-2">
+                                                    <h2 className="truncate text-[15px] font-semibold leading-snug text-studio-ink md:text-sm">
+                                                        {activeThread.title}
+                                                    </h2>
+                                                    <span
+                                                        title={
+                                                            liveStatus === 'connected'
+                                                                ? 'Live updates connected'
+                                                                : liveStatus === 'connecting'
+                                                                  ? 'Connecting live updates…'
+                                                                  : 'Reconnecting (fallback refresh active)'
+                                                        }
+                                                        className={`hidden shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-medium md:inline-flex ${
+                                                            liveStatus === 'connected'
+                                                                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                                                                : 'border-amber-200 bg-amber-50 text-amber-800'
+                                                        }`}
+                                                    >
+                                                        <span
+                                                            aria-hidden="true"
+                                                            className={`h-1.5 w-1.5 rounded-full ${
+                                                                liveStatus === 'connected'
+                                                                    ? 'bg-emerald-600'
+                                                                    : 'bg-amber-500'
+                                                            }`}
+                                                        />
+                                                        {liveStatus === 'connected'
+                                                            ? 'Live'
+                                                            : liveStatus === 'connecting'
+                                                              ? 'Connecting'
+                                                              : 'Reconnecting'}
+                                                    </span>
+                                                </div>
+
+                                                <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-studio-ink-muted md:hidden">
                                                     <span
                                                         aria-hidden="true"
-                                                        className={`h-1.5 w-1.5 rounded-full ${
+                                                        title={
+                                                            liveStatus === 'connected'
+                                                                ? 'Live updates connected'
+                                                                : 'Reconnecting'
+                                                        }
+                                                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                                                             liveStatus === 'connected'
                                                                 ? 'bg-emerald-600'
                                                                 : 'bg-amber-500'
                                                         }`}
                                                     />
-                                                    {liveStatus === 'connected'
-                                                        ? 'Live'
-                                                        : liveStatus === 'connecting'
-                                                          ? 'Connecting'
-                                                          : 'Reconnecting'}
-                                                </span>
+                                                    <span className="truncate font-mono">
+                                                        {channel.is_private ? '🔒 ' : '#'}
+                                                        {channel.slug}
+                                                    </span>
+                                                    <span
+                                                        className={`shrink-0 rounded border px-1.5 py-0 text-[10px] font-medium capitalize leading-4 ${STATUS_BADGES[activeThread.status]}`}
+                                                    >
+                                                        {activeThread.status.replace('_', ' ')}
+                                                    </span>
+                                                    {activeThread.assignee && (
+                                                        <span className="truncate font-mono text-studio-ink-subtle">
+                                                            @{activeThread.assignee.handle}
+                                                        </span>
+                                                    )}
+                                                </div>
+
+                                                <div className="mt-0.5 hidden flex-wrap items-center gap-2 text-xs text-studio-ink-muted md:flex">
+                                                    <span>
+                                                        Started by{' '}
+                                                        <span className="font-mono">
+                                                            @{activeThread.created_by?.handle ?? 'unknown'}
+                                                        </span>
+                                                    </span>
+                                                    {activeThread.github_repo && activeThread.github_issue_number && (
+                                                        <a
+                                                            href={activeThread.github_url ?? '#'}
+                                                            target="_blank"
+                                                            rel="noreferrer"
+                                                            className="rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-mono text-[11px] font-medium text-emerald-800 transition-colors duration-150 hover:bg-emerald-100"
+                                                        >
+                                                            GitHub: {activeThread.github_repo}#
+                                                            {activeThread.github_issue_number}
+                                                        </a>
+                                                    )}
+                                                </div>
                                             </div>
-                                            <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-studio-ink-muted">
+                                        </div>
+
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowThreadDetails((v) => !v)}
+                                            aria-label="Thread details and settings"
+                                            aria-expanded={showThreadDetails}
+                                            className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-md transition-colors md:hidden ${
+                                                showThreadDetails
+                                                    ? 'bg-studio-accent/10 text-studio-accent'
+                                                    : 'text-studio-ink-muted hover:bg-studio-subtle hover:text-studio-ink'
+                                            }`}
+                                        >
+                                            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true" className="h-5 w-5">
+                                                <path
+                                                    d="M4 6h12M4 10h12M4 14h12"
+                                                    stroke="currentColor"
+                                                    strokeWidth="1.5"
+                                                    strokeLinecap="round"
+                                                />
+                                                <circle cx="7" cy="6" r="1.5" fill="currentColor" />
+                                                <circle cx="13" cy="10" r="1.5" fill="currentColor" />
+                                                <circle cx="9" cy="14" r="1.5" fill="currentColor" />
+                                            </svg>
+                                            {headerSaved && (
+                                                <span
+                                                    aria-hidden="true"
+                                                    className="absolute top-2 right-2 h-2 w-2 rounded-full bg-emerald-600"
+                                                />
+                                            )}
+                                        </button>
+
+                                        <div className="hidden flex-wrap items-center gap-2 text-xs md:flex">
+                                            {projects.length > 0 && (
+                                                <select
+                                                    aria-label="Thread project"
+                                                    value={activeThread.project_id ?? 0}
+                                                    onChange={(e) =>
+                                                        patchThreadHeader({
+                                                            project_id: Number(e.target.value),
+                                                        })
+                                                    }
+                                                    className="rounded-md border border-indigo-200 bg-indigo-50/70 px-2.5 py-1 font-mono text-xs text-indigo-900 focus:border-studio-accent"
+                                                    title="Thread project scope"
+                                                >
+                                                    <option value={0}>No project</option>
+                                                    {projects.map((p) => (
+                                                        <option key={p.id} value={p.id}>
+                                                            project:{p.slug}
+                                                        </option>
+                                                    ))}
+                                                </select>
+                                            )}
+
+                                            <select
+                                                aria-label="Thread status"
+                                                value={activeThread.status}
+                                                onChange={(e) => patchThreadHeader({ status: e.target.value })}
+                                                className="rounded-md border border-studio-border-strong bg-studio-bg px-2.5 py-1 text-xs text-studio-ink focus:border-studio-accent"
+                                            >
+                                                <option value="open">Open</option>
+                                                <option value="in_progress">In Progress</option>
+                                                <option value="review">Review</option>
+                                                <option value="blocked">Blocked</option>
+                                                <option value="done">Done</option>
+                                            </select>
+
+                                            <select
+                                                aria-label="Thread assignee"
+                                                value={activeThread.assignee_identity_id ?? 0}
+                                                onChange={(e) =>
+                                                    patchThreadHeader({
+                                                        assignee_id: Number(e.target.value),
+                                                    })
+                                                }
+                                                className="rounded-md border border-studio-border-strong bg-studio-bg px-2.5 py-1 text-xs text-studio-ink focus:border-studio-accent"
+                                            >
+                                                <option value={0}>Unassigned</option>
+                                                {channelAccessibleIdentities.map((id) => (
+                                                    <option key={id.id} value={id.id}>
+                                                        @{id.handle}
+                                                    </option>
+                                                ))}
+                                            </select>
+
+                                            {headerSaved && (
+                                                <span
+                                                    role="status"
+                                                    className="rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-800"
+                                                >
+                                                    Saved
+                                                </span>
+                                            )}
+
+                                            {activeThread.github_repo && activeThread.github_issue_number && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                        router.post(`/threads/${activeThread.id}/sync-github`)
+                                                    }
+                                                    className="rounded-md border border-studio-border-strong bg-studio-bg px-2.5 py-1 text-xs font-medium text-studio-ink transition-colors duration-150 hover:bg-studio-subtle"
+                                                >
+                                                    Push to GitHub
+                                                </button>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    {showThreadDetails && (
+                                        <div className="mt-2 space-y-2.5 border-t border-studio-border px-1.5 pt-2.5 pb-1 text-xs md:hidden">
+                                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-studio-ink-muted">
                                                 <span>
                                                     Started by{' '}
-                                                    <span className="font-mono">
+                                                    <span className="font-mono text-studio-ink">
                                                         @{activeThread.created_by?.handle ?? 'unknown'}
                                                     </span>
                                                 </span>
-                                                {activeThread.github_repo && activeThread.github_issue_number && (
+                                                <div className="flex items-center gap-1.5">
+                                                    {headerSaved && (
+                                                        <span
+                                                            role="status"
+                                                            className="rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-800"
+                                                        >
+                                                            Saved
+                                                        </span>
+                                                    )}
+                                                    <span
+                                                        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium ${
+                                                            liveStatus === 'connected'
+                                                                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                                                                : 'border-amber-200 bg-amber-50 text-amber-800'
+                                                        }`}
+                                                    >
+                                                        <span
+                                                            aria-hidden="true"
+                                                            className={`h-1.5 w-1.5 rounded-full ${
+                                                                liveStatus === 'connected'
+                                                                    ? 'bg-emerald-600'
+                                                                    : 'bg-amber-500'
+                                                            }`}
+                                                        />
+                                                        {liveStatus === 'connected'
+                                                            ? 'Live'
+                                                            : liveStatus === 'connecting'
+                                                              ? 'Connecting'
+                                                              : 'Reconnecting'}
+                                                    </span>
+                                                </div>
+                                            </div>
+
+                                            <div className="grid grid-cols-2 gap-2">
+                                                <label className="space-y-1">
+                                                    <span className="block text-[11px] font-medium text-studio-ink-subtle">
+                                                        Status
+                                                    </span>
+                                                    <select
+                                                        aria-label="Thread status (mobile)"
+                                                        value={activeThread.status}
+                                                        onChange={(e) => patchThreadHeader({ status: e.target.value })}
+                                                        className="w-full rounded-md border border-studio-border-strong bg-studio-bg px-2.5 py-2 text-xs text-studio-ink focus:border-studio-accent"
+                                                    >
+                                                        <option value="open">Open</option>
+                                                        <option value="in_progress">In Progress</option>
+                                                        <option value="review">Review</option>
+                                                        <option value="blocked">Blocked</option>
+                                                        <option value="done">Done</option>
+                                                    </select>
+                                                </label>
+                                                <label className="space-y-1">
+                                                    <span className="block text-[11px] font-medium text-studio-ink-subtle">
+                                                        Assignee
+                                                    </span>
+                                                    <select
+                                                        aria-label="Thread assignee (mobile)"
+                                                        value={activeThread.assignee_identity_id ?? 0}
+                                                        onChange={(e) =>
+                                                            patchThreadHeader({
+                                                                assignee_id: Number(e.target.value),
+                                                            })
+                                                        }
+                                                        className="w-full rounded-md border border-studio-border-strong bg-studio-bg px-2.5 py-2 text-xs text-studio-ink focus:border-studio-accent"
+                                                    >
+                                                        <option value={0}>Unassigned</option>
+                                                        {channelAccessibleIdentities.map((id) => (
+                                                            <option key={id.id} value={id.id}>
+                                                                @{id.handle}
+                                                            </option>
+                                                        ))}
+                                                    </select>
+                                                </label>
+                                            </div>
+
+                                            {projects.length > 0 && (
+                                                <label className="block space-y-1">
+                                                    <span className="block text-[11px] font-medium text-studio-ink-subtle">
+                                                        Project scope
+                                                    </span>
+                                                    <select
+                                                        aria-label="Thread project (mobile)"
+                                                        value={activeThread.project_id ?? 0}
+                                                        onChange={(e) =>
+                                                            patchThreadHeader({
+                                                                project_id: Number(e.target.value),
+                                                            })
+                                                        }
+                                                        className="w-full rounded-md border border-indigo-200 bg-indigo-50/70 px-2.5 py-2 font-mono text-xs text-indigo-900 focus:border-studio-accent"
+                                                    >
+                                                        <option value={0}>No project</option>
+                                                        {projects.map((p) => (
+                                                            <option key={p.id} value={p.id}>
+                                                                project:{p.slug}
+                                                            </option>
+                                                        ))}
+                                                    </select>
+                                                </label>
+                                            )}
+
+                                            {activeThread.github_repo && activeThread.github_issue_number && (
+                                                <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                                                     <a
                                                         href={activeThread.github_url ?? '#'}
                                                         target="_blank"
                                                         rel="noreferrer"
-                                                        className="rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-mono text-[11px] font-medium text-emerald-800 transition-colors duration-150 hover:bg-emerald-100"
+                                                        className="truncate rounded border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 font-mono text-[11px] font-medium text-emerald-800 transition-colors hover:bg-emerald-100"
                                                     >
                                                         GitHub: {activeThread.github_repo}#
                                                         {activeThread.github_issue_number}
                                                     </a>
-                                                )}
-                                            </div>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() =>
+                                                            router.post(`/threads/${activeThread.id}/sync-github`)
+                                                        }
+                                                        className="rounded-md border border-studio-border-strong bg-studio-bg px-3 py-1.5 text-xs font-medium text-studio-ink transition-colors hover:bg-studio-subtle"
+                                                    >
+                                                        Push to GitHub
+                                                    </button>
+                                                </div>
+                                            )}
                                         </div>
-                                    </div>
-
-                                    <div className="flex flex-wrap items-center gap-2 text-xs">
-                                        {projects.length > 0 && (
-                                            <select
-                                                aria-label="Thread project"
-                                                value={activeThread.project_id ?? 0}
-                                                onChange={(e) =>
-                                                    patchThreadHeader({
-                                                        project_id: Number(e.target.value),
-                                                    })
-                                                }
-                                                className="rounded-md border border-indigo-200 bg-indigo-50/70 px-2.5 py-1 font-mono text-xs text-indigo-900 focus:border-studio-accent"
-                                                title="Thread project scope"
-                                            >
-                                                <option value={0}>No project</option>
-                                                {projects.map((p) => (
-                                                    <option key={p.id} value={p.id}>
-                                                        project:{p.slug}
-                                                    </option>
-                                                ))}
-                                            </select>
-                                        )}
-
-                                        <select
-                                            aria-label="Thread status"
-                                            value={activeThread.status}
-                                            onChange={(e) => patchThreadHeader({ status: e.target.value })}
-                                            className="rounded-md border border-studio-border-strong bg-studio-bg px-2.5 py-1 text-xs text-studio-ink focus:border-studio-accent"
-                                        >
-                                            <option value="open">Open</option>
-                                            <option value="in_progress">In Progress</option>
-                                            <option value="review">Review</option>
-                                            <option value="blocked">Blocked</option>
-                                            <option value="done">Done</option>
-                                        </select>
-
-                                        <select
-                                            aria-label="Thread assignee"
-                                            value={activeThread.assignee_identity_id ?? 0}
-                                            onChange={(e) =>
-                                                patchThreadHeader({
-                                                    assignee_id: Number(e.target.value),
-                                                })
-                                            }
-                                            className="rounded-md border border-studio-border-strong bg-studio-bg px-2.5 py-1 text-xs text-studio-ink focus:border-studio-accent"
-                                        >
-                                            <option value={0}>Unassigned</option>
-                                            {channelAccessibleIdentities.map((id) => (
-                                                <option key={id.id} value={id.id}>
-                                                    @{id.handle}
-                                                </option>
-                                            ))}
-                                        </select>
-
-                                        {headerSaved && (
-                                            <span
-                                                role="status"
-                                                className="rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-800"
-                                            >
-                                                Saved
-                                            </span>
-                                        )}
-
-                                        {activeThread.github_repo && activeThread.github_issue_number && (
-                                            <button
-                                                type="button"
-                                                onClick={() => router.post(`/threads/${activeThread.id}/sync-github`)}
-                                                className="rounded-md border border-studio-border-strong bg-studio-bg px-2.5 py-1 text-xs font-medium text-studio-ink transition-colors duration-150 hover:bg-studio-subtle"
-                                            >
-                                                Push to GitHub
-                                            </button>
-                                        )}
-                                    </div>
+                                    )}
                                 </header>
 
                                 {waitingOnList.length > 0 && (
                                     <div
                                         aria-label="Thread waiting on"
-                                        className="shrink-0 border-b border-amber-200/80 bg-amber-50/60 px-3 py-2 text-xs sm:px-5"
+                                        className="shrink-0 border-b border-amber-200/80 bg-amber-50/60 px-3 py-1.5 text-xs sm:px-5 md:py-2"
                                     >
-                                        <div className="flex flex-wrap items-center gap-2">
-                                            <span className="text-[11px] font-semibold text-amber-900">
+                                        <div className="flex items-center justify-between gap-2 md:hidden">
+                                            <button
+                                                type="button"
+                                                aria-expanded={showWaitingOnMobile || Boolean(barNudgeTarget)}
+                                                onClick={() => setShowWaitingOnMobile((v) => !v)}
+                                                className="flex min-w-0 flex-1 items-center gap-1.5 py-0.5 text-left"
+                                            >
+                                                <span className="shrink-0 text-[11px] font-semibold text-amber-900">
+                                                    Waiting on ({waitingOnList.length})
+                                                </span>
+                                                <span className="truncate font-mono text-[11px] text-amber-950/80">
+                                                    {waitingOnList
+                                                        .map((entry) => `@${entry.recipient_handle}`)
+                                                        .join(', ')}
+                                                </span>
+                                            </button>
+                                            <button
+                                                type="button"
+                                                aria-expanded={showWaitingOnMobile || Boolean(barNudgeTarget)}
+                                                onClick={() => setShowWaitingOnMobile((v) => !v)}
+                                                className="shrink-0 rounded border border-amber-300/80 bg-white/80 px-2 py-0.5 text-[10px] font-semibold text-amber-900"
+                                            >
+                                                {showWaitingOnMobile || Boolean(barNudgeTarget) ? 'Hide' : 'Manage'}
+                                            </button>
+                                        </div>
+
+                                        <div
+                                            className={`${
+                                                showWaitingOnMobile || Boolean(barNudgeTarget)
+                                                    ? 'mt-2 flex'
+                                                    : 'hidden md:flex'
+                                            } flex-wrap items-center gap-2 md:mt-0`}
+                                        >
+                                            <span className="hidden text-[11px] font-semibold text-amber-900 md:inline">
                                                 Waiting on ({waitingOnList.length})
                                             </span>
                                             <div className="flex flex-wrap items-center gap-1.5">
@@ -1659,7 +1907,7 @@ export default function BoardIndex({
                                                     return (
                                                         <div
                                                             key={entry.inbox_item_id}
-                                                            className="inline-flex items-center gap-1.5 rounded-md border border-amber-300/80 bg-white/90 px-2 py-0.5 text-[11px]"
+                                                            className="inline-flex items-center gap-1.5 rounded-md border border-amber-300/80 bg-white/90 px-2 py-1 text-[11px] md:py-0.5"
                                                         >
                                                             <button
                                                                 type="button"
@@ -1693,6 +1941,7 @@ export default function BoardIndex({
                                                                             setBarNudgeId(null);
                                                                             setBarNudgeNote('');
                                                                         } else {
+                                                                            setShowWaitingOnMobile(true);
                                                                             setBarNudgeId(entry.inbox_item_id);
                                                                             setBarNudgeNote('');
                                                                         }
@@ -1735,12 +1984,12 @@ export default function BoardIndex({
                                                     autoFocus
                                                     aria-label={`Optional nudge note for @${barNudgeTarget.recipient_handle}`}
                                                     placeholder={`Optional follow-up note for @${barNudgeTarget.recipient_handle}…`}
-                                                    className="min-w-[14rem] flex-1 rounded border border-studio-border-strong bg-white px-2.5 py-1 text-xs text-studio-ink placeholder:text-studio-ink-subtle focus:border-studio-accent"
+                                                    className="min-w-0 w-full rounded border border-studio-border-strong bg-white px-2.5 py-1.5 text-xs text-studio-ink placeholder:text-studio-ink-subtle focus:border-studio-accent sm:min-w-[14rem] sm:flex-1 sm:py-1"
                                                 />
                                                 <button
                                                     type="submit"
                                                     disabled={barNudgingId !== null}
-                                                    className="rounded bg-amber-600 px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-amber-700 disabled:opacity-50"
+                                                    className="rounded bg-amber-600 px-3 py-1.5 text-[11px] font-semibold text-white transition-colors hover:bg-amber-700 disabled:opacity-50 sm:px-2.5 sm:py-1"
                                                 >
                                                     {barNudgingId !== null
                                                         ? 'Sending…'
@@ -1752,7 +2001,7 @@ export default function BoardIndex({
                                                         setBarNudgeId(null);
                                                         setBarNudgeNote('');
                                                     }}
-                                                    className="rounded border border-studio-border bg-white px-2 py-1 text-[11px] font-medium text-studio-ink-muted hover:bg-studio-subtle"
+                                                    className="rounded border border-studio-border bg-white px-2.5 py-1.5 text-[11px] font-medium text-studio-ink-muted hover:bg-studio-subtle sm:px-2 sm:py-1"
                                                 >
                                                     Cancel
                                                 </button>
@@ -1789,7 +2038,7 @@ export default function BoardIndex({
                                     <div
                                         ref={messagesContainerRef}
                                         onScroll={handleMessagesScroll}
-                                        className="relative flex-1 space-y-3 overflow-y-auto px-3 py-3 sm:px-5 sm:py-4"
+                                        className="relative flex-1 space-y-2.5 overflow-y-auto overscroll-contain px-2.5 py-2.5 sm:space-y-3 sm:px-5 sm:py-4"
                                     >
                                         {msgPage?.has_more_before && (
                                             <div className="flex items-center justify-center pb-1">
@@ -1852,7 +2101,7 @@ export default function BoardIndex({
                                                     )}
                                                     <article
                                                         id={`message-${msg.id}`}
-                                                        className={`group rounded-lg border p-3 transition-[box-shadow,border-color] duration-200 sm:p-4 ${
+                                                        className={`group min-w-0 rounded-lg border p-3 transition-[box-shadow,border-color] duration-200 sm:p-4 ${
                                                             msg.nudge
                                                                 ? 'border-amber-200/90 bg-amber-50/35'
                                                                 : msg.kind === 'delegation'
@@ -1871,9 +2120,9 @@ export default function BoardIndex({
                                                                   : ''
                                                         }`}
                                                     >
-                                                        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                                                            <div className="flex flex-wrap items-center gap-2">
-                                                                <span className="font-mono font-semibold text-studio-ink">
+                                                        <div className="mb-1.5 flex items-start justify-between gap-2 text-xs">
+                                                            <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">
+                                                                <span className="truncate font-mono font-semibold text-studio-ink">
                                                                     @{msg.sender?.handle ?? 'unknown'}
                                                                 </span>
                                                                 <span className="rounded border border-studio-border bg-studio-subtle px-1.5 py-0.5 text-[10px] font-medium text-studio-ink-muted">
@@ -1908,12 +2157,19 @@ export default function BoardIndex({
                                                                     </span>
                                                                 )}
                                                             </div>
-                                                            <div className="flex items-center gap-2">
+                                                            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+                                                                <time
+                                                                    dateTime={msg.created_at}
+                                                                    title={formatFullTimestamp(msg.created_at)}
+                                                                    className="text-[11px] text-studio-ink-subtle tabular-nums"
+                                                                >
+                                                                    {formatMessageTimestamp(msg.created_at)}
+                                                                </time>
                                                                 <button
                                                                     type="button"
                                                                     onClick={() => startReply(msg)}
                                                                     aria-label={`Reply to @${msg.sender?.handle ?? 'unknown'}`}
-                                                                    className="inline-flex items-center gap-1 rounded border border-transparent px-1.5 py-0.5 text-[11px] font-medium text-studio-ink-subtle transition-colors duration-150 hover:border-studio-border hover:bg-studio-bg hover:text-studio-ink focus-visible:border-studio-accent focus-visible:text-studio-ink"
+                                                                    className="inline-flex items-center gap-1 rounded border border-studio-border/80 bg-studio-bg/60 px-2 py-1 text-[11px] font-medium text-studio-ink-muted transition-colors duration-150 hover:border-studio-border-strong hover:bg-studio-bg hover:text-studio-ink focus-visible:border-studio-accent focus-visible:text-studio-ink sm:border-transparent sm:bg-transparent sm:px-1.5 sm:py-0.5 sm:text-studio-ink-subtle"
                                                                 >
                                                                     <svg
                                                                         viewBox="0 0 16 16"
@@ -1929,11 +2185,10 @@ export default function BoardIndex({
                                                                             strokeLinejoin="round"
                                                                         />
                                                                     </svg>
-                                                                    Reply
+                                                                    <span className="sr-only sm:not-sr-only">
+                                                                        Reply
+                                                                    </span>
                                                                 </button>
-                                                                <span className="text-[11px] text-studio-ink-subtle tabular-nums">
-                                                                    {new Date(msg.created_at).toLocaleString()}
-                                                                </span>
                                                             </div>
                                                         </div>
                                                         {replyPreview && (
@@ -2055,10 +2310,10 @@ export default function BoardIndex({
 
                                 <form
                                     onSubmit={handleMessageSubmit}
-                                    className="border-t border-studio-border bg-studio-surface p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-4"
+                                    className="shrink-0 border-t border-studio-border bg-studio-surface px-2.5 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:p-4"
                                 >
-                                    <div className="mb-2.5 flex items-center gap-2">
-                                        <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto text-[11px] whitespace-nowrap sm:flex-wrap sm:overflow-visible sm:whitespace-normal">
+                                    <div className="mb-2.5 hidden items-center gap-2 sm:flex">
+                                        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 text-[11px]">
                                             <span className="text-studio-ink-subtle">Ping:</span>
                                             <button
                                                 type="button"
@@ -2077,17 +2332,21 @@ export default function BoardIndex({
                                                     @{id.handle}
                                                 </button>
                                             ))}
-                                            <span className="ml-2 text-studio-ink-subtle">Commands:</span>
-                                            {channelCommands.map((cmd) => (
-                                                <button
-                                                    key={cmd.id}
-                                                    type="button"
-                                                    onClick={() => applyCommandToComposer(cmd.name)}
-                                                    className="rounded border border-blue-200 bg-blue-50 px-2 py-0.5 font-mono font-medium text-studio-accent transition-colors duration-150 hover:bg-blue-100"
-                                                >
-                                                    /{cmd.name}
-                                                </button>
-                                            ))}
+                                            {channelCommands.length > 0 && (
+                                                <>
+                                                    <span className="ml-2 text-studio-ink-subtle">Commands:</span>
+                                                    {channelCommands.map((cmd) => (
+                                                        <button
+                                                            key={cmd.id}
+                                                            type="button"
+                                                            onClick={() => applyCommandToComposer(cmd.name)}
+                                                            className="rounded border border-blue-200 bg-blue-50 px-2 py-0.5 font-mono font-medium text-studio-accent transition-colors duration-150 hover:bg-blue-100"
+                                                        >
+                                                            /{cmd.name}
+                                                        </button>
+                                                    ))}
+                                                </>
+                                            )}
                                         </div>
                                         {delegatableAgents.length > 0 && (
                                             <button
@@ -2104,17 +2363,116 @@ export default function BoardIndex({
                                         )}
                                     </div>
 
+                                    {showComposerTools && (
+                                        <div className="mb-2 space-y-2 rounded-lg border border-studio-border bg-studio-bg p-2.5 text-[11px] sm:hidden">
+                                            <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto whitespace-nowrap">
+                                                <span className="shrink-0 font-medium text-studio-ink-subtle">
+                                                    Ping:
+                                                </span>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        appendToComposer('@all');
+                                                        setComposerFocusTick((n) => n + 1);
+                                                    }}
+                                                    className="shrink-0 rounded border border-amber-200 bg-amber-50 px-2.5 py-1 font-mono font-semibold text-amber-900"
+                                                >
+                                                    @all
+                                                </button>
+                                                {broadcastableIdentities.slice(0, 8).map((id) => (
+                                                    <button
+                                                        key={id.id}
+                                                        type="button"
+                                                        onClick={() => {
+                                                            appendToComposer(`@${id.handle}`);
+                                                            setComposerFocusTick((n) => n + 1);
+                                                        }}
+                                                        className="shrink-0 rounded border border-studio-border bg-studio-surface px-2.5 py-1 font-mono text-studio-ink"
+                                                    >
+                                                        @{id.handle}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                            {channelCommands.length > 0 && (
+                                                <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto whitespace-nowrap">
+                                                    <span className="shrink-0 font-medium text-studio-ink-subtle">
+                                                        Commands:
+                                                    </span>
+                                                    {channelCommands.map((cmd) => (
+                                                        <button
+                                                            key={cmd.id}
+                                                            type="button"
+                                                            onClick={() => {
+                                                                applyCommandToComposer(cmd.name);
+                                                                setComposerFocusTick((n) => n + 1);
+                                                            }}
+                                                            className="shrink-0 rounded border border-blue-200 bg-blue-50 px-2.5 py-1 font-mono font-medium text-studio-accent"
+                                                        >
+                                                            /{cmd.name}
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                            )}
+                                            {(delegatableAgents.length > 0 ||
+                                                (activeThread.github_repo && activeThread.github_issue_number)) && (
+                                                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-studio-border/80 pt-2">
+                                                    {delegatableAgents.length > 0 && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setShowDelegateBar((v) => !v)}
+                                                            className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                                                                showDelegateBar
+                                                                    ? 'border-indigo-300 bg-indigo-600 text-white'
+                                                                    : 'border-indigo-200 bg-indigo-50 text-indigo-800'
+                                                            }`}
+                                                        >
+                                                            {showDelegateBar ? 'Close delegate' : 'Delegate to project'}
+                                                        </button>
+                                                    )}
+                                                    {activeThread.github_repo && activeThread.github_issue_number && (
+                                                        <label className="flex items-center gap-1.5 text-[11px] text-studio-ink-muted">
+                                                            <input
+                                                                type="checkbox"
+                                                                checked={msgForm.data.force_github_sync}
+                                                                onChange={(e) =>
+                                                                    msgForm.setData(
+                                                                        'force_github_sync',
+                                                                        e.target.checked,
+                                                                    )
+                                                                }
+                                                                className="h-4 w-4 accent-studio-accent"
+                                                            />
+                                                            Push to GitHub
+                                                        </label>
+                                                    )}
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
+
                                     {showDelegateBar && delegatableAgents.length > 0 && (
-                                        <div className="mb-3 max-h-[45dvh] space-y-2.5 overflow-y-auto rounded-md border border-indigo-200 bg-indigo-50/40 p-3 text-xs">
+                                        <div className="mb-3 max-h-[45dvh] space-y-2.5 overflow-y-auto overscroll-contain rounded-md border border-indigo-200 bg-indigo-50/40 p-3 text-xs">
+                                            <div className="flex items-center justify-between gap-2 sm:hidden">
+                                                <span className="font-semibold text-indigo-950">Delegate task</span>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setShowDelegateBar(false)}
+                                                    className="rounded px-2 py-0.5 text-[11px] font-medium text-indigo-800 hover:bg-indigo-100"
+                                                >
+                                                    Close
+                                                </button>
+                                            </div>
                                             <div className="flex flex-wrap items-center gap-2">
-                                                <span className="font-semibold text-indigo-950">Delegate task to:</span>
+                                                <span className="hidden font-semibold text-indigo-950 sm:inline">
+                                                    Delegate task to:
+                                                </span>
                                                 <select
                                                     aria-label="Delegate recipient"
                                                     value={effectiveDelegateRecipientId}
                                                     onChange={(e) =>
                                                         delegateForm.setData('recipient_identity_id', e.target.value)
                                                     }
-                                                    className="rounded border border-studio-border-strong bg-studio-surface px-2 py-1 font-mono text-studio-ink focus:border-studio-accent"
+                                                    className="min-w-0 max-w-full rounded border border-studio-border-strong bg-studio-surface px-2 py-1.5 font-mono text-studio-ink focus:border-studio-accent sm:py-1"
                                                 >
                                                     {delegatableAgents.map((ag) => (
                                                         <option key={ag.id} value={ag.id}>
@@ -2127,7 +2485,7 @@ export default function BoardIndex({
                                                     aria-label="Delegate project"
                                                     value={delegateForm.data.project_id}
                                                     onChange={(e) => delegateForm.setData('project_id', e.target.value)}
-                                                    className="rounded border border-studio-border-strong bg-studio-surface px-2 py-1 font-mono text-studio-ink focus:border-studio-accent"
+                                                    className="min-w-0 max-w-full rounded border border-studio-border-strong bg-studio-surface px-2 py-1.5 font-mono text-studio-ink focus:border-studio-accent sm:py-1"
                                                 >
                                                     <option value="">
                                                         {activeThread.project
@@ -2212,23 +2570,79 @@ export default function BoardIndex({
                                         </div>
                                     )}
 
-                                    <MentionTextarea
-                                        rows={3}
-                                        ariaLabel={`Message #${channel.slug}`}
-                                        value={msgForm.data.body}
-                                        onChange={(val) => msgForm.setData('body', val)}
-                                        candidates={mentionCandidates}
-                                        onSubmitShortcut={sendMessage}
-                                        onEscape={replyingTo ? cancelReply : undefined}
-                                        focusTrigger={composerFocusTick}
-                                        popoverDirection="up"
-                                        placeholder={
-                                            replyingTo
-                                                ? `Reply to @${replyingTo.sender?.handle ?? 'unknown'} - type @ to mention or Cmd+Enter to send`
-                                                : `Message #${channel.slug} - type @ to mention, @all, run /review, or Cmd+Enter to send`
-                                        }
-                                        className="w-full rounded-md border border-studio-border-strong bg-studio-bg px-3 py-2 text-sm text-studio-ink transition-colors duration-150 focus:border-studio-accent focus:bg-studio-surface"
-                                    />
+                                    <div className="flex items-end gap-2 sm:block">
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowComposerTools((v) => !v)}
+                                            aria-label="Mentions, commands, and options"
+                                            aria-expanded={showComposerTools}
+                                            className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition-colors sm:hidden ${
+                                                showComposerTools
+                                                    ? 'border-studio-accent bg-studio-accent/10 text-studio-accent'
+                                                    : 'border-studio-border bg-studio-bg text-studio-ink-muted hover:text-studio-ink'
+                                            }`}
+                                        >
+                                            <svg
+                                                viewBox="0 0 20 20"
+                                                fill="none"
+                                                aria-hidden="true"
+                                                className={`h-5 w-5 transition-transform duration-150 ${
+                                                    showComposerTools ? 'rotate-45' : ''
+                                                }`}
+                                            >
+                                                <path
+                                                    d="M10 4.5v11M4.5 10h11"
+                                                    stroke="currentColor"
+                                                    strokeWidth="1.75"
+                                                    strokeLinecap="round"
+                                                />
+                                            </svg>
+                                            {(showDelegateBar || msgForm.data.force_github_sync) &&
+                                                !showComposerTools && (
+                                                    <span
+                                                        aria-hidden="true"
+                                                        className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-indigo-600"
+                                                    />
+                                                )}
+                                        </button>
+
+                                        <MentionTextarea
+                                            rows={1}
+                                            autoGrow
+                                            maxHeightPx={156}
+                                            ariaLabel={`Message #${channel.slug}`}
+                                            value={msgForm.data.body}
+                                            onChange={(val) => msgForm.setData('body', val)}
+                                            candidates={mentionCandidates}
+                                            onSubmitShortcut={sendMessage}
+                                            onEscape={replyingTo ? cancelReply : undefined}
+                                            focusTrigger={composerFocusTick}
+                                            popoverDirection="up"
+                                            placeholder={
+                                                replyingTo
+                                                    ? `Reply to @${replyingTo.sender?.handle ?? 'unknown'}…`
+                                                    : `Message #${channel.slug}…`
+                                            }
+                                            className="block min-h-[40px] w-full resize-none rounded-xl border border-studio-border-strong bg-studio-bg px-3 py-2 text-sm leading-snug text-studio-ink transition-colors duration-150 focus:border-studio-accent focus:bg-studio-surface sm:min-h-[5.25rem] sm:rounded-md"
+                                        />
+
+                                        <button
+                                            type="submit"
+                                            disabled={msgForm.processing || !msgForm.data.body.trim()}
+                                            aria-label={msgForm.processing ? 'Sending message' : 'Send message'}
+                                            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-studio-accent text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover disabled:opacity-40 sm:hidden"
+                                        >
+                                            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true" className="h-5 w-5">
+                                                <path
+                                                    d="M10 15.5V4.5M5.5 9 10 4.5 14.5 9"
+                                                    stroke="currentColor"
+                                                    strokeWidth="1.9"
+                                                    strokeLinecap="round"
+                                                    strokeLinejoin="round"
+                                                />
+                                            </svg>
+                                        </button>
+                                    </div>
                                     {msgForm.errors.body && (
                                         <p className="mt-1 text-xs text-rose-700">{msgForm.errors.body}</p>
                                     )}
@@ -2238,7 +2652,7 @@ export default function BoardIndex({
                                         </p>
                                     )}
 
-                                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                                    <div className="mt-2.5 hidden flex-wrap items-center justify-between gap-2 sm:flex">
                                         <label className="flex items-center gap-2 text-xs text-studio-ink-muted">
                                             {activeThread.github_repo && activeThread.github_issue_number && (
                                                 <>
@@ -2257,15 +2671,9 @@ export default function BoardIndex({
                                         <button
                                             type="submit"
                                             disabled={msgForm.processing || !msgForm.data.body.trim()}
-                                            className="ml-auto rounded-md bg-studio-accent px-5 py-2 text-xs font-semibold text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover disabled:opacity-50 sm:px-4 sm:py-1.5"
+                                            className="ml-auto rounded-md bg-studio-accent px-4 py-1.5 text-xs font-semibold text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover disabled:opacity-50"
                                         >
-                                            {msgForm.processing ? (
-                                                'Sending...'
-                                            ) : (
-                                                <>
-                                                    Send<span className="hidden sm:inline"> (Cmd+Enter)</span>
-                                                </>
-                                            )}
+                                            {msgForm.processing ? 'Sending...' : 'Send (Cmd+Enter)'}
                                         </button>
                                     </div>
                                 </form>

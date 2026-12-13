@@ -24,6 +24,8 @@ interface MentionTextareaProps {
     placeholder?: string;
     ariaLabel?: string;
     rows?: number;
+    autoGrow?: boolean;
+    maxHeightPx?: number;
     className?: string;
     popoverDirection?: 'up' | 'down';
 }
@@ -54,6 +56,8 @@ export function MentionTextarea({
     placeholder,
     ariaLabel,
     rows = 3,
+    autoGrow = false,
+    maxHeightPx = 144,
     className = '',
     popoverDirection = 'up',
 }: MentionTextareaProps) {
@@ -77,6 +81,16 @@ export function MentionTextarea({
             textareaRef.current?.focus();
         }
     }, [focusTrigger]);
+
+    useEffect(() => {
+        if (!autoGrow) return;
+        const el = textareaRef.current;
+        if (!el) return;
+        el.style.height = 'auto';
+        const nextHeight = Math.min(el.scrollHeight, maxHeightPx);
+        el.style.height = `${nextHeight}px`;
+        el.style.overflowY = el.scrollHeight > maxHeightPx ? 'auto' : 'hidden';
+    }, [autoGrow, maxHeightPx, value]);
 
     useEffect(() => {
         return () => {
@@ -226,14 +240,14 @@ export function MentionTextarea({
     }
 
     return (
-        <div className="relative">
+        <div className="relative min-w-0 flex-1">
             {isOpen && (
                 <div
                     id={listboxId}
                     role="listbox"
                     aria-label="Mention suggestions"
-                    className={`absolute left-0 right-0 z-30 overflow-y-auto rounded-lg border border-studio-border-strong bg-studio-surface p-1 shadow-lg ${
-                        popoverDirection === 'down' ? 'top-full mt-1.5 max-h-48' : 'bottom-full mb-1.5 max-h-64'
+                    className={`absolute left-0 right-0 z-30 overflow-y-auto overscroll-contain rounded-lg border border-studio-border-strong bg-studio-surface p-1 shadow-lg ${
+                        popoverDirection === 'down' ? 'top-full mt-1.5 max-h-48' : 'bottom-full mb-1.5 max-h-60'
                     }`}
                 >
                     {filteredCandidates.map((item, idx) => {
@@ -245,11 +259,11 @@ export function MentionTextarea({
                                 role="option"
                                 aria-selected={active}
                                 onMouseEnter={() => setHighlightedIndex(idx)}
-                                onMouseDown={(e) => {
+                                onPointerDown={(e) => {
                                     e.preventDefault();
                                     insertCandidate(item);
                                 }}
-                                className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors ${
+                                className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2.5 text-left text-xs transition-colors sm:py-1.5 ${
                                     active
                                         ? 'bg-studio-accent/10 text-studio-ink'
                                         : 'text-studio-ink hover:bg-studio-subtle'
@@ -274,7 +288,7 @@ export function MentionTextarea({
                             </button>
                         );
                     })}
-                    <div className="mt-0.5 border-t border-studio-border px-2.5 pt-1 pb-0.5 text-[10px] text-studio-ink-subtle">
+                    <div className="mt-0.5 hidden border-t border-studio-border px-2.5 pt-1 pb-0.5 text-[10px] text-studio-ink-subtle sm:block">
                         ↑↓ navigate · Enter/Tab select · Esc close
                     </div>
                 </div>

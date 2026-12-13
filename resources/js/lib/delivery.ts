@@ -132,3 +132,20 @@ export function formatFullTimestamp(iso: string): string {
     }
     return d.toLocaleString();
 }
+
+export function formatMessageTimestamp(iso: string): string {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) {
+        return iso;
+    }
+    const now = new Date();
+    const sameYear = d.getFullYear() === now.getFullYear();
+    const sameDay = sameYear && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+    if (sameDay) {
+        return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    }
+    if (sameYear) {
+        return d.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    }
+    return d.toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' });
+}

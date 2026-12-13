@@ -37,6 +37,11 @@ body {
     overflow-wrap: break-word;
 }
 
+::selection {
+    background-color: color-mix(in srgb, var(--color-studio-accent) 18%, transparent);
+    color: var(--color-studio-ink);
+}
+
 :where(a, button, input, select, textarea, summary, [tabindex]:not([tabindex='-1'])):focus-visible {
     outline: 2px solid var(--color-studio-accent);
     outline-offset: 2px;
@@ -50,15 +55,14 @@ body {
 }
 
 /* iOS Safari zooms the page when focusing a control whose text is under 16px.
-   Coarse pointers also need >= 44px touch targets for controls. */
+   Keep navigation links at >= 44px touch height without inflating compact inline chips. */
 @media (pointer: coarse) {
     input:not([type='checkbox'], [type='radio']),
     select,
     textarea {
         font-size: 16px;
-        min-block-size: 44px;
     }
-    :where(button, [role='button'], [role='tab'], nav a, label:has(input[type='checkbox'], input[type='radio'])) {
+    nav a {
         min-block-size: 44px;
     }
 }

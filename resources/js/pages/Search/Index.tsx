@@ -106,7 +106,7 @@ export default function SearchIndex({ query, filters, results }: Props) {
                                     onChange={(e) => setQInput(e.target.value)}
                                     placeholder="Search threads, messages, @handles, commit SHAs..."
                                     aria-label="Search query"
-                                    className="min-w-[14rem] flex-1 rounded-md border border-studio-border-strong bg-studio-bg px-3 py-2 text-sm text-studio-ink placeholder:text-studio-ink-subtle focus:border-studio-accent"
+                                    className="min-w-0 w-full rounded-md border border-studio-border-strong bg-studio-bg px-3 py-2 text-sm text-studio-ink placeholder:text-studio-ink-subtle focus:border-studio-accent sm:min-w-[14rem] sm:flex-1"
                                 />
                                 <button
                                     type="submit"
@@ -116,14 +116,14 @@ export default function SearchIndex({ query, filters, results }: Props) {
                                 </button>
                             </div>
 
-                            <div className="flex flex-wrap items-center gap-2 text-xs">
-                                <div className="flex rounded-md border border-studio-border bg-studio-bg p-0.5">
+                            <div className="grid grid-cols-2 items-center gap-2 text-xs sm:flex sm:flex-wrap">
+                                <div className="col-span-2 flex rounded-md border border-studio-border bg-studio-bg p-0.5 sm:col-span-1">
                                     {(['all', 'threads', 'messages'] as const).map((sc) => (
                                         <button
                                             key={sc}
                                             type="button"
                                             onClick={() => navigateSearch({ scope: sc, offset: 0 })}
-                                            className={`rounded px-2.5 py-1 capitalize transition-colors ${
+                                            className={`flex-1 rounded px-2.5 py-1.5 capitalize transition-colors sm:flex-none sm:py-1 ${
                                                 filters.scope === sc
                                                     ? 'bg-studio-ink font-medium text-[#FAFAF8]'
                                                     : 'text-studio-ink-muted hover:text-studio-ink'
