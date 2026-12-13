@@ -36,7 +36,8 @@ func Github(r *web.Request) *web.Response {
 		return res
 	}
 
-	result, err := githubsync.HandleWebhook(r, eventName, body)
+	deliveryID := r.Header.Get("X-GitHub-Delivery")
+	result, err := githubsync.HandleWebhookDelivery(r, eventName, deliveryID, body)
 	if err != nil {
 		return web.Fail(err)
 	}

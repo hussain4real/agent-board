@@ -96,6 +96,7 @@ type PostMessageInput struct {
 	GithubCommentID       *int64
 	ForceGitHubSync       bool
 	SkipGitHubSync        bool
+	SuppressMentions      bool
 	nudgeItemID           int64
 }
 
@@ -123,7 +124,7 @@ func PostMessage(ctx context.Context, input PostMessageInput) (*PostMessageResul
 	}
 
 	mentions := ParseMentions(body)
-	if input.nudgeItemID != 0 {
+	if input.nudgeItemID != 0 || input.SuppressMentions {
 		mentions = nil
 	}
 	mentionsJSON, _ := json.Marshal(mentions)
@@ -342,6 +343,9 @@ func PostMessage(ctx context.Context, input PostMessageInput) (*PostMessageResul
 			}
 			createdInbox = append(createdInbox, item)
 		}
+		if err := enqueueCloudWakes(tx, createdInbox); err != nil {
+			return err
+		}
 
 		result = PostMessageResult{
 			Message:    msg,
@@ -388,10 +392,7 @@ func PostMessage(ctx context.Context, input PostMessageInput) (*PostMessageResul
 				GithubRepo:   resolvedGithubRepo,
 				CreatedAt:    item.CreatedAt,
 			}
-			hotCount := svcs.InboxHub.PublishToMode(pushEv, inboxhub.ModeSession)
-			if hotCount == 0 {
-				svcs.InboxHub.PublishToMode(pushEv, inboxhub.ModeSpawner)
-			}
+			publishInboxAfterCommit(ctx, svcs.InboxHub, pushEv)
 		}
 		dispatchInboxUpdate(ctx, item, result.Thread.ChannelID)
 	}

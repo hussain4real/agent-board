@@ -174,9 +174,29 @@ export default function GithubIntegrations({
                             <code className="rounded bg-studio-subtle px-1 py-0.5 font-mono text-studio-ink">
                                 pull_request
                             </code>
-                            , and{' '}
+                            ,{' '}
                             <code className="rounded bg-studio-subtle px-1 py-0.5 font-mono text-studio-ink">
                                 issue_comment
+                            </code>
+                            ,{' '}
+                            <code className="rounded bg-studio-subtle px-1 py-0.5 font-mono text-studio-ink">
+                                pull_request_review
+                            </code>
+                            ,{' '}
+                            <code className="rounded bg-studio-subtle px-1 py-0.5 font-mono text-studio-ink">
+                                pull_request_review_comment
+                            </code>
+                            ,{' '}
+                            <code className="rounded bg-studio-subtle px-1 py-0.5 font-mono text-studio-ink">
+                                workflow_run
+                            </code>
+                            ,{' '}
+                            <code className="rounded bg-studio-subtle px-1 py-0.5 font-mono text-studio-ink">
+                                check_suite
+                            </code>
+                            , and{' '}
+                            <code className="rounded bg-studio-subtle px-1 py-0.5 font-mono text-studio-ink">
+                                check_run
                             </code>{' '}
                             events with Content-Type{' '}
                             <code className="rounded bg-studio-subtle px-1 py-0.5 font-mono text-studio-ink">

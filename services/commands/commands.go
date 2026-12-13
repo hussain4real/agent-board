@@ -155,6 +155,7 @@ func Execute(ctx context.Context, input ExecuteInput) (*models.CommandRun, error
 			ThreadID:         thread.ID,
 			SenderIdentityID: bot.ID,
 			Kind:             "command_result",
+			SuppressMentions: cmd.HandlerType == "github_dispatch",
 			Body:             fmt.Sprintf("Command `/%s` failed: %s", cmd.Name, errText),
 			Metadata: map[string]any{
 				"command":        cmd.Name,
@@ -175,6 +176,7 @@ func Execute(ctx context.Context, input ExecuteInput) (*models.CommandRun, error
 		ThreadID:             thread.ID,
 		SenderIdentityID:     bot.ID,
 		Kind:                 "command_result",
+		SuppressMentions:     cmd.HandlerType == "github_dispatch",
 		Body:                 output,
 		Reason:               "command",
 		ExplicitRecipientIDs: explicitTargets,
@@ -493,16 +495,12 @@ func runWebhook(ctx context.Context, cmd *models.Command, thread *models.Thread,
 }
 
 func runGithubDispatch(ctx context.Context, cmd *models.Command, thread *models.Thread, triggeredBy *models.Identity, args string) (string, error) {
-	repo := ""
-	if cmd.GithubRepo != nil && strings.TrimSpace(*cmd.GithubRepo) != "" {
-		repo = strings.TrimSpace(*cmd.GithubRepo)
-	} else if thread.GithubRepo != nil {
-		repo = strings.TrimSpace(*thread.GithubRepo)
+	repo, ref, err := resolveGithubDispatchTarget(ctx, cmd, thread)
+	if err != nil {
+		return "", err
 	}
-	if repo == "" {
-		return "", errors.New("github_repo is required for github_dispatch command")
-	}
-	if cmd.GithubWorkflow == nil || strings.TrimSpace(*cmd.GithubWorkflow) == "" {
+	workflow := trimmedString(cmd.GithubWorkflow)
+	if workflow == "" {
 		return "", errors.New("github_workflow is required for github_dispatch command")
 	}
 	ghClient, err := board.ResolveGitHubClient(ctx, repo)
@@ -515,10 +513,130 @@ func runGithubDispatch(ctx context.Context, cmd *models.Command, thread *models.
 		"triggered_by": triggeredBy.Handle,
 		"args":         args,
 	}
-	if err := ghClient.DispatchWorkflow(ctx, repo, strings.TrimSpace(*cmd.GithubWorkflow), "dev", inputs); err != nil {
+	if err := ghClient.DispatchWorkflow(ctx, repo, workflow, ref, inputs); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("[/%s] Dispatched GitHub Actions workflow `%s` on `%s` (requested by @%s).", cmd.Name, *cmd.GithubWorkflow, repo, triggeredBy.Handle), nil
+	return fmt.Sprintf("[/%s] Dispatched GitHub Actions workflow `%s` on `%s` (branch `%s`, requested by @%s).", cmd.Name, workflow, repo, ref, triggeredBy.Handle), nil
+}
+
+func resolveGithubDispatchTarget(ctx context.Context, cmd *models.Command, thread *models.Thread) (string, string, error) {
+	channel, err := model.Find[models.Channel](ctx, thread.ChannelID)
+	if err != nil {
+		return "", "", err
+	}
+	threadProject, err := dispatchProject(ctx, thread.ProjectID)
+	if err != nil {
+		return "", "", err
+	}
+	channelProject := threadProject
+	if channel.DefaultProjectID == nil || threadProject == nil || threadProject.ID != *channel.DefaultProjectID {
+		channelProject, err = dispatchProject(ctx, channel.DefaultProjectID)
+		if err != nil {
+			return "", "", err
+		}
+	}
+
+	repo := trimmedString(thread.GithubRepo)
+	if repo == "" && threadProject != nil {
+		repo = trimmedString(threadProject.GithubRepo)
+	}
+	if repo == "" && channelProject != nil {
+		repo = trimmedString(channelProject.GithubRepo)
+	}
+	if repo == "" {
+		repo = trimmedString(channel.GithubRepo)
+	}
+	override := trimmedString(cmd.GithubRepo)
+	changedRepo := override != "" && !strings.EqualFold(override, repo)
+	if override != "" {
+		repo = override
+	}
+	if repo == "" {
+		return "", "", errors.New("github_repo is required for github_dispatch command")
+	}
+
+	ref, err := resolveProjectDefaultBranch(ctx, repo, changedRepo, threadProject, channelProject)
+	return repo, ref, err
+}
+
+func dispatchProject(ctx context.Context, id *int64) (*models.Project, error) {
+	if id == nil || *id <= 0 {
+		return nil, nil
+	}
+	p, err := model.Find[models.Project](ctx, *id)
+	if err != nil {
+		return nil, err
+	}
+	if p.IsArchived {
+		return nil, nil
+	}
+	return &p, nil
+}
+
+func resolveProjectDefaultBranch(ctx context.Context, repo string, changedRepo bool, candidates ...*models.Project) (string, error) {
+	for _, p := range candidates {
+		if p == nil || p.IsArchived {
+			continue
+		}
+		if projRepo := trimmedString(p.GithubRepo); projRepo != "" && strings.EqualFold(projRepo, repo) {
+			if branch := trimmedString(p.DefaultBranch); branch != "" {
+				return branch, nil
+			}
+		}
+	}
+
+	proj, err := findActiveProjectByRepo(ctx, repo)
+	if err != nil {
+		return "", err
+	}
+	if proj != nil {
+		if branch := trimmedString(proj.DefaultBranch); branch != "" {
+			return branch, nil
+		}
+		return "main", nil
+	}
+	if changedRepo {
+		return "main", nil
+	}
+
+	for _, p := range candidates {
+		if p == nil || p.IsArchived {
+			continue
+		}
+		if trimmedString(p.GithubRepo) == "" {
+			if branch := trimmedString(p.DefaultBranch); branch != "" {
+				return branch, nil
+			}
+		}
+	}
+
+	return "main", nil
+}
+
+func findActiveProjectByRepo(ctx context.Context, repo string) (*models.Project, error) {
+	proj, err := models.FindProjectByRepo(ctx, repo)
+	if err != nil || proj != nil {
+		return proj, err
+	}
+	p, err := model.Query[models.Project]().
+		WhereRaw("LOWER(github_repo) = ?", strings.ToLower(strings.TrimSpace(repo))).
+		WhereEq("is_archived", false).
+		OrderBy("id").
+		First(ctx)
+	if err != nil {
+		if db.IsNotFound(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &p, nil
+}
+
+func trimmedString(v *string) string {
+	if v == nil {
+		return ""
+	}
+	return strings.TrimSpace(*v)
 }
 
 func ensureBoardBot(ctx context.Context) (models.Identity, error) {

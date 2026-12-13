@@ -130,18 +130,28 @@ func RetryInboxAttempt(ctx context.Context, identityID, itemID int64, worker str
 			return err
 		}
 		item, err = model.Find[models.InboxItem](tx, itemID)
-		return err
+		if err != nil {
+			return err
+		}
+		return enqueueCloudWakes(tx, []models.InboxItem{item})
 	})
 	if err != nil {
 		return models.InboxItem{}, err
 	}
 	if svcs := services.From(ctx); svcs != nil && svcs.InboxHub != nil {
 		if push, err := BuildPushEventForInboxItem(ctx, &item); err == nil {
-			if svcs.InboxHub.PublishToMode(push, inboxhub.ModeSession) == 0 {
-				svcs.InboxHub.PublishToMode(push, inboxhub.ModeSpawner)
-			}
+			publishInboxAfterCommit(ctx, svcs.InboxHub, push)
 		}
 	}
 	notifyInboxUpdated(ctx, item)
 	return item, nil
+}
+
+func publishInboxAfterCommit(ctx context.Context, hub *inboxhub.Hub, push inboxhub.InboxPushEvent) {
+	_ = db.AfterCommit(ctx, func(context.Context) error {
+		if hub.PublishToMode(push, inboxhub.ModeSession) == 0 {
+			hub.PublishToMode(push, inboxhub.ModeSpawner)
+		}
+		return nil
+	})
 }
