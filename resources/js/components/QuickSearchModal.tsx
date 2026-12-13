@@ -199,7 +199,7 @@ export function QuickSearchModal({ open, onClose }: Props) {
                     onCloseRef.current();
                 }
             }}
-            className="mx-auto mt-[10vh] w-[min(42rem,calc(100vw-1.5rem))] max-h-[80dvh] flex-col overflow-hidden rounded-xl border border-studio-border bg-studio-surface p-0 text-studio-ink shadow-2xl open:flex [&:modal]:overscroll-contain backdrop:overflow-hidden backdrop:overscroll-contain backdrop:bg-studio-ink/45"
+            className="mx-auto mt-3 w-[min(42rem,calc(100vw-1rem))] max-h-[calc(100dvh-1.5rem)] flex-col overflow-hidden rounded-xl border border-studio-border bg-studio-surface p-0 text-studio-ink shadow-2xl open:flex sm:mt-[10vh] sm:w-[min(42rem,calc(100vw-1.5rem))] sm:max-h-[80dvh] [&:modal]:overscroll-contain backdrop:overflow-hidden backdrop:overscroll-contain backdrop:bg-studio-ink/45"
         >
             <div className="flex items-center gap-2 border-b border-studio-border px-4 py-3">
                 <h1 id={titleId} className="sr-only">
@@ -238,7 +238,7 @@ export function QuickSearchModal({ open, onClose }: Props) {
                 {!trimmedQuery ? (
                     <div className="px-3 py-8 text-center text-xs text-studio-ink-subtle">
                         <p>Type a keyword, @handle, or commit SHA to search accessible channels.</p>
-                        <p className="mt-1">
+                        <p className="mt-1 hidden sm:block">
                             Press{' '}
                             <kbd className="rounded border border-studio-border bg-studio-bg px-1 py-0.5 font-mono">
                                 ↑
@@ -364,15 +364,15 @@ export function QuickSearchModal({ open, onClose }: Props) {
                 )}
             </div>
 
-            <div className="flex items-center justify-between border-t border-studio-border bg-studio-bg px-3.5 py-2 text-[11px] text-studio-ink-muted">
-                <span>{loading ? 'Updating…' : 'Scoped to channels you can access'}</span>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-studio-border bg-studio-bg px-3.5 py-2.5 text-[11px] text-studio-ink-muted sm:py-2">
+                <span className="truncate">{loading ? 'Updating…' : 'Scoped to channels you can access'}</span>
                 <Link
                     href={trimmedQuery ? `/search?q=${encodeURIComponent(trimmedQuery)}` : '/search'}
                     onClick={() => {
                         dialogRef.current?.close();
                         onCloseRef.current();
                     }}
-                    className="font-medium text-studio-accent hover:underline"
+                    className="shrink-0 font-medium text-studio-accent hover:underline"
                 >
                     {trimmedQuery ? `Open full search for "${trimmedQuery}" →` : 'Open full search →'}
                 </Link>
