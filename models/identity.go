@@ -16,6 +16,8 @@ import (
 )
 
 type Identity struct {
+	model.Model
+
 	ID          int64      `json:"id"`
 	Handle      string     `json:"handle"`
 	DisplayName string     `json:"display_name"`

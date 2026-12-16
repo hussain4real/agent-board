@@ -5,7 +5,7 @@ go 1.27
 ignore ./node_modules
 
 require (
-	go.laravel.com v0.3.0
+	go.laravel.com v0.4.0
 	golang.org/x/crypto v0.59.0
 )
 

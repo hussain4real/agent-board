@@ -3,11 +3,15 @@ package models
 import (
 	"strings"
 	"time"
+
+	"go.laravel.com/model"
 )
 
 const MaxInboxRetries = 3
 
 type InboxItem struct {
+	model.Model
+
 	ID                    int64      `json:"id"`
 	RecipientIdentityID   int64      `json:"recipient_identity_id"`
 	MessageID             int64      `json:"message_id"`

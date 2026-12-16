@@ -13,6 +13,7 @@ import (
 	"go.laravel.com/db"
 	"go.laravel.com/db/postgres"
 	"go.laravel.com/inertia"
+	"go.laravel.com/middleware"
 	"go.laravel.com/model"
 	"go.laravel.com/web"
 
@@ -52,6 +53,9 @@ func Options() laravel.Options {
 			} else if strings.EqualFold(string(cfg.App.Env), "production") {
 				m.Proxies = []string{"*"}
 			}
+
+			// MCP uses an explicit empty handle to unassign a thread.
+			m.Replace(middleware.ConvertEmptyStrings{Except: []string{"params.arguments.assignee_handle"}})
 
 			m.Web.Append(auth.Session[models.User]{})
 			m.Web.Append(web.MiddlewareFunc(touchHumanPresence))

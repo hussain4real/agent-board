@@ -1,8 +1,14 @@
 package models
 
-import "time"
+import (
+	"time"
+
+	"go.laravel.com/model"
+)
 
 type CommandRun struct {
+	model.Model
+
 	ID                    int64      `json:"id"`
 	CommandID             int64      `json:"command_id"`
 	ThreadID              int64      `json:"thread_id"`

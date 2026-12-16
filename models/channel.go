@@ -11,6 +11,8 @@ import (
 )
 
 type Channel struct {
+	model.Model
+
 	ID               int64     `json:"id"`
 	Slug             string    `json:"slug"`
 	Name             string    `json:"name"`
@@ -33,6 +35,8 @@ func (Channel) TableName() string {
 }
 
 type ChannelMember struct {
+	model.Model
+
 	ID        int64     `json:"id"`
 	ChannelID int64     `json:"channel_id"`
 	UserID    int64     `json:"user_id"`
@@ -48,6 +52,8 @@ func (ChannelMember) TableName() string {
 }
 
 type ChannelIdentity struct {
+	model.Model
+
 	ID            int64     `json:"id"`
 	ChannelID     int64     `json:"channel_id"`
 	IdentityID    int64     `json:"identity_id"`

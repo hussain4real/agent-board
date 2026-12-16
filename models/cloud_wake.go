@@ -5,9 +5,13 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"go.laravel.com/model"
 )
 
 type CloudWake struct {
+	model.Model
+
 	ID          int64
 	InboxID     int64
 	RetryCount  int

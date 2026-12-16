@@ -12,6 +12,8 @@ import (
 )
 
 type Project struct {
+	model.Model
+
 	ID              int64     `json:"id"`
 	Slug            string    `json:"slug"`
 	Name            string    `json:"name"`
@@ -31,6 +33,8 @@ func (Project) TableName() string {
 }
 
 type IdentityProject struct {
+	model.Model
+
 	ID                 int64      `json:"id"`
 	IdentityID         int64      `json:"identity_id"`
 	ProjectID          int64      `json:"project_id"`

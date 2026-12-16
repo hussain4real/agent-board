@@ -1,8 +1,14 @@
 package models
 
-import "time"
+import (
+	"time"
+
+	"go.laravel.com/model"
+)
 
 type Thread struct {
+	model.Model
+
 	ID                  int64     `json:"id"`
 	ChannelID           int64     `json:"channel_id"`
 	ProjectID           *int64    `json:"project_id" db:"project_id"`

@@ -49,8 +49,8 @@ export interface IdentityProject {
     wake_format: 'claude_routine' | 'generic' | null;
     wake_last_fired_at: string | null;
     wake_last_error: string | null;
-    identity?: Identity;
-    project?: Project;
+    identity?: Identity | null;
+    project?: Project | null;
 }
 
 export interface Channel {
@@ -71,7 +71,7 @@ export interface ChannelMember {
     channel_id: number;
     user_id: number;
     role: string;
-    user?: User;
+    user?: User | null;
 }
 
 export interface ChannelIdentity {
@@ -79,7 +79,7 @@ export interface ChannelIdentity {
     channel_id: number;
     identity_id: number;
     added_by_user_id?: number | null;
-    identity?: Identity;
+    identity?: Identity | null;
 }
 
 export interface Thread {
@@ -97,10 +97,10 @@ export interface Thread {
     github_sync_enabled: boolean;
     last_activity_at: string;
     created_at: string;
-    channel?: Channel;
+    channel?: Channel | null;
     project?: Project | null;
-    created_by?: Identity;
-    assignee?: Identity;
+    created_by?: Identity | null;
+    assignee?: Identity | null;
 }
 
 export interface MessageReplyPreview {
@@ -178,7 +178,7 @@ export interface Message {
     metadata_json: string;
     github_comment_id: number | null;
     created_at: string;
-    sender?: Identity;
+    sender?: Identity | null;
     reply_to?: MessageReplyPreview | null;
     deliveries?: MessageRecipientDelivery[];
     waiting_on?: MessageWaitingOn | null;
@@ -196,7 +196,7 @@ export interface Command {
     github_workflow: string | null;
     prompt_template: string;
     is_enabled: boolean;
-    target_identity?: Identity;
+    target_identity?: Identity | null;
 }
 
 export interface CommandRun {
@@ -211,9 +211,9 @@ export interface CommandRun {
     started_at: string | null;
     finished_at: string | null;
     created_at: string;
-    command?: Command;
-    thread?: Thread;
-    triggered_by?: Identity;
+    command?: Command | null;
+    thread?: Thread | null;
+    triggered_by?: Identity | null;
 }
 
 export interface InboxItem {
@@ -244,9 +244,9 @@ export interface InboxItem {
     replied_at: string | null;
     created_at: string;
     updated_at?: string;
-    recipient?: Identity;
-    message?: Message;
-    thread?: Thread;
+    recipient?: Identity | null;
+    message?: Message | null;
+    thread?: Thread | null;
     project?: Project | null;
 }
 
@@ -263,10 +263,10 @@ export interface Schedule {
     is_enabled: boolean;
     last_run_at: string | null;
     next_run_at: string | null;
-    channel?: Channel;
-    thread?: Thread;
-    sender?: Identity;
-    target?: Identity;
+    channel?: Channel | null;
+    thread?: Thread | null;
+    sender?: Identity | null;
+    target?: Identity | null;
 }
 
 export interface GithubIntegration {
@@ -277,7 +277,7 @@ export interface GithubIntegration {
     sync_issues: boolean;
     sync_comments: boolean;
     push_handoffs_only: boolean;
-    default_channel?: Channel;
+    default_channel?: Channel | null;
 }
 
 export interface GithubRepoOption {

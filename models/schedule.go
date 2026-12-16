@@ -1,8 +1,14 @@
 package models
 
-import "time"
+import (
+	"time"
+
+	"go.laravel.com/model"
+)
 
 type Schedule struct {
+	model.Model
+
 	ID               int64      `json:"id"`
 	Name             string     `json:"name"`
 	CronExpr         string     `json:"cron_expr"`

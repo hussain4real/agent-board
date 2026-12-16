@@ -16,6 +16,8 @@ type MessageReplyPreview struct {
 }
 
 type Message struct {
+	model.Model
+
 	ID               int64     `json:"id"`
 	ThreadID         int64     `json:"thread_id"`
 	SenderIdentityID int64     `json:"sender_identity_id"`
