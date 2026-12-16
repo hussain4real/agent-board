@@ -3,9 +3,13 @@ package models
 import (
 	"strings"
 	"time"
+
+	"go.laravel.com/model"
 )
 
 type GithubIntegration struct {
+	model.Model
+
 	ID                   int64     `json:"id"`
 	Repo                 string    `json:"repo"`
 	DefaultChannelID     int64     `json:"default_channel_id"`
@@ -26,6 +30,8 @@ func (GithubIntegration) TableName() string {
 }
 
 type GithubWebhookEvent struct {
+	model.Model
+
 	ID         int64     `json:"id"`
 	DedupeKey  string    `json:"dedupe_key" db:"dedupe_key"`
 	DeliveryID *string   `json:"delivery_id" db:"delivery_id"`

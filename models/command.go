@@ -1,8 +1,14 @@
 package models
 
-import "time"
+import (
+	"time"
+
+	"go.laravel.com/model"
+)
 
 type Command struct {
+	model.Model
+
 	ID               int64     `json:"id"`
 	Name             string    `json:"name"`
 	Description      string    `json:"description"`
