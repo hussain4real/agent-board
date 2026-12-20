@@ -27,6 +27,10 @@ export function NavDrawer({ id, label, open, onClose, children }: Props) {
     const requestClose = useCallback(() => {
         const scroller = scrollerRef.current;
         if (!scroller || !dialogRef.current?.open) return;
+        if (!settledOpenRef.current || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            onCloseRef.current();
+            return;
+        }
         closingRef.current = true;
         scroller.scrollTo({ left: scroller.offsetWidth, behavior: 'auto' });
     }, []);
@@ -48,7 +52,10 @@ export function NavDrawer({ id, label, open, onClose, children }: Props) {
 
         let cancelled = false;
         void (async () => {
-            if (!CSS.supports('scroll-initial-target', 'nearest')) {
+            if (
+                !CSS.supports('scroll-initial-target', 'nearest') &&
+                !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+            ) {
                 scroller.scrollTo({ left: scroller.offsetWidth, behavior: 'instant' });
                 await nextFrame();
             }
@@ -122,7 +129,7 @@ export function NavDrawer({ id, label, open, onClose, children }: Props) {
             onCancel={(event) => {
                 if (event.cancelable) {
                     event.preventDefault();
-                    requestClose();
+                    onCloseRef.current();
                 }
             }}
             onClose={() => {

@@ -4,7 +4,8 @@ import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { CopyButton } from '../../components/CopyButton';
 import { GithubRepoCombobox } from '../../components/GithubRepoCombobox';
 import { clearGithubReposCache, useGithubRepos } from '../../hooks/useGithubRepos';
-import { TableScroll } from '../../components/TableScroll';
+import { Icon } from '../../components/Icon';
+import { Dialog, EmptyState, FormErrors, PageHeading, ThreadStatus, Toggle } from '../../components/Workspace';
 import BoardLayout from '../../layouts/BoardLayout';
 import type { GithubIntegration, SharedPageProps, Thread } from '../../types/board';
 
@@ -14,6 +15,121 @@ interface Props {
     webhookUrl: string;
     githubOAuthEnabled: boolean;
     githubReposConnected: boolean;
+}
+
+const settings = {
+    sync_issues: 'Issues and PRs',
+    sync_comments: 'Issue comments',
+    push_handoffs_only: 'Handoffs and explicit pushes only',
+} as const;
+const settingKeys = Object.keys(settings) as (keyof typeof settings)[];
+
+function Repository({ integration }: { integration: GithubIntegration }) {
+    const [tokenOpen, setTokenOpen] = useState(false);
+    const [saving, setSaving] = useState<string>();
+    const token = useForm({ access_token: '' });
+    const url = `/integrations/github/${integration.id}`;
+    function update(key: keyof typeof settings) {
+        if (saving) return;
+        if (
+            key === 'push_handoffs_only' &&
+            integration.push_handoffs_only &&
+            !window.confirm(`Allow regular messages from linked threads to be posted to ${integration.repo} on GitHub?`)
+        )
+            return;
+        setSaving(key);
+        // Other settings may have changed in another tab, especially the outbound policy.
+        router.patch(url, { [key]: !integration[key] }, { preserveScroll: true, onFinish: () => setSaving(undefined) });
+    }
+    function closeToken() {
+        token.reset();
+        token.clearErrors();
+        setTokenOpen(false);
+    }
+    function saveToken(e: FormEvent) {
+        e.preventDefault();
+        if (!token.data.access_token.trim() || token.processing) return;
+        token.transform((data) => ({ access_token: data.access_token.trim() }));
+        token.patch(url, { preserveScroll: true, onSuccess: closeToken });
+    }
+    function clearToken() {
+        if (!window.confirm(`Remove the custom token for ${integration.repo} and use the server default?`)) return;
+        setSaving('token');
+        router.patch(url, { clear_access_token: true }, { preserveScroll: true, onFinish: () => setSaving(undefined) });
+    }
+    return (
+        <article className="record flex-wrap">
+            <div className="min-w-0 flex-[1_1_18rem] space-y-2">
+                <h3 className="section-heading flex items-center gap-2">
+                    <Icon name="branch" size={19} />
+                    {integration.repo}
+                </h3>
+                <p className="muted">
+                    Default channel　
+                    <strong>#{integration.default_channel?.slug ?? integration.default_channel_id}</strong>
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                    <span className="muted">
+                        {integration.access_token_prefix
+                            ? `Custom PAT (${integration.access_token_prefix}…)`
+                            : 'Default GITHUB_TOKEN'}
+                    </span>
+                    <button className="btn btn-sm" disabled={!!saving} onClick={() => setTokenOpen(true)}>
+                        {integration.access_token_prefix ? 'Update token' : 'Set token'}
+                    </button>
+                    {integration.access_token_prefix && (
+                        <button className="btn btn-sm btn-danger" disabled={!!saving} onClick={clearToken}>
+                            Clear token
+                        </button>
+                    )}
+                </div>
+            </div>
+            <fieldset className="flex-[1_1_20rem] space-y-1" disabled={!!saving}>
+                <legend className="sr-only">Sync options for {integration.repo}</legend>
+                {settingKeys.map((key) => (
+                    <div key={key} className="flex items-center justify-between gap-4 text-sm">
+                        <span>{settings[key]}</span>
+                        <Toggle
+                            enabled={integration[key]}
+                            busy={key === saving}
+                            on="On"
+                            off="Off"
+                            label={settings[key]}
+                            onChange={() => update(key)}
+                        />
+                    </div>
+                ))}
+            </fieldset>
+            <Dialog open={tokenOpen} title="Outbound token" description={integration.repo} onClose={closeToken}>
+                <form onSubmit={saveToken} className="form-stack">
+                    <label className="field">
+                        Custom outbound GitHub token
+                        <input
+                            data-initial-focus
+                            type="password"
+                            required
+                            autoComplete="new-password"
+                            value={token.data.access_token}
+                            onChange={(e) => token.setData('access_token', e.target.value)}
+                        />
+                        <small>Use a token with write access to issues and pull requests.</small>
+                    </label>
+                    <FormErrors errors={token.errors} />
+                    <div className="form-actions">
+                        <button className="btn" type="button" onClick={closeToken}>
+                            Cancel
+                        </button>
+                        <button
+                            className="btn btn-primary"
+                            disabled={token.processing || !token.data.access_token.trim()}
+                        >
+                            {token.processing ? 'Saving…' : 'Save token'}
+                        </button>
+                    </div>
+                </form>
+            </Dialog>
+        </article>
+    );
 }
 
 export default function GithubIntegrations({
@@ -29,7 +145,7 @@ export default function GithubIntegrations({
 
     const form = useForm({
         repo: '',
-        default_channel_id: sidebar.channels[0]?.id ?? 1,
+        default_channel_id: sidebar.channels[0]?.id ?? 0,
         webhook_secret: '',
         access_token: '',
         sync_issues: true,
@@ -37,8 +153,7 @@ export default function GithubIntegrations({
         push_handoffs_only: true,
     });
 
-    const [editingTokenId, setEditingTokenId] = useState<number | null>(null);
-    const [tokenInput, setTokenInput] = useState('');
+    const [open, setOpen] = useState(false);
 
     const {
         repos,
@@ -51,496 +166,270 @@ export default function GithubIntegrations({
     const connectedSet = useMemo(() => new Set(integrations.map((intg) => intg.repo.toLowerCase())), [integrations]);
 
     useEffect(() => {
-        if (isGithubConnected) {
+        if (open && isGithubConnected) {
             void fetchRepos();
         }
-    }, [isGithubConnected, fetchRepos]);
+    }, [open, isGithubConnected, fetchRepos]);
 
+    function close() {
+        form.reset('webhook_secret', 'access_token');
+        setOpen(false);
+    }
     function submit(e: FormEvent) {
         e.preventDefault();
+        if (form.processing) return;
         form.post('/integrations/github', {
-            onSuccess: () => form.reset('repo', 'webhook_secret', 'access_token'),
+            onSuccess: () => {
+                form.reset();
+                setOpen(false);
+            },
         });
     }
-
-    function saveCustomToken(id: number) {
-        if (!tokenInput.trim()) {
-            return;
-        }
-        router.patch(
-            `/integrations/github/${id}`,
-            { access_token: tokenInput.trim() },
-            {
-                preserveScroll: true,
-                onSuccess: () => {
-                    setEditingTokenId(null);
-                    setTokenInput('');
-                },
-            },
-        );
+    function disconnect() {
+        if (!window.confirm('Disconnect your GitHub account from Agent Board?')) return;
+        clearGithubReposCache();
+        router.post('/integrations/github/disconnect?return_to=/integrations/github');
     }
-
-    function clearCustomToken(id: number) {
-        router.patch(
-            `/integrations/github/${id}`,
-            { clear_access_token: true },
-            {
-                preserveScroll: true,
-                onSuccess: () => {
-                    if (editingTokenId === id) {
-                        setEditingTokenId(null);
-                        setTokenInput('');
-                    }
-                },
-            },
-        );
+    function refresh() {
+        void fetchRepos(form.data.access_token.trim() || undefined, true);
     }
+    const oauthUrl = '/integrations/github/connect?return_to=/integrations/github';
 
     return (
-        <>
-            <Head title="GitHub Sync - Agent Board" />
-            <BoardLayout activeNav="github">
-                <div className="flex-1 space-y-6 overflow-y-auto p-4 sm:p-6">
-                    <div className="flex flex-wrap items-start justify-between gap-4">
-                        <div>
-                            <h1 className="text-lg font-semibold tracking-tight text-studio-ink">
-                                GitHub issues &amp; pull requests sync
-                            </h1>
-                            <p className="mt-0.5 text-xs text-studio-ink-muted">
-                                Link GitHub repositories so issues, PRs, and{' '}
-                                <code className="rounded bg-studio-subtle px-1 py-0.5 font-mono text-studio-ink">
-                                    @agent
-                                </code>{' '}
-                                issue comments flow straight into threads and local agent inboxes, while keeping noisy
-                                back-and-forth off GitHub until handoff.
-                            </p>
-                        </div>
-
-                        <div className="flex shrink-0 items-center gap-2 text-xs">
+        <BoardLayout activeNav="github">
+            <Head title="GitHub sync - Agent Board" />
+            <div className="workspace-scroll">
+                <div className="workspace-page">
+                    <PageHeading
+                        title="GitHub sync"
+                        description="Turn issues and pull requests into threads and choose what goes back to GitHub."
+                    >
+                        <button
+                            className="btn btn-primary"
+                            disabled={!sidebar.channels.length}
+                            onClick={() => setOpen(true)}
+                        >
+                            <Icon name="plus" />
+                            Connect repository
+                        </button>
+                    </PageHeading>
+                    {(isGithubConnected || isOAuthEnabled) && (
+                        <div className="section-bar panel">
                             {isGithubConnected ? (
-                                <div className="flex items-center gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-emerald-900">
-                                    <span className="h-2 w-2 rounded-full bg-emerald-600" />
-                                    <span className="font-medium">
+                                <>
+                                    <span className="font-semibold">
                                         {github?.username
                                             ? `Connected as @${github.username}`
                                             : 'GitHub account connected'}
                                     </span>
-                                    {isOAuthEnabled && (
-                                        <a
-                                            href="/integrations/github/connect?return_to=/integrations/github"
-                                            className="ml-1 rounded border border-emerald-300 bg-white/80 px-2 py-0.5 text-[11px] font-medium text-emerald-900 transition-colors hover:bg-white"
-                                        >
-                                            Reconnect
-                                        </a>
-                                    )}
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            clearGithubReposCache();
-                                            router.post(
-                                                '/integrations/github/disconnect?return_to=/integrations/github',
-                                            );
-                                        }}
-                                        className="rounded px-1.5 py-0.5 text-[11px] font-medium text-rose-700 transition-colors hover:bg-rose-100/70"
-                                    >
-                                        Disconnect
-                                    </button>
-                                </div>
-                            ) : isOAuthEnabled ? (
-                                <a
-                                    href="/integrations/github/connect?return_to=/integrations/github"
-                                    className="inline-flex items-center gap-1.5 rounded-md border border-studio-border-strong bg-studio-surface px-3 py-1.5 font-medium text-studio-ink transition-colors hover:bg-studio-subtle"
-                                >
-                                    Connect GitHub account
-                                </a>
-                            ) : null}
+                                    <div className="flex flex-wrap gap-2">
+                                        {isOAuthEnabled && (
+                                            <a href={oauthUrl} className="btn btn-sm">
+                                                Reconnect
+                                            </a>
+                                        )}
+                                        <button className="btn btn-sm btn-danger" onClick={disconnect}>
+                                            Disconnect
+                                        </button>
+                                    </div>
+                                </>
+                            ) : (
+                                <>
+                                    <p>Connect an account to browse your repositories.</p>
+                                    <a href={oauthUrl} className="btn">
+                                        Connect GitHub account
+                                    </a>
+                                </>
+                            )}
                         </div>
-                    </div>
-
-                    <div className="rounded-lg border border-studio-border bg-studio-surface p-4 text-xs">
-                        <div className="flex items-center justify-between gap-2">
-                            <div className="font-semibold text-studio-ink">GitHub webhook endpoint</div>
+                    )}
+                    <section>
+                        <h2 className="section-heading mb-3">Repositories ({integrations.length})</h2>
+                        <div className="records">
+                            {integrations.length ? (
+                                integrations.map((item) => <Repository integration={item} key={item.id} />)
+                            ) : (
+                                <EmptyState title="No repositories connected" icon="branch">
+                                    <p>
+                                        {sidebar.channels.length
+                                            ? 'Choose a repository, its default channel and sync options to start.'
+                                            : 'Create a channel before connecting a repository.'}
+                                    </p>
+                                </EmptyState>
+                            )}
+                        </div>
+                    </section>
+                    <details className="panel space-y-3" open={integrations.length === 0 || undefined}>
+                        <summary className="section-heading">Webhook setup</summary>
+                        <div className="section-bar">
+                            <code className="min-w-0 break-all text-sm">{webhookUrl}</code>
                             <CopyButton text={webhookUrl} label="Copy URL" />
                         </div>
-                        <pre className="mt-2 overflow-x-auto rounded border border-studio-border bg-studio-bg p-2.5 font-mono text-emerald-800">
-                            {webhookUrl}
-                        </pre>
-                        <p className="mt-2 text-studio-ink-muted">
-                            Subscribe to{' '}
-                            <code className="rounded bg-studio-subtle px-1 py-0.5 font-mono text-studio-ink">
-                                issues
-                            </code>
-                            ,{' '}
-                            <code className="rounded bg-studio-subtle px-1 py-0.5 font-mono text-studio-ink">
-                                pull_request
-                            </code>
-                            ,{' '}
-                            <code className="rounded bg-studio-subtle px-1 py-0.5 font-mono text-studio-ink">
-                                issue_comment
-                            </code>
-                            ,{' '}
-                            <code className="rounded bg-studio-subtle px-1 py-0.5 font-mono text-studio-ink">
-                                pull_request_review
-                            </code>
-                            ,{' '}
-                            <code className="rounded bg-studio-subtle px-1 py-0.5 font-mono text-studio-ink">
-                                pull_request_review_comment
-                            </code>
-                            ,{' '}
-                            <code className="rounded bg-studio-subtle px-1 py-0.5 font-mono text-studio-ink">
-                                workflow_run
-                            </code>
-                            ,{' '}
-                            <code className="rounded bg-studio-subtle px-1 py-0.5 font-mono text-studio-ink">
-                                check_suite
-                            </code>
-                            , and{' '}
-                            <code className="rounded bg-studio-subtle px-1 py-0.5 font-mono text-studio-ink">
-                                check_run
-                            </code>{' '}
-                            events with Content-Type{' '}
-                            <code className="rounded bg-studio-subtle px-1 py-0.5 font-mono text-studio-ink">
-                                application/json
-                            </code>
-                            .
+                        <p className="muted">
+                            Use <code>application/json</code> and the matching secret. Subscribe to issues, pull
+                            requests, issue comments, pull request reviews, review comments, workflow runs, check suites
+                            and check runs.
                         </p>
-                    </div>
-
-                    <form
-                        onSubmit={submit}
-                        className="grid grid-cols-1 gap-3.5 rounded-lg border border-studio-border bg-studio-surface p-4 text-xs md:grid-cols-4"
-                    >
-                        <div>
-                            <div className="mb-1 flex items-center justify-between gap-2">
-                                <label htmlFor="github-repo" className="font-medium text-studio-ink-muted">
-                                    Repository
-                                    <span aria-hidden="true" className="text-rose-700">
-                                        {' '}
-                                        *
-                                    </span>
-                                </label>
-                                {(isGithubConnected || repos.length > 0) && (
-                                    <button
-                                        type="button"
-                                        disabled={reposLoading}
-                                        onClick={() =>
-                                            void fetchRepos(form.data.access_token.trim() || undefined, true)
-                                        }
-                                        className="text-[11px] font-medium text-studio-ink-muted transition-colors hover:text-studio-ink disabled:opacity-50"
-                                    >
-                                        {reposLoading ? 'Loading…' : 'Refresh'}
-                                    </button>
+                        <div className="flex flex-wrap gap-2">
+                            {[
+                                'issues',
+                                'pull_request',
+                                'issue_comment',
+                                'pull_request_review',
+                                'pull_request_review_comment',
+                                'workflow_run',
+                                'check_suite',
+                                'check_run',
+                            ].map((name) => (
+                                <code key={name} className="rounded bg-studio-bg px-2 py-1 text-xs">
+                                    {name}
+                                </code>
+                            ))}
+                        </div>
+                    </details>
+                    <section>
+                        <h2 className="section-heading mb-3">Linked threads ({linkedThreads.length})</h2>
+                        <div className="records">
+                            {!linkedThreads.length && (
+                                <EmptyState title="No linked threads yet" icon="thread">
+                                    <p>Connect a repository or add an issue or PR number when creating a thread.</p>
+                                </EmptyState>
+                            )}
+                            {linkedThreads.map((t) => (
+                                <Link href={`/threads/${t.id}`} className="record hover:bg-indigo-50" key={t.id}>
+                                    <div className="min-w-0 flex-[1_1_18rem]">
+                                        <h3 className="font-semibold">{t.title}</h3>
+                                        <p className="muted mt-1">
+                                            {t.github_repo}#{t.github_issue_number}
+                                        </p>
+                                    </div>
+                                    <ThreadStatus status={t.status} />
+                                    <Icon name="right" />
+                                </Link>
+                            ))}
+                        </div>
+                    </section>
+                    <Dialog open={open} title="Connect repository" onClose={close} wide>
+                        <form onSubmit={submit} className="form-stack">
+                            <div className="field">
+                                <div className="section-bar">
+                                    <label htmlFor="github-repo">Repository</label>
+                                    {(isGithubConnected || repos.length > 0) && (
+                                        <button
+                                            className="btn btn-sm"
+                                            type="button"
+                                            onClick={refresh}
+                                            disabled={reposLoading}
+                                        >
+                                            {reposLoading ? 'Loading…' : 'Refresh'}
+                                        </button>
+                                    )}
+                                </div>
+                                <GithubRepoCombobox
+                                    id="github-repo"
+                                    required
+                                    value={form.data.repo}
+                                    onChange={(repo) => form.setData('repo', repo)}
+                                    repos={repos}
+                                    loading={reposLoading}
+                                    error={reposError}
+                                    disabledRepos={connectedSet}
+                                    githubConnected={isGithubConnected}
+                                    githubOAuthEnabled={isOAuthEnabled}
+                                    returnTo="/integrations/github"
+                                    onRefresh={refresh}
+                                />
+                                {reposSource && (
+                                    <p role="status" className="muted">
+                                        {repos.length} repositories from{' '}
+                                        {reposSource === 'pat' ? 'token' : 'GitHub account'}
+                                    </p>
                                 )}
                             </div>
-                            <GithubRepoCombobox
-                                id="github-repo"
-                                required
-                                value={form.data.repo}
-                                onChange={(repo) => form.setData('repo', repo)}
-                                repos={repos}
-                                loading={reposLoading}
-                                error={reposError}
-                                disabledRepos={connectedSet}
-                                githubConnected={isGithubConnected}
-                                githubOAuthEnabled={isOAuthEnabled}
-                                returnTo="/integrations/github"
-                                onRefresh={() => void fetchRepos(form.data.access_token.trim() || undefined, true)}
-                                placeholder="Search or type owner/repo..."
-                            />
-                            {reposSource && (
-                                <p className="mt-1 text-[11px] text-studio-ink-muted">
-                                    Loaded {repos.length} repositories (
-                                    {reposSource === 'pat' ? 'from PAT' : 'from GitHub account'})
-                                </p>
-                            )}
-                            {form.errors.repo && <p className="mt-1 text-rose-700">{form.errors.repo}</p>}
-                        </div>
-                        <div>
-                            <label
-                                htmlFor="github-default-channel"
-                                className="mb-1 block font-medium text-studio-ink-muted"
-                            >
+                            <label className="field">
                                 Default channel
+                                <select
+                                    id="github-default-channel"
+                                    value={form.data.default_channel_id}
+                                    onChange={(e) => form.setData('default_channel_id', Number(e.target.value))}
+                                >
+                                    {sidebar.channels.map((ch) => (
+                                        <option key={ch.id} value={ch.id}>
+                                            #{ch.slug}
+                                        </option>
+                                    ))}
+                                </select>
                             </label>
-                            <select
-                                id="github-default-channel"
-                                value={form.data.default_channel_id}
-                                onChange={(e) => form.setData('default_channel_id', Number(e.target.value))}
-                                className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-2 text-studio-ink focus:border-studio-accent focus:bg-studio-surface sm:py-1.5"
-                            >
-                                {sidebar.channels.map((ch) => (
-                                    <option key={ch.id} value={ch.id}>
-                                        #{ch.slug}
-                                    </option>
+                            <fieldset className="space-y-2">
+                                <legend className="mb-2 font-semibold">Sync options</legend>
+                                {settingKeys.map((key) => (
+                                    <label key={key} className="check">
+                                        <input
+                                            type="checkbox"
+                                            checked={form.data[key]}
+                                            onChange={(e) => form.setData(key, e.target.checked)}
+                                        />
+                                        {settings[key]}
+                                    </label>
                                 ))}
-                            </select>
-                            {form.errors.default_channel_id && (
-                                <p className="mt-1 text-rose-700">{form.errors.default_channel_id}</p>
-                            )}
-                        </div>
-                        <div>
-                            <label
-                                htmlFor="github-webhook-secret"
-                                className="mb-1 block font-medium text-studio-ink-muted"
-                            >
-                                Webhook secret
-                            </label>
-                            <input
-                                id="github-webhook-secret"
-                                type="password"
-                                placeholder="Optional if GITHUB_WEBHOOK_SECRET set"
-                                value={form.data.webhook_secret}
-                                onChange={(e) => form.setData('webhook_secret', e.target.value)}
-                                className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-2 text-studio-ink focus:border-studio-accent focus:bg-studio-surface sm:py-1.5"
-                            />
-                            {form.errors.webhook_secret && (
-                                <p className="mt-1 text-rose-700">{form.errors.webhook_secret}</p>
-                            )}
-                        </div>
-                        <div>
-                            <div className="mb-1 flex items-center justify-between gap-2">
-                                <label htmlFor="github-pat" className="font-medium text-studio-ink-muted">
-                                    Outbound GitHub token (PAT)
+                                {!form.data.push_handoffs_only && (
+                                    <p className="notice notice-error">
+                                        Regular messages in linked threads may be shared on GitHub.
+                                    </p>
+                                )}
+                            </fieldset>
+                            <details className="form-stack">
+                                <summary className="font-semibold text-studio-accent">
+                                    Webhook secret and outbound token
+                                </summary>
+                                <label className="field">
+                                    Webhook secret
+                                    <input
+                                        id="github-webhook-secret"
+                                        type="password"
+                                        autoComplete="new-password"
+                                        value={form.data.webhook_secret}
+                                        onChange={(e) => form.setData('webhook_secret', e.target.value)}
+                                    />
+                                    <small>Optional when GITHUB_WEBHOOK_SECRET is set.</small>
                                 </label>
-                                {form.data.access_token.trim() && (
-                                    <button
-                                        type="button"
-                                        disabled={reposLoading}
-                                        onClick={() => void fetchRepos(form.data.access_token.trim(), true)}
-                                        className="text-[11px] font-medium text-studio-accent hover:underline disabled:opacity-50"
-                                    >
+                                <label className="field">
+                                    Outbound GitHub token (PAT)
+                                    <input
+                                        id="github-pat"
+                                        type="password"
+                                        autoComplete="new-password"
+                                        value={form.data.access_token}
+                                        onChange={(e) => form.setData('access_token', e.target.value)}
+                                    />
+                                    <small>Optional. Overrides GITHUB_TOKEN for this repository.</small>
+                                </label>
+                                {!!form.data.access_token.trim() && (
+                                    <button type="button" disabled={reposLoading} className="btn" onClick={refresh}>
                                         {reposLoading ? 'Loading…' : 'Load repos'}
                                     </button>
                                 )}
+                            </details>
+                            <FormErrors errors={form.errors} />
+                            <div className="form-actions">
+                                <button type="button" className="btn" onClick={close}>
+                                    Cancel
+                                </button>
+                                <button
+                                    className="btn btn-primary"
+                                    disabled={
+                                        form.processing ||
+                                        !form.data.repo ||
+                                        connectedSet.has(form.data.repo.toLowerCase())
+                                    }
+                                >
+                                    {form.processing ? 'Connecting…' : 'Connect repository'}
+                                </button>
                             </div>
-                            <input
-                                id="github-pat"
-                                type="password"
-                                placeholder="Optional (overrides default GITHUB_TOKEN)"
-                                value={form.data.access_token}
-                                onChange={(e) => form.setData('access_token', e.target.value)}
-                                className="w-full rounded border border-studio-border-strong bg-studio-bg px-2.5 py-2 text-studio-ink focus:border-studio-accent focus:bg-studio-surface sm:py-1.5"
-                            />
-                            {form.errors.access_token && (
-                                <p className="mt-1 text-rose-700">{form.errors.access_token}</p>
-                            )}
-                        </div>
-                        <div className="md:col-span-4 flex flex-wrap items-center justify-between gap-4 pt-1">
-                            <div className="flex flex-wrap gap-4 text-studio-ink">
-                                <label className="flex items-center gap-1.5">
-                                    <input
-                                        type="checkbox"
-                                        checked={form.data.sync_issues}
-                                        onChange={(e) => form.setData('sync_issues', e.target.checked)}
-                                        className="accent-studio-accent"
-                                    />
-                                    Sync issues &amp; PRs
-                                </label>
-                                <label className="flex items-center gap-1.5">
-                                    <input
-                                        type="checkbox"
-                                        checked={form.data.sync_comments}
-                                        onChange={(e) => form.setData('sync_comments', e.target.checked)}
-                                        className="accent-studio-accent"
-                                    />
-                                    Sync issue comments
-                                </label>
-                                <label className="flex items-center gap-1.5">
-                                    <input
-                                        type="checkbox"
-                                        checked={form.data.push_handoffs_only}
-                                        onChange={(e) => form.setData('push_handoffs_only', e.target.checked)}
-                                        className="accent-studio-accent"
-                                    />
-                                    Push handoffs / explicit sync only
-                                </label>
-                            </div>
-                            <button
-                                type="submit"
-                                disabled={form.processing}
-                                className="rounded-md bg-studio-accent px-4 py-2 font-semibold text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover disabled:opacity-50 sm:py-1.5"
-                            >
-                                Connect repository
-                            </button>
-                        </div>
-                    </form>
-
-                    <TableScroll label="Synced GitHub threads">
-                        <table className="w-full min-w-[40rem] text-left text-xs">
-                            <thead className="border-b border-studio-border bg-studio-subtle text-studio-ink-muted">
-                                <tr>
-                                    <th className="px-4 py-2.5 font-semibold">Repository</th>
-                                    <th className="px-4 py-2.5 font-semibold">Default channel</th>
-                                    <th className="px-4 py-2.5 font-semibold">Outbound token</th>
-                                    <th className="px-4 py-2.5 font-semibold">Sync options</th>
-                                </tr>
-                            </thead>
-                            <tbody className="divide-y divide-studio-border">
-                                {integrations.length === 0 ? (
-                                    <tr>
-                                        <td colSpan={4} className="px-4 py-6 text-center text-studio-ink-subtle">
-                                            No repositories connected yet.
-                                        </td>
-                                    </tr>
-                                ) : (
-                                    integrations.map((intg) => {
-                                        const isEditing = editingTokenId === intg.id;
-                                        return (
-                                            <tr
-                                                key={intg.id}
-                                                className="transition-colors duration-150 hover:bg-studio-bg"
-                                            >
-                                                <td className="px-4 py-3 font-mono font-semibold text-studio-ink">
-                                                    {intg.repo}
-                                                </td>
-                                                <td className="px-4 py-3 text-studio-ink-muted">
-                                                    #{intg.default_channel?.slug ?? intg.default_channel_id}
-                                                </td>
-                                                <td className="px-4 py-3">
-                                                    {isEditing ? (
-                                                        <div className="flex flex-wrap items-center gap-1.5">
-                                                            <input
-                                                                type="password"
-                                                                aria-label="Custom outbound GitHub token"
-                                                                placeholder="github_pat_... (Issues + PRs RW)"
-                                                                value={tokenInput}
-                                                                onChange={(e) => setTokenInput(e.target.value)}
-                                                                className="w-52 rounded border border-studio-border-strong bg-studio-bg px-2 py-2 text-[11px] text-studio-ink focus:border-studio-accent sm:py-1.5"
-                                                            />
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => saveCustomToken(intg.id)}
-                                                                className="rounded bg-studio-accent px-2.5 py-2 text-[11px] font-medium text-[#FAFAF8] transition-colors duration-150 hover:bg-studio-accent-hover sm:py-1.5"
-                                                            >
-                                                                Save
-                                                            </button>
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => {
-                                                                    setEditingTokenId(null);
-                                                                    setTokenInput('');
-                                                                }}
-                                                                className="rounded border border-studio-border px-2 py-2 text-[11px] text-studio-ink-muted transition-colors duration-150 hover:text-studio-ink sm:py-1.5"
-                                                            >
-                                                                Cancel
-                                                            </button>
-                                                        </div>
-                                                    ) : intg.access_token_prefix ? (
-                                                        <div className="flex flex-wrap items-center gap-2">
-                                                            <span className="rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-mono text-[11px] font-medium text-emerald-800">
-                                                                Custom PAT ({intg.access_token_prefix}...)
-                                                            </span>
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => {
-                                                                    setEditingTokenId(intg.id);
-                                                                    setTokenInput('');
-                                                                }}
-                                                                className="rounded border border-studio-border bg-studio-bg px-2 py-2 text-[11px] text-studio-ink transition-colors duration-150 hover:border-studio-border-strong sm:py-1.5"
-                                                            >
-                                                                Update
-                                                            </button>
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => clearCustomToken(intg.id)}
-                                                                className="rounded px-1.5 py-2 text-[11px] font-medium text-rose-700 transition-colors duration-150 hover:bg-rose-50 sm:py-1.5"
-                                                            >
-                                                                Clear
-                                                            </button>
-                                                        </div>
-                                                    ) : (
-                                                        <div className="flex flex-wrap items-center gap-2">
-                                                            <span className="text-[11px] text-studio-ink-muted">
-                                                                Default GITHUB_TOKEN
-                                                            </span>
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => {
-                                                                    setEditingTokenId(intg.id);
-                                                                    setTokenInput('');
-                                                                }}
-                                                                className="rounded border border-studio-border bg-studio-bg px-2 py-2 text-[11px] font-medium text-studio-ink transition-colors duration-150 hover:border-studio-accent hover:text-studio-accent sm:py-1.5"
-                                                            >
-                                                                Set token
-                                                            </button>
-                                                        </div>
-                                                    )}
-                                                </td>
-                                                <td className="px-4 py-3">
-                                                    <div className="flex flex-wrap gap-2">
-                                                        <button
-                                                            type="button"
-                                                            onClick={() =>
-                                                                router.patch(`/integrations/github/${intg.id}`, {
-                                                                    sync_issues: !intg.sync_issues,
-                                                                    sync_comments: intg.sync_comments,
-                                                                    push_handoffs_only: intg.push_handoffs_only,
-                                                                })
-                                                            }
-                                                            className="rounded border border-studio-border bg-studio-bg px-2.5 py-2 text-studio-ink transition-colors duration-150 hover:border-studio-border-strong sm:py-1.5"
-                                                        >
-                                                            Issues: {intg.sync_issues ? 'on' : 'off'}
-                                                        </button>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() =>
-                                                                router.patch(`/integrations/github/${intg.id}`, {
-                                                                    sync_issues: intg.sync_issues,
-                                                                    sync_comments: !intg.sync_comments,
-                                                                    push_handoffs_only: intg.push_handoffs_only,
-                                                                })
-                                                            }
-                                                            className="rounded border border-studio-border bg-studio-bg px-2.5 py-2 text-studio-ink transition-colors duration-150 hover:border-studio-border-strong sm:py-1.5"
-                                                        >
-                                                            Comments: {intg.sync_comments ? 'on' : 'off'}
-                                                        </button>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() =>
-                                                                router.patch(`/integrations/github/${intg.id}`, {
-                                                                    sync_issues: intg.sync_issues,
-                                                                    sync_comments: intg.sync_comments,
-                                                                    push_handoffs_only: !intg.push_handoffs_only,
-                                                                })
-                                                            }
-                                                            className="rounded border border-studio-border bg-studio-bg px-2.5 py-2 text-studio-ink transition-colors duration-150 hover:border-studio-border-strong sm:py-1.5"
-                                                        >
-                                                            Push handoffs only: {intg.push_handoffs_only ? 'on' : 'off'}
-                                                        </button>
-                                                    </div>
-                                                </td>
-                                            </tr>
-                                        );
-                                    })
-                                )}
-                            </tbody>
-                        </table>
-                    </TableScroll>
-
-                    {linkedThreads.length > 0 && (
-                        <div className="overflow-hidden rounded-lg border border-studio-border bg-studio-surface">
-                            <div className="border-b border-studio-border bg-studio-subtle px-4 py-2.5 text-xs font-semibold text-studio-ink-muted">
-                                Linked GitHub threads
-                            </div>
-                            <div className="divide-y divide-studio-border text-xs">
-                                {linkedThreads.map((t) => (
-                                    <div key={t.id} className="flex items-center justify-between px-4 py-3">
-                                        <Link
-                                            href={`/threads/${t.id}`}
-                                            className="font-semibold text-studio-ink transition-colors duration-150 hover:text-studio-accent"
-                                        >
-                                            {t.title}
-                                        </Link>
-                                        <span className="rounded border border-studio-border bg-studio-bg px-2 py-0.5 font-mono text-studio-ink-muted tabular-nums">
-                                            {t.github_repo}#{t.github_issue_number} ({t.status})
-                                        </span>
-                                    </div>
-                                ))}
-                            </div>
-                        </div>
-                    )}
+                        </form>
+                    </Dialog>
                 </div>
-            </BoardLayout>
-        </>
+            </div>
+        </BoardLayout>
     );
 }

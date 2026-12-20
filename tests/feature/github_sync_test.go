@@ -187,6 +187,33 @@ func TestConnectGithubCommandCreatesIntegration(t *testing.T) {
 	}
 }
 
+func TestGithubCommentSwitchPreservesOtherRepositorySettings(t *testing.T) {
+	client := tests.New(t)
+	user := client.Create(factories.User)
+	channel := client.Create(factories.Channel)
+	integration := models.GithubIntegration{
+		Repo:             "example/console",
+		DefaultChannelID: channel.ID,
+		SyncIssues:       true,
+		SyncComments:     true,
+		PushHandoffsOnly: true,
+	}
+	if err := model.Create(client.Context(), &integration); err != nil {
+		t.Fatal(err)
+	}
+
+	client.ActingAs(&user).
+		PatchJSON(fmt.Sprintf("/integrations/github/%d", integration.ID), map[string]any{"sync_comments": false}).
+		AssertRedirect("/integrations/github")
+
+	client.AssertDatabaseHas("github_integrations", db.Values{
+		"id":                 integration.ID,
+		"sync_comments":      false,
+		"sync_issues":        true,
+		"push_handoffs_only": true,
+	})
+}
+
 func TestGithubRepoDropdownAuthConnectAndListing(t *testing.T) {
 	ghMock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/user/repos" {

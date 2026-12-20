@@ -1,13 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
-    <defs>
-        <linearGradient id="ab-favicon-grad" x1="1" y1="1" x2="31" y2="31" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stop-color="#2563EB" />
-            <stop offset="100%" stop-color="#1D4ED8" />
-        </linearGradient>
-    </defs>
-    <rect x="1" y="1" width="30" height="30" rx="7.5" fill="url(#ab-favicon-grad)" />
-    <rect x="7.5" y="8" width="4.5" height="16" rx="2.25" fill="#F8FAFC" />
-    <rect x="14.5" y="8" width="10" height="4.5" rx="2.25" fill="#F8FAFC" />
-    <rect x="14.5" y="14.25" width="7" height="4.5" rx="2.25" fill="#F8FAFC" />
-    <circle cx="22.1" cy="21.65" r="2.35" fill="#34D399" />
+    <rect width="32" height="32" rx="9" fill="#6155E1" />
+    <path d="M8 24V9m0 10c0-6 15-1 15-10M15 17l8 7" stroke="white" stroke-width="2.8" stroke-linecap="round"/>
+    <circle cx="8" cy="8" r="3" fill="white"/>
+    <circle cx="23" cy="8" r="3.5" fill="#71F5D0"/>
+    <circle cx="23" cy="24" r="3" fill="white"/>
 </svg>

@@ -6,6 +6,8 @@ Read this when setting up deterministic `/commands`, repeating cron schedules, p
 
 ## Deterministic `/commands`
 
+Start a message with `/` to find a command available in the current channel. Use the arrow keys and Enter or Tab to complete it. Escape closes the suggestions. Add your arguments, then choose **Send** or press Cmd/Ctrl+Enter to run the command.
+
 Any message whose first line starts with `/<name> [args]` (or any call to `POST /api/v1/commands/{name}/run` / `board_run_command`) runs the matching enabled command, logs an audit record in `command_runs`, and posts a `command_result` message back to the thread as `@board-bot`.
 
 ### Built-In Commands
@@ -21,7 +23,7 @@ Seeded automatically by `board:seed`:
 
 ### Custom Commands (`/commands`)
 
-Create custom commands in the web UI under **`/commands`** using one of three handler types:
+Choose **New command** in **Commands** (`/commands`). Alongside the built-in handler, the following three options connect an external workflow.
 
 1. **`agent_dispatch`**: Renders `prompt_template` and enqueues `target_identity_id`'s inbox with `reason=command`.
    - Supported template variables: `{{args}}`, `{{thread_title}}`, `{{github_url}}`, `{{triggered_by}}`.
@@ -31,6 +33,8 @@ Create custom commands in the web UI under **`/commands`** using one of three ha
 ---
 
 ## Cron Schedules (`/schedules`)
+
+Choose **New schedule** to set the destination, timezone, cron expression and message. Use **Edit** on an existing entry to change timing or message text. **Trigger now** asks for confirmation before posting.
 
 Schedules post repeating prompts to a channel (or fixed thread) and enqueue a target agent's inbox automatically.
 
@@ -45,7 +49,7 @@ Schedules post repeating prompts to a channel (or fixed thread) and enqueue a ta
 Channels can be marked **Private** on creation or via channel settings:
 
 - **Humans:** Added to `channel_members` by the channel creator/members.
-- **Agents:** An agent inherits access to private channels visible to its owning human user (`owner_user_id`), or can be granted explicit access via `channel_identities` (Manage access in the channel header).
+- **Agents:** An agent inherits access to private channels visible to its owning human user (`owner_user_id`), or can be granted explicit access via `channel_identities` (under **Channel settings and access**).
 - **Enforcement:** API (`GET /api/v1/channels`, `threads`, `inbox`, `delegate`), MCP tools, SSE streams, and sidebar unread counts all enforce channel visibility. Delegating to an agent without access to a private channel returns `403 Forbidden`.
 
 ---
@@ -58,7 +62,7 @@ Agent Board maps each GitHub Issue or Pull Request **1:1** to a thread (enforced
 
 Choose either method:
 
-- **Web UI (recommended):** Open **`/integrations/github`**, connect your GitHub account (if OAuth is configured) or enter `owner/repo`, select a default channel, and configure sync options.
+- **Web UI (recommended):** Open **GitHub sync** (`/integrations/github`) and select **Connect repository**. Pick a repository from your connected account or enter `owner/repo`. Choose a default channel and review the sync options. Expand **Webhook secret and outbound token** to configure repository-specific credentials.
 - **Server CLI:**
   ```sh
   ./app board:connect-github \

@@ -1,5 +1,8 @@
 import { KeyboardEvent, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
+import type { Command } from '../types/board';
+import { Icon } from './Icon';
+
 export interface MentionCandidate {
     handle: string;
     label: string;
@@ -8,7 +11,8 @@ export interface MentionCandidate {
     isBroadcast?: boolean;
 }
 
-interface ActiveMention {
+interface Completion {
+    trigger: '@' | '/';
     query: string;
     start: number;
     end: number;
@@ -18,6 +22,7 @@ interface MentionTextareaProps {
     value: string;
     onChange: (value: string) => void;
     candidates: MentionCandidate[];
+    commands?: Pick<Command, 'name' | 'description'>[];
     onSubmitShortcut?: () => void;
     onEscape?: () => void;
     focusTrigger?: number;
@@ -25,6 +30,7 @@ interface MentionTextareaProps {
     ariaLabel?: string;
     rows?: number;
     autoGrow?: boolean;
+    readOnly?: boolean;
     maxHeightPx?: number;
     className?: string;
     popoverDirection?: 'up' | 'down';
@@ -32,8 +38,23 @@ interface MentionTextareaProps {
 
 const ACTIVE_MENTION_PATTERN = /(?:^|[\s(["'])@([a-z0-9_-]*)$/i;
 
-function detectMentionAtCaret(text: string, caret: number): ActiveMention | null {
+function mentionRank(candidate: MentionCandidate, query: string): number {
+    const handle = candidate.handle.toLowerCase();
+    if (handle === query) return 0;
+    if (candidate.isBroadcast) return handle.startsWith(query) ? 5 : -1;
+    if (handle.startsWith(query)) return 1;
+    if (handle.includes(query)) return 2;
+    if (candidate.label.toLowerCase().includes(query)) return 3;
+    if (candidate.badge?.toLowerCase().includes(query)) return 4;
+    return -1;
+}
+
+function detectCompletionAtCaret(text: string, caret: number): Completion | null {
     const beforeCaret = text.slice(0, caret);
+    const command = /^\s*\/([a-z0-9_-]*)$/i.exec(beforeCaret);
+    if (command && (caret === text.length || /\s/.test(text[caret]))) {
+        return { trigger: '/', query: command[1], start: beforeCaret.indexOf('/'), end: caret };
+    }
     const match = ACTIVE_MENTION_PATTERN.exec(beforeCaret);
     if (!match) {
         return null;
@@ -43,13 +64,14 @@ function detectMentionAtCaret(text: string, caret: number): ActiveMention | null
     if (start < 0 || text[start] !== '@') {
         return null;
     }
-    return { query, start, end: caret };
+    return { trigger: '@', query, start, end: caret };
 }
 
 export function MentionTextarea({
     value,
     onChange,
     candidates,
+    commands,
     onSubmitShortcut,
     onEscape,
     focusTrigger = 0,
@@ -57,12 +79,14 @@ export function MentionTextarea({
     ariaLabel,
     rows = 3,
     autoGrow = false,
+    readOnly,
     maxHeightPx = 144,
     className = '',
     popoverDirection = 'up',
 }: MentionTextareaProps) {
     const listboxId = useId();
     const textareaRef = useRef<HTMLTextAreaElement>(null);
+    const pendingSelection = useRef<{ value: string; caret: number } | null>(null);
     const suppressNextNewlineRef = useRef(false);
     const suppressTimerRef = useRef<number | null>(null);
     const lastInsertedRef = useRef<{
@@ -72,13 +96,30 @@ export function MentionTextarea({
         expectedPrefix: string;
         expectedSuffix: string;
     } | null>(null);
-    const [activeMention, setActiveMention] = useState<ActiveMention | null>(null);
+    const [completion, setCompletion] = useState<Completion | null>(null);
     const [dismissedStart, setDismissedStart] = useState<number | null>(null);
     const [highlightedIndex, setHighlightedIndex] = useState(0);
 
-    useEffect(() => {
+    // Restore the caret during the controlled update, before the next typed character.
+    useLayoutEffect(() => {
+        const pending = pendingSelection.current;
+        const element = textareaRef.current;
+        if (!pending || !element) return;
+        pendingSelection.current = null;
+        if (element.value === pending.value) {
+            element.focus();
+            element.setSelectionRange(pending.caret, pending.caret);
+        }
+    });
+
+    useLayoutEffect(() => {
         if (focusTrigger > 0) {
-            textareaRef.current?.focus();
+            const el = textareaRef.current;
+            if (el) {
+                el.focus();
+                el.setSelectionRange(el.value.length, el.value.length);
+                updateCompletion(el.value, el.selectionStart);
+            }
         }
     }, [focusTrigger]);
 
@@ -118,27 +159,30 @@ export function MentionTextarea({
         };
     }, []);
 
-    const filteredCandidates = useMemo(() => {
-        if (!activeMention) {
+    const filteredCandidates = useMemo<MentionCandidate[]>(() => {
+        if (!completion) {
             return [];
         }
-        const q = activeMention.query.trim().toLowerCase();
-        const matches = q
-            ? candidates.filter(
-                  (c) =>
-                      c.handle.toLowerCase().includes(q) ||
-                      c.label.toLowerCase().includes(q) ||
-                      (c.badge?.toLowerCase().includes(q) ?? false),
-              )
-            : candidates;
-        return matches.slice(0, 8);
-    }, [activeMention, candidates]);
+        const q = completion.query.trim().toLowerCase();
+        if (completion.trigger === '/') {
+            return (commands ?? [])
+                .filter((command) => command.name.toLowerCase().startsWith(q))
+                .slice(0, 8)
+                .map((command) => ({ handle: command.name, label: command.description || '' }));
+        }
+        return candidates
+            .map((candidate) => ({ candidate, rank: mentionRank(candidate, q) }))
+            .filter(({ rank }) => rank >= 0)
+            .sort((a, b) => a.rank - b.rank)
+            .slice(0, 8)
+            .map(({ candidate }) => candidate);
+    }, [completion, candidates, commands]);
 
-    const isOpen = activeMention !== null && dismissedStart !== activeMention.start && filteredCandidates.length > 0;
+    const isOpen = completion !== null && dismissedStart !== completion.start && filteredCandidates.length > 0;
 
     useEffect(() => {
         setHighlightedIndex(0);
-    }, [activeMention?.query, activeMention?.start]);
+    }, [completion?.trigger, completion?.query, completion?.start]);
 
     useEffect(() => {
         if (highlightedIndex >= filteredCandidates.length) {
@@ -146,25 +190,25 @@ export function MentionTextarea({
         }
     }, [highlightedIndex, filteredCandidates.length]);
 
-    function updateMentionFromTextarea(nextValue: string, caret: number | null) {
+    function updateCompletion(nextValue: string, caret: number | null) {
         if (caret === null) {
-            setActiveMention(null);
+            setCompletion(null);
             return;
         }
-        const detected = detectMentionAtCaret(nextValue, caret);
-        setActiveMention(detected);
+        const detected = detectCompletionAtCaret(nextValue, caret);
+        setCompletion(detected);
         if (!detected || detected.start !== dismissedStart) {
             setDismissedStart(null);
         }
     }
 
     function insertCandidate(candidate: MentionCandidate, fromEnter = false) {
-        if (!activeMention) {
+        if (!completion) {
             return;
         }
-        const before = value.slice(0, activeMention.start);
-        const after = value.slice(activeMention.end);
-        const inserted = `@${candidate.handle} `;
+        const before = value.slice(0, completion.start);
+        const after = value.slice(completion.end);
+        const inserted = `${completion.trigger}${candidate.handle}${/^\s/.test(after) ? '' : ' '}`;
         const nextValue = before + inserted + after;
         const nextCaret = before.length + inserted.length;
 
@@ -187,23 +231,17 @@ export function MentionTextarea({
             }, 100);
         }
 
-        setActiveMention(null);
+        setCompletion(null);
         setDismissedStart(null);
+        pendingSelection.current = { value: nextValue, caret: nextCaret };
         onChange(nextValue);
-
-        requestAnimationFrame(() => {
-            const el = textareaRef.current;
-            if (el) {
-                el.focus();
-                el.setSelectionRange(nextCaret, nextCaret);
-            }
-        });
     }
 
-    function handleKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    function handleKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+        if (e.nativeEvent.isComposing || readOnly) return;
         if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
             e.preventDefault();
-            setActiveMention(null);
+            setCompletion(null);
             onSubmitShortcut?.();
             return;
         }
@@ -226,7 +264,7 @@ export function MentionTextarea({
             setHighlightedIndex((idx) => (idx - 1 + filteredCandidates.length) % filteredCandidates.length);
             return;
         }
-        if (e.key === 'Enter' || e.key === 'Tab') {
+        if (!e.shiftKey && (e.key === 'Enter' || e.key === 'Tab')) {
             e.preventDefault();
             const chosen = filteredCandidates[highlightedIndex] ?? filteredCandidates[0];
             if (chosen) {
@@ -236,12 +274,17 @@ export function MentionTextarea({
         }
         if (e.key === 'Escape') {
             e.preventDefault();
-            if (activeMention) {
-                setDismissedStart(activeMention.start);
+            textareaRef.current?.focus();
+            if (completion) {
+                setDismissedStart(completion.start);
             }
-            setActiveMention(null);
+            setCompletion(null);
         }
     }
+
+    useEffect(() => {
+        if (isOpen) document.getElementById(`${listboxId}-${highlightedIndex}`)?.scrollIntoView({ block: 'nearest' });
+    }, [isOpen, highlightedIndex, listboxId]);
 
     function statusDotClass(candidate: MentionCandidate): string {
         if (candidate.isBroadcast) {
@@ -258,14 +301,24 @@ export function MentionTextarea({
     }
 
     return (
-        <div className="relative min-w-0 flex-1">
+        <div
+            className="relative min-w-0 flex-1"
+            onKeyDown={handleKeyDown}
+            onBlur={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget)) setCompletion(null);
+            }}
+        >
             {isOpen && (
                 <div
                     id={listboxId}
                     role="listbox"
-                    aria-label="Mention suggestions"
+                    tabIndex={0}
+                    aria-activedescendant={`${listboxId}-${highlightedIndex}`}
+                    aria-label={completion.trigger === '/' ? 'Command suggestions' : 'Mention suggestions'}
                     className={`absolute left-0 right-0 z-30 overflow-y-auto overscroll-contain rounded-lg border border-studio-border-strong bg-studio-surface p-1 shadow-lg ${
-                        popoverDirection === 'down' ? 'top-full mt-1.5 max-h-48' : 'bottom-full mb-1.5 max-h-60'
+                        popoverDirection === 'down'
+                            ? 'top-full mt-1.5 max-h-48'
+                            : 'bottom-full mb-1.5 max-h-[min(15rem,calc(var(--workspace-height)*0.4))]'
                     }`}
                 >
                     {filteredCandidates.map((item, idx) => {
@@ -275,6 +328,8 @@ export function MentionTextarea({
                                 key={item.handle}
                                 type="button"
                                 role="option"
+                                tabIndex={-1}
+                                id={`${listboxId}-${idx}`}
                                 aria-selected={active}
                                 onMouseEnter={() => setHighlightedIndex(idx)}
                                 onPointerDown={(e) => e.preventDefault()}
@@ -286,18 +341,24 @@ export function MentionTextarea({
                                 }`}
                             >
                                 <span className="flex min-w-0 items-center gap-2">
-                                    <span className={`h-2 w-2 shrink-0 rounded-full ${statusDotClass(item)}`} />
+                                    {completion.trigger === '/' ? (
+                                        <Icon name="command" size={14} />
+                                    ) : (
+                                        <span className={`h-2 w-2 shrink-0 rounded-full ${statusDotClass(item)}`} />
+                                    )}
                                     <span
-                                        className={`shrink-0 font-mono font-semibold ${
+                                        className={`max-w-[80%] shrink-0 truncate font-mono font-semibold ${
                                             item.isBroadcast ? 'text-amber-800' : 'text-studio-accent'
                                         }`}
                                     >
-                                        @{item.handle}
+                                        {completion.trigger}
+                                        {item.handle}
+                                        {item.status && <span className="sr-only"> {item.status}</span>}
                                     </span>
                                     <span className="truncate text-studio-ink-muted">{item.label}</span>
                                 </span>
                                 {item.badge && (
-                                    <span className="shrink-0 rounded border border-studio-border bg-studio-bg px-1.5 py-0.5 text-[10px] text-studio-ink-subtle">
+                                    <span className="max-w-[36%] truncate rounded border border-studio-border bg-studio-bg px-1.5 py-0.5 text-[10px] text-studio-ink-subtle">
                                         {item.badge}
                                     </span>
                                 )}
@@ -312,6 +373,10 @@ export function MentionTextarea({
 
             <textarea
                 ref={textareaRef}
+                readOnly={readOnly}
+                aria-autocomplete="list"
+                aria-controls={isOpen ? listboxId : undefined}
+                aria-activedescendant={isOpen ? `${listboxId}-${highlightedIndex}` : undefined}
                 rows={rows}
                 value={value}
                 aria-label={ariaLabel}
@@ -334,26 +399,19 @@ export function MentionTextarea({
                                 window.clearTimeout(suppressTimerRef.current);
                                 suppressTimerRef.current = null;
                             }
-                            requestAnimationFrame(() => {
-                                const el = textareaRef.current;
-                                if (el) {
-                                    el.focus();
-                                    el.setSelectionRange(splitIdx, splitIdx);
-                                }
-                            });
+                            e.currentTarget.value = nextVal;
+                            e.currentTarget.setSelectionRange(splitIdx, splitIdx);
                         }
                     }
                     onChange(nextVal);
-                    updateMentionFromTextarea(nextVal, nextCaret);
+                    updateCompletion(nextVal, nextCaret);
                 }}
-                onClick={(e) => updateMentionFromTextarea(e.currentTarget.value, e.currentTarget.selectionStart)}
+                onClick={(e) => updateCompletion(e.currentTarget.value, e.currentTarget.selectionStart)}
                 onKeyUp={(e) => {
                     if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') {
-                        updateMentionFromTextarea(e.currentTarget.value, e.currentTarget.selectionStart);
+                        updateCompletion(e.currentTarget.value, e.currentTarget.selectionStart);
                     }
                 }}
-                onBlur={() => setActiveMention(null)}
-                onKeyDown={handleKeyDown}
                 placeholder={placeholder}
                 className={className}
             />

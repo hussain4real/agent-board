@@ -1,0 +1,543 @@
+@container workspace (height < 22rem) and (48rem <= width < 64rem) {
+    .workspace > header:has(~ main .thread-browser) {
+        display: none;
+    }
+    .short-board-menu {
+        display: block;
+    }
+}
+@container workspace (height < 31rem) {
+    .thread-browser > header p,
+    .thread-meta > a {
+        display: none;
+    }
+}
+@layer components {
+    .thread-browser {
+        width: clamp(18.5rem, 23vw, 22.5rem);
+        flex: none;
+        flex-direction: column;
+        border-right: 1px solid var(--color-studio-border);
+        background: var(--color-studio-bg);
+    }
+    .thread-browser > header {
+        padding: 1.1rem 1rem 1rem;
+        border-bottom: 1px solid var(--color-studio-border);
+    }
+    .short-board-menu {
+        display: none;
+    }
+    .thread-browser h1 {
+        font-size: 1.18rem;
+        font-weight: 700;
+        letter-spacing: -0.025em;
+    }
+    .thread-list {
+        flex: 1;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        padding: 0.6rem;
+        scrollbar-width: thin;
+    }
+    .thread-list:focus-visible,
+    .messages:focus-visible {
+        outline-offset: -2px;
+    }
+    .thread-row {
+        display: block;
+        padding: 0.85rem 0.9rem;
+        border-radius: 0.65rem;
+        border: 1px solid transparent;
+        transition: background-color 0.12s;
+    }
+    .thread-row:hover {
+        background: #e9ebf5;
+    }
+    .thread-row + .thread-row {
+        margin-top: 0.15rem;
+    }
+    .thread-row h2 {
+        line-height: 1.4;
+        font-size: 0.93rem;
+        font-weight: 600;
+        letter-spacing: -0.012em;
+        margin: 0.4rem 0;
+    }
+    .thread-row time {
+        color: var(--color-studio-ink-subtle);
+        font-size: 0.75rem;
+    }
+    .thread-row-meta,
+    .thread-meta {
+        display: flex;
+        align-items: center;
+        gap: 0.7rem;
+        color: var(--color-studio-ink-subtle);
+        font-size: 0.8rem;
+        line-height: 1.55;
+    }
+    .thread-row[aria-current='page'] {
+        background: white;
+        border-color: #c1baf9;
+        box-shadow:
+            inset 3px 0 #6356dc,
+            0 2px 5px #23205208;
+    }
+    .reader {
+        container: reader / size;
+        flex: 1;
+        min-width: 0;
+        min-height: 0;
+        flex-direction: column;
+        background: white;
+        --gutter: clamp(1rem, 2vw, 2.25rem);
+    }
+    .reader-header {
+        min-height: 0;
+        overflow-y: auto;
+    }
+    .thread-heading {
+        padding: 1rem var(--gutter);
+        display: flex;
+        align-items: center;
+        gap: 0.7rem;
+        flex: none;
+        border-bottom: 1px solid var(--color-studio-border);
+    }
+    .thread-heading :is(h1, h2) {
+        font-size: 1.19rem;
+        line-height: 1.35;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+    .thread-meta {
+        margin-top: 0.25rem;
+        gap: 0.85rem;
+    }
+    .thread-settings {
+        background: var(--color-studio-bg);
+    }
+    .waiting-list {
+        flex: none;
+        background: #fffbef;
+        color: #804211;
+        font-size: 0.815rem;
+        max-height: calc(var(--workspace-height) * 0.35);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+    }
+    .waiting-list summary {
+        display: flex;
+        align-items: center;
+        gap: 0.55rem;
+        padding: 0.55rem var(--gutter);
+        min-height: 2.3rem;
+    }
+    .waiting-list[open] summary > svg:last-child {
+        transform: rotate(180deg);
+    }
+    .waiting-list ul {
+        padding: 0 var(--gutter) 0.5rem;
+    }
+    .waiting-list li {
+        padding: 0.25rem 0;
+        border-top: 1px solid #f1e5cc;
+    }
+    .context-notice {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem;
+        padding: 0.25rem var(--gutter);
+        background: var(--color-studio-subtle);
+        font-size: 0.8rem;
+    }
+    .messages {
+        position: relative;
+        height: 100%;
+        overflow: auto;
+        overscroll-behavior: contain;
+        padding: 0.6rem var(--gutter) 0.85rem;
+        scrollbar-width: thin;
+    }
+    .message-divider {
+        display: flex;
+        align-items: center;
+        gap: 0.85rem;
+        margin: 0.8rem auto 0.45rem;
+        font-size: 0.75rem;
+        max-width: 58rem;
+        font-weight: 500;
+        color: var(--color-studio-ink-subtle);
+    }
+    .message-divider::before,
+    .message-divider::after {
+        content: '';
+        flex: 1;
+        height: 1px;
+        background: var(--color-studio-border);
+    }
+    .thread-message {
+        display: flex;
+        align-items: flex-start;
+        gap: 0.9rem;
+        padding: 0.9rem 0;
+        max-width: 58rem;
+        margin-inline: auto;
+        position: relative;
+    }
+    .thread-message[data-highlight='true'] {
+        border-radius: 0.5rem;
+        background: #f4f3ff;
+        box-shadow: 0 0 0 0.5rem #f4f3ff;
+    }
+    .thread-message:focus-visible {
+        outline-offset: 0.25rem;
+    }
+    .message-kind {
+        font-size: 0.715rem;
+        line-height: 1.6;
+        font-weight: 550;
+        border-radius: 0.35rem;
+        padding: 0.05rem 0.4rem;
+    }
+    .message-reply {
+        color: var(--color-studio-ink-subtle);
+    }
+    .reply-preview {
+        display: flex;
+        align-items: center;
+        width: 100%;
+        gap: 0.45rem;
+        font-size: 0.82rem;
+        text-align: left;
+        min-height: 2rem;
+        margin: 0.25rem 0 0.55rem;
+        color: var(--color-studio-ink-muted);
+        background: var(--color-studio-bg);
+        border-left: 3px solid #938bea;
+        padding: 0.4rem 0.6rem;
+        border-radius: 0.35rem;
+    }
+    .reply-preview strong {
+        flex: none;
+        max-width: 40%;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    .reply-preview:hover {
+        color: var(--color-studio-accent);
+    }
+    .delivery {
+        font-size: 0.78rem;
+        color: var(--color-studio-ink-muted);
+        margin-top: 0.45rem;
+    }
+    .delivery-toggle {
+        display: flex;
+        align-items: center;
+        gap: 0.45rem;
+        padding: 0.3rem 0.5rem;
+        border-radius: 0.5rem;
+        background: var(--color-studio-bg);
+    }
+    .delivery-toggle:hover {
+        background: var(--color-studio-subtle);
+    }
+    .delivery li {
+        background: var(--color-studio-bg);
+        margin-top: 0.25rem;
+        border-radius: 0.55rem;
+        padding: 0.7rem 0.85rem;
+    }
+    .jump-latest {
+        position: absolute;
+        bottom: 0.7rem;
+        left: 50%;
+        transform: translateX(-50%);
+        box-shadow: 0 2px 10px #1716321f;
+        color: var(--color-studio-accent);
+        border-radius: 1.5rem;
+        white-space: nowrap;
+    }
+    .composer {
+        position: relative;
+        flex: none;
+        padding: 0.45rem var(--gutter) max(1.2rem, env(safe-area-inset-bottom));
+        width: 100%;
+        max-width: calc(58rem + 2 * var(--gutter));
+        margin-inline: auto;
+    }
+    .composer-box {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        align-items: center;
+        position: relative;
+        border: 1px solid #aeb4c9;
+        border-radius: 1rem;
+        gap: 0.35rem 0.225rem;
+        padding: 0.55rem;
+        box-shadow: 0 3px 14px #1e23400c;
+    }
+    .composer-box:focus-within {
+        border-color: var(--color-studio-accent);
+        box-shadow: 0 0 0 3px #5145cd1c;
+    }
+    .composer-draft {
+        min-width: 0;
+        grid-column: 1/-1;
+        display: flex;
+        align-items: center;
+        font-size: 0.96rem;
+        padding: 0.3rem 0.5rem;
+    }
+    .composer-draft textarea {
+        max-height: min(9.75rem, calc(var(--workspace-height) * 0.3));
+        min-height: 2.3rem;
+    }
+    .composer-toggle {
+        grid-column: 1;
+        grid-row: 2;
+        background: var(--color-studio-bg);
+    }
+    .composer-options {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 0.125rem;
+    }
+    .composer-options .check {
+        margin-left: 0.45rem;
+    }
+    .composer-send {
+        grid-column: 3;
+        grid-row: 2;
+        border-radius: 0.7rem;
+    }
+    .composer-tools {
+        position: absolute;
+        bottom: calc(100% + 0.5rem);
+        left: 0;
+        right: 0;
+        z-index: 5;
+        background: white;
+        border: 1px solid var(--color-studio-border);
+        border-radius: 0.9rem;
+        box-shadow: 0 3px 24px #1e23401a;
+        max-height: min(25rem, calc(var(--workspace-height) * 0.48));
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        padding: 1rem;
+        font-size: 0.86rem;
+    }
+    .compact-options {
+        display: none;
+        align-items: center;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 0.5rem;
+        margin-bottom: 0.5rem;
+    }
+    @media (width >= 48rem) {
+        .thread-row[aria-current='true'] {
+            background: white;
+            border-color: #c1baf9;
+            box-shadow: inset 3px 0 #6356dc;
+        }
+    }
+    @media (width < 64rem) and (width >= 48rem) {
+        .thread-browser {
+            width: 18.75rem;
+        }
+    }
+    @media (width < 64rem), (pointer: coarse) {
+        .thread-browser > header {
+            padding-inline: 0.875rem;
+        }
+        .thread-browser select.control {
+            padding-left: 1.75rem;
+            padding-right: 1.3rem;
+        }
+        .thread-browser > header .btn {
+            padding-inline: 0.55rem;
+        }
+        .thread-browser > header .btn svg {
+            display: none;
+        }
+        .thread-browser > header p {
+            line-height: 1.3;
+        }
+    }
+    @media (width < 48rem) {
+        .thread-browser {
+            width: 100%;
+            border: none;
+        }
+        .thread-browser > header {
+            padding: 0.75rem 1rem;
+        }
+        .thread-list {
+            padding: 0.6rem 0.8rem;
+        }
+        .thread-row {
+            padding: 0.95rem 0.85rem;
+        }
+        .thread-row + .thread-row {
+            border-top-color: var(--color-studio-border);
+            border-radius: 0;
+        }
+        .thread-row h2 {
+            font-size: 1rem;
+        }
+        .reader {
+            --gutter: 0.9rem;
+        }
+        .thread-heading {
+            padding: max(0.5rem, env(safe-area-inset-top)) 0.4rem 0.5rem;
+            gap: 0;
+        }
+        .thread-heading :is(h1, h2) {
+            font-size: 1rem;
+        }
+        .thread-settings {
+            padding: 0;
+            width: 44px;
+            background: transparent;
+        }
+        .thread-meta {
+            font-size: 0.78rem;
+            gap: 0.55rem;
+        }
+        .waiting-list summary {
+            min-height: 44px;
+        }
+        .thread-message {
+            gap: 0.6rem;
+        }
+        .thread-message > .avatar {
+            width: 1.9rem;
+            height: 1.9rem;
+            font-size: 0.75rem;
+        }
+        .thread-message > div > header {
+            padding-right: 2.9rem;
+            margin-bottom: 0.45rem;
+            min-height: 1.85rem;
+        }
+        .message-reply {
+            position: absolute;
+            right: 0;
+            top: 0.45rem;
+            width: 44px;
+            min-height: 44px;
+            padding: 0;
+        }
+    }
+    @container reader (width < 36rem) or (height < 31rem) {
+        .thread-meta {
+            gap: 0.5rem;
+        }
+        .composer {
+            padding: 0.5rem 0.7rem max(0.65rem, env(safe-area-inset-bottom));
+        }
+        .composer-box {
+            padding: 0.28rem;
+        }
+        .composer-draft {
+            grid-column: 2;
+            grid-row: 1;
+            padding: 0.25rem 0.5rem;
+        }
+        .composer-draft textarea {
+            min-height: 1.5rem;
+        }
+        .composer-options {
+            display: none;
+        }
+        .composer-toggle,
+        .composer-send {
+            grid-row: 1;
+            min-height: 44px;
+            min-width: 44px;
+            padding: 0.3rem;
+        }
+        .composer-send .send-label {
+            display: none;
+        }
+        .compact-options {
+            display: flex;
+        }
+    }
+    @container workspace (height < 31rem) {
+        .thread-heading {
+            padding-block: 0.25rem;
+        }
+        .thread-browser > header {
+            padding-block: 0.45rem;
+        }
+        .composer {
+            padding-block: 0.25rem;
+        }
+        .composer .notice {
+            max-height: 3rem;
+            overflow-y: auto;
+        }
+        .composer-draft textarea {
+            min-height: 1.5rem;
+            max-height: calc(var(--workspace-height) * 0.22);
+        }
+        .composer-box {
+            padding: 0.2rem;
+        }
+        .waiting-list {
+            max-height: calc(var(--workspace-height) * 0.27);
+        }
+        .messages {
+            padding-block: 0.3rem;
+        }
+    }
+}
+@layer components {
+    .inbox {
+        container-type: inline-size;
+    }
+    .queue-item,
+    .queue-head {
+        padding: 1.15rem 1.25rem;
+    }
+    .queue-grid {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0.8rem;
+        font-size: 0.9rem;
+    }
+    .queue-grid > * {
+        min-width: 0;
+    }
+    .queue-head {
+        display: none;
+        color: var(--color-studio-ink-muted);
+        font-size: 0.8rem;
+        font-weight: 600;
+        padding-block: 0.8rem;
+        background: #fafbfe;
+        border-radius: 0.85rem 0.85rem 0 0;
+    }
+    @container (width >= 52rem) {
+        .queue-grid {
+            grid-template-columns: minmax(0, 1fr) minmax(0, 2.2fr) minmax(0, 1.3fr) minmax(0, 1.25fr);
+            gap: 1rem;
+        }
+        .queue-head {
+            display: grid;
+        }
+        .queue-actions {
+            justify-content: flex-end;
+            align-content: flex-start;
+        }
+    }
+}
