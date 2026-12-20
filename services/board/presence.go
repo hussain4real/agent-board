@@ -54,6 +54,14 @@ func EffectiveIdentityStatus(ctx context.Context, id *models.Identity, now time.
 func ApplyIdentityPresence(ctx context.Context, ids []models.Identity, now time.Time) {
 	for i := range ids {
 		ids[i].Status = EffectiveIdentityStatus(ctx, &ids[i], now)
+		switch seen := ids[i].BridgeLastSeenAt; {
+		case seen == nil:
+			ids[i].BridgeFreshness = "unknown"
+		case now.Sub(*seen) > PresenceOnlineWindow:
+			ids[i].BridgeFreshness = "stale"
+		default:
+			ids[i].BridgeFreshness = "fresh"
+		}
 	}
 }
 

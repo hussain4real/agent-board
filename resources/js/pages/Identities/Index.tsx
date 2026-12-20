@@ -1,4 +1,4 @@
-import { Head, Link, useForm, usePage } from '@inertiajs/react';
+import { Head, Link, useForm, usePage, usePoll } from '@inertiajs/react';
 import { FormEvent, useState } from 'react';
 
 import { Icon } from '../../components/Icon';
@@ -192,6 +192,7 @@ function QuickConnect({
 }
 
 export default function IdentitiesIndex({ allIdentities, projectBindings = [], appUrl }: Props) {
+    usePoll(30000, { only: ['allIdentities', 'projectBindings'] });
     const page = usePage<SharedPageProps>();
     const { auth } = page.props;
     const issued = readIssuedToken(page.flash);
@@ -283,6 +284,19 @@ export default function IdentitiesIndex({ allIdentities, projectBindings = [], a
                                                                 </span>
                                                             )}
                                                         </div>
+                                                        {id.kind === 'agent' && (
+                                                            <div
+                                                                className="muted mt-1"
+                                                                title="Server receipt of a spawner heartbeat. A stale report can mean sleep or lost connectivity. Only the local supervisor observes process exit."
+                                                            >
+                                                                Bridge heartbeat · {id.bridge_freshness ?? 'unknown'}
+                                                                <div className="text-xs">
+                                                                    {id.bridge_last_seen_at
+                                                                        ? `Server last saw ${new Date(id.bridge_last_seen_at).toLocaleString()}`
+                                                                        : 'No server report'}
+                                                                </div>
+                                                            </div>
+                                                        )}
                                                     </div>
                                                 </div>
                                                 {manage ? (

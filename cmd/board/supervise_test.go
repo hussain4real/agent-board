@@ -1,0 +1,166 @@
+//go:build unix
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestSupervisorChildLock(t *testing.T) {
+	if path := os.Getenv("TEST_BOARD_LOCK"); path != "" {
+		lock, err := lockSpawner(path, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lock.Close()
+		if other, err := lockSpawner(path, false); err == nil {
+			other.Close()
+			t.Fatal("duplicate admitted")
+		}
+		return
+	}
+	path := filepath.Join(t.TempDir(), "worker.lock")
+	lock, err := lockSpawner(path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestSupervisorChildLock$")
+	cmd.Env = append(os.Environ(), "TEST_BOARD_LOCK="+path)
+	cmd.ExtraFiles = []*os.File{lock}
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, output)
+	}
+	if other, err := lockSpawner(path, false); err == nil {
+		other.Close()
+		t.Fatal("lost lock during backoff")
+	}
+	lock.Close()
+	replacement, err := lockSpawner(path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement.Close()
+}
+
+func TestSupervisorCrashRestartAndCleanExit(t *testing.T) {
+	var delays []time.Duration
+	var logs bytes.Buffer
+	attempts := 0
+	err := supervise(t.Context(), "codex", func() *exec.Cmd {
+		attempts++
+		if attempts == 9 {
+			return exec.Command("/usr/bin/true")
+		}
+		return exec.Command("/bin/sh", "-c", "kill -KILL $$")
+	}, &logs, func(_ context.Context, d time.Duration) bool {
+		delays = append(delays, d/time.Second)
+		return len(delays) < 9
+	})
+	if err != nil || attempts != 9 || !slices.Equal(delays, []time.Duration{1, 2, 4, 8, 16, 32, 60, 60}) || !strings.Contains(logs.String(), "@codex local bridge exited") {
+		t.Fatalf("%v %v %s", err, delays, logs.String())
+	}
+}
+
+func TestSupervisorShutdown(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
+	defer cancel()
+	starts := 0
+	err := supervise(ctx, "agy", func() *exec.Cmd {
+		starts++
+		return exec.Command("/bin/sleep", "3")
+	}, io.Discard, sleepWithContext)
+	if err != nil || starts != 1 || ctx.Err() == nil {
+		t.Fatalf("starts=%d err=%v", starts, err)
+	}
+}
+
+func TestSpawnerIdentityAndProjectHeartbeat(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/me" {
+			id := 1
+			if r.Header.Get("Authorization") == "Bearer second" {
+				id = 2
+			}
+			fmt.Fprintf(w, `{"identity":{"id":%d,"handle":"agent-%d"}}`, id, id)
+			return
+		}
+		var data struct {
+			Spawner  bool     `json:"bridge_spawner"`
+			Projects []string `json:"projects"`
+		}
+		if r.URL.Path != "/api/v1/heartbeat" || json.NewDecoder(r.Body).Decode(&data) != nil || !data.Spawner || !slices.Equal(data.Projects, []string{"alpha", "beta"}) {
+			t.Errorf("unexpected report %+v", data)
+		}
+	}))
+	defer server.Close()
+	for _, token := range []string{"first", "second", "rotated-first"} {
+		cfg := Config{URL: server.URL, Token: token}
+		_, path, err := bridgeIdentity(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lock, err := lockSpawner(path, false)
+		if token == "rotated-first" {
+			if err == nil {
+				lock.Close()
+				t.Fatal("same identity acquired twice")
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lock.Close()
+		sendBridgeHeartbeat(t.Context(), cfg, server.Client(), []string{"alpha", "beta"}, "online", true)
+	}
+}
+
+func TestSupervisorRejectsUnsafeStartup(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	path := filepath.Join(t.TempDir(), "projects.json")
+	if err := os.WriteFile(path, []byte(`{"projects":{"demo":{"dir":".","target":"stdout"}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/me":
+			io.WriteString(w, `{"identity":{"id":1,"handle":"codex"}}`)
+		case "/api/v1/inbox":
+			io.WriteString(w, `{}`)
+		default:
+			t.Errorf("unexpected request %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	t.Setenv("AGENT_BOARD_URL", server.URL)
+	t.Setenv("AGENT_BOARD_TOKEN", "fixture")
+	for _, extra := range [][]string{{"--mode=session"}, {"--replay-unread"}, {"--after-id=0"}, nil} {
+		err := cmdBridge("supervise", append([]string{"--projects", path}, extra...))
+		if err == nil {
+			t.Fatalf("accepted unsafe startup %v", extra)
+		}
+		if extra == nil && !strings.Contains(err.Error(), "initial unread cursor") {
+			t.Fatal(err)
+		}
+	}
+	var output bytes.Buffer
+	err := dispatchBridgeEvent(t.Context(), Config{URL: server.URL}, bridgeOptions{ClaimBeforeDispatch: true, Target: "stdout"}, server.Client(), bridgePushEvent{}, &output, io.Discard)
+	if err == nil || output.Len() != 0 {
+		t.Fatal("dispatched without an inbox ID")
+	}
+}

@@ -148,8 +148,8 @@ func main() {
 		err = cmdRun(args)
 	case "watch":
 		err = cmdWatch(args)
-	case "bridge":
-		err = cmdBridge(args)
+	case "bridge", "supervise", "bridge-worker":
+		err = cmdBridge(cmd, args)
 	case "mcp":
 		err = cmdMCP()
 	case "-h", "--help", "help":
@@ -187,6 +187,7 @@ Usage:
   board fail <inbox-id> <reason...>
   board run <thread-id> <command> [args...]
   board watch [--interval 5s] [--lease 300] [--exec "<cmd>"]
+  board supervise --projects <path> [bridge options]  (Unix, foreground spawner)
   board bridge [--projects ~/.config/agent-board/projects.json] [--project <slug>] [--mode session|spawner] [--target antigravity|codex|codex-exec|exec|stdout] [--channel <slugs>] [--replay-unread] [--model flash] [--exec "<cmd>"]
   board mcp`)
 }

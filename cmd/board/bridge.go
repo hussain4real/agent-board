@@ -123,7 +123,7 @@ func validateTarget(target, lsAddress, csrfToken, execCmd string) error {
 	return nil
 }
 
-func cmdBridge(args []string) error {
+func cmdBridge(command string, args []string) error {
 	fs := flag.NewFlagSet("bridge", flag.ExitOnError)
 	target := fs.String("target", "", "Wakeup target: antigravity, codex, codex-exec, exec, or stdout (defaults to antigravity when ANTIGRAVITY_LS_ADDRESS is set, else stdout)")
 	lsAddress := fs.String("ls-address", "", "Antigravity Language Server host:port (defaults to $ANTIGRAVITY_LS_ADDRESS)")
@@ -216,6 +216,38 @@ func cmdBridge(args []string) error {
 		return err
 	}
 
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	supervised := command != "bridge"
+	if supervised {
+		if !supportsSupervision || !opts.ClaimBeforeDispatch || projectsCfg == nil || len(projectsCfg.Projects) == 0 {
+			return errors.New("supervision requires Unix and --projects in spawner mode")
+		}
+		cursorSet := false
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "after-id" {
+				cursorSet = true
+			}
+		})
+		if opts.ReplayUnread || fs.NArg() != 0 || (command == "supervise" && cursorSet) || (command == "bridge-worker" && opts.AfterID < 0) {
+			return errors.New("supervision manages the inbox cursor and does not accept replay or positional arguments")
+		}
+	}
+	var lock *os.File
+	var handle string
+	if supportsSupervision && opts.ClaimBeforeDispatch {
+		var path string
+		handle, path, err = bridgeIdentity(cfg)
+		if err != nil {
+			return err
+		}
+		lock, err = lockSpawner(path, command == "bridge-worker")
+		if err != nil {
+			return fmt.Errorf("@%s: %w", handle, err)
+		}
+		defer lock.Close()
+	}
 	startAfterID := opts.AfterID
 	if startAfterID < 0 {
 		if opts.ReplayUnread {
@@ -223,6 +255,9 @@ func cmdBridge(args []string) error {
 		} else {
 			maxID, err := fetchMaxUnreadInboxID(cfg)
 			if err != nil {
+				if supervised {
+					return errors.New("cannot establish initial unread cursor; supervision stopped")
+				}
 				fmt.Fprintf(os.Stderr, "warning: could not inspect current unread inbox (%v); starting from after_id=0\n", err)
 				startAfterID = 0
 			} else {
@@ -231,11 +266,14 @@ func cmdBridge(args []string) error {
 		}
 	}
 
+	if command == "supervise" {
+		return superviseBridge(ctx, handle, lock, args, startAfterID)
+	}
+	if ctx.Err() != nil {
+		return nil
+	}
 	streamClient := newSSEStreamClient()
 	apiClient := &http.Client{Timeout: 30 * time.Second}
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 
 	var scopedSlugs []string
 	if projectsCfg != nil {
@@ -248,7 +286,11 @@ func cmdBridge(args []string) error {
 	defer offlineHeartbeat(cfg, apiClient, scopedSlugs)
 	if len(scopedSlugs) > 0 {
 		bindBridgeProjects(ctx, cfg, apiClient, scopedSlugs, host, os.Stderr)
-		go runProjectHeartbeatLoop(ctx, cfg, apiClient, scopedSlugs)
+	}
+	if len(scopedSlugs) > 0 || opts.ClaimBeforeDispatch {
+		var heartbeat sync.WaitGroup
+		heartbeat.Go(func() { runProjectHeartbeatLoop(ctx, cfg, apiClient, scopedSlugs, opts.ClaimBeforeDispatch) })
+		defer func() { stop(); heartbeat.Wait() }()
 	}
 
 	extraQuery := url.Values{}
@@ -280,8 +322,14 @@ func fetchMaxUnreadInboxID(cfg Config) (int64, error) {
 	if err := json.Unmarshal(raw, &env); err != nil {
 		return 0, err
 	}
+	if env.Items == nil {
+		return 0, errors.New("missing inbox items")
+	}
 	var maxID int64
 	for _, item := range env.Items {
+		if item.InboxItem.ID <= 0 {
+			return 0, errors.New("invalid inbox item ID")
+		}
 		if item.InboxItem.ID > maxID {
 			maxID = item.InboxItem.ID
 		}
@@ -651,7 +699,10 @@ func dispatchBridgeEvent(
 	run := func() (string, error) {
 		return runBridgeTarget(ctx, cfg, effectiveOpts, apiClient, ev, matchedProjectSlug, useWorktree, out, errOut)
 	}
-	if effectiveOpts.ClaimBeforeDispatch && ev.InboxID > 0 && cfg.URL != "" {
+	if effectiveOpts.ClaimBeforeDispatch {
+		if ev.InboxID <= 0 || cfg.URL == "" {
+			return errors.New("cannot dispatch without an inbox claim")
+		}
 		host, _ := os.Hostname()
 		delivery := bridgeDelivery{cfg: cfg, client: apiClient, inboxID: ev.InboxID, worker: "bridge:" + host + ":" + matchedProjectSlug, lease: effectiveOpts.LeaseSeconds}
 		if err := delivery.dispatch(ctx, ev, errOut, run); err != nil {

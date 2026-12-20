@@ -31,6 +31,9 @@ type Identity struct {
 	LastSeenAt  *time.Time `json:"last_seen_at"`
 	Metadata    string     `json:"metadata"`
 
+	BridgeLastSeenAt *time.Time `json:"bridge_last_seen_at"`
+	BridgeFreshness  string     `json:"bridge_freshness,omitempty" db:"-"`
+
 	WakeFormat         *string    `json:"wake_format"` // claude_routine | generic; nil when wake webhooks are off
 	WakeURL            *string    `json:"-"`
 	WakeTokenEncrypted *string    `json:"-"`

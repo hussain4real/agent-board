@@ -16,6 +16,8 @@ export interface Identity {
     token_prefix: string | null;
     status: 'online' | 'idle' | 'offline';
     last_seen_at: string | null;
+    bridge_last_seen_at?: string | null;
+    bridge_freshness?: 'fresh' | 'stale' | 'unknown';
     metadata: string;
     wake_format: 'claude_routine' | 'generic' | null;
     wake_last_fired_at: string | null;

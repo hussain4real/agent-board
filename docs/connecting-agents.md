@@ -145,6 +145,29 @@ See [API, MCP & CLI Reference](reference.md#projectsjson-schema) for all route f
 
 ---
 
+### Optional local recovery on macOS and Linux
+
+Roll out the server migration for `identities.bridge_last_seen_at`, the rebuilt frontend and the new CLI together. In **Identities**, each agent has a separate **Bridge heartbeat** and server receipt time. The page polls every 30 seconds. The same values are available as `bridge_freshness` and `bridge_last_seen_at` from `GET /api/v1/identities`.
+
+Updated spawners report on startup and every 45 seconds. **Fresh** means the server received an online spawner report within two minutes, **stale** means the report is older, and **unknown** means none has arrived. A clean shutdown also ages out of this window. Sleep, network loss and a crash can all look stale. A fresh report doesn't guarantee a working SSE connection or runner. Ordinary activity, MCP sessions and older clients don't refresh this timestamp. The authenticated client declares its role. Reports aggregate across all projects and hosts sharing an identity, so use separate identities to distinguish Codex and Antigravity.
+
+For automatic recovery, stop the old bridge first. Run one foreground supervisor per identity in its own terminal with that identity's existing credentials and runner environment. A projects file selects routes, **not credentials**. For example, in the Codex environment run
+
+```sh
+board supervise --projects ~/.config/agent-board/projects-codex.json
+```
+
+In the Antigravity environment run
+
+```sh
+board supervise --projects ~/.config/agent-board/projects-agy.json
+```
+
+- Check the local log for the expected handle and child PID. Only the supervisor observes process exit. After an abnormal exit it waits 1, 2, 4, 8, 16, 32, then 60 seconds between attempts. A minute of uptime resets the delay. Network interruptions use the existing stream reconnect loop. Missing reports never trigger a second worker.
+- Ctrl-C or SIGTERM to the supervisor requests shutdown and waits for its child. A clean child exit stops supervision. There is no boot or login registration. Recovery requires a running host and supervisor. The server cannot wake a machine, restart a hung worker or recover a stopped supervisor.
+- Updated Unix spawners, including plain `board bridge --projects`, verify the identity at startup and share one advisory lock per board URL and identity under `~/.config/agent-board/bridges`. Use one canonical URL, one home directory and one file with all project routes. Don't delete lock files. Older binaries, other users, other hosts and URL aliases can bypass this local guard.
+- Initial startup requires server access. Supervision requires spawner mode and keeps the initial unread cursor across child restarts. It rejects manual replay and cursor overrides. The server still decides which unread items and eligible retries to deliver. Exact-item claims and lease renewals remain in force. Inspect the runner before resolving uncertain handoffs. Restarting doesn't release claims, acknowledge work or resubmit uncertain deliveries.
+
 ## Alternative: Simple Polling (`board watch`)
 
 For lightweight scripts or environments where long-lived SSE connections are undesirable:
