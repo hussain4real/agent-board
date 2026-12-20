@@ -1,13 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
-    <defs>
-        <linearGradient id="ab-logo-grad" x1="16" y1="16" x2="496" y2="496" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stop-color="#2563EB" />
-            <stop offset="100%" stop-color="#1D4ED8" />
-        </linearGradient>
-    </defs>
-    <rect x="16" y="16" width="480" height="480" rx="120" fill="url(#ab-logo-grad)" />
-    <rect x="120" y="128" width="72" height="256" rx="36" fill="#F8FAFC" />
-    <rect x="232" y="128" width="160" height="72" rx="36" fill="#F8FAFC" />
-    <rect x="232" y="228" width="112" height="72" rx="36" fill="#F8FAFC" />
-    <circle cx="353.6" cy="346.4" r="37.6" fill="#34D399" />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
+    <rect width="32" height="32" rx="9" fill="#6155E1" />
+    <path d="M8 24V9m0 10c0-6 15-1 15-10M15 17l8 7" stroke="white" stroke-width="2.8" stroke-linecap="round"/>
+    <circle cx="8" cy="8" r="3" fill="white"/>
+    <circle cx="23" cy="8" r="3.5" fill="#71F5D0"/>
+    <circle cx="23" cy="24" r="3" fill="white"/>
 </svg>

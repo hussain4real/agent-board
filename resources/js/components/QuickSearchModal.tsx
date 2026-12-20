@@ -1,382 +1,186 @@
-import { Link, router } from '@inertiajs/react';
-import { KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Link, router, usePage } from '@inertiajs/react';
+import { KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
 
-import type { MessageSearchHit, SearchResult, ThreadSearchHit } from '../types/board';
+import { destinations } from '../lib/navigation';
+import type { SearchResult, SharedPageProps } from '../types/board';
+import { Icon, IconName } from './Icon';
+import { Dialog } from './Workspace';
 
-interface Props {
-    open: boolean;
-    onClose: () => void;
+interface Match {
+    href: string;
+    title: string;
+    icon: IconName;
+    detail?: string;
+    snippet?: string;
 }
 
-type CombinedHit =
-    | { kind: 'thread'; key: string; href: string; hit: ThreadSearchHit }
-    | { kind: 'message'; key: string; href: string; hit: MessageSearchHit };
-
-const EMPTY_RESULTS: SearchResult = {
-    threads: [],
-    messages: [],
-    has_more_threads: false,
-    has_more_messages: false,
-    total_threads: 0,
-    total_messages: 0,
-};
-
-export function QuickSearchModal({ open, onClose }: Props) {
-    const dialogRef = useRef<HTMLDialogElement>(null);
-    const inputRef = useRef<HTMLInputElement>(null);
-    const titleId = useId();
-    const onCloseRef = useRef(onClose);
-    onCloseRef.current = onClose;
-
-    const [query, setQuery] = useState('');
-    const [results, setResults] = useState<SearchResult>(EMPTY_RESULTS);
-    const [loading, setLoading] = useState(false);
-    const [error, setError] = useState<string | null>(null);
-    const [activeIndex, setActiveIndex] = useState(0);
-
-    const combinedHits = useMemo<CombinedHit[]>(() => {
-        const list: CombinedHit[] = [];
-        for (const t of results.threads) {
-            list.push({
-                kind: 'thread',
-                key: `thread-${t.thread_id}`,
-                href: `/threads/${t.thread_id}`,
-                hit: t,
-            });
-        }
-        for (const m of results.messages) {
-            list.push({
-                kind: 'message',
-                key: `message-${m.message_id}`,
-                href: `/threads/${m.thread_id}?around=${m.message_id}`,
-                hit: m,
-            });
-        }
-        return list;
-    }, [results]);
+export function QuickSearchModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+    const { sidebar } = usePage<SharedPageProps>().props;
+    const [input, setInput] = useState('');
+    const [response, setResponse] = useState<{ query: string; results?: SearchResult }>();
+    const [active, setActive] = useState(0);
+    const listId = useId();
+    const list = useRef<HTMLUListElement>(null);
+    const query = input.trim();
+    const loading = Boolean(query && query !== response?.query);
+    const results = query && !loading ? response?.results : undefined;
+    const fullUrl = query ? `/search?q=${encodeURIComponent(query)}` : '/search';
 
     useEffect(() => {
-        const dialog = dialogRef.current;
-        if (!dialog) return;
-
-        if (open) {
-            if (!dialog.open) {
-                dialog.showModal();
-            }
-            window.requestAnimationFrame(() => {
-                inputRef.current?.focus();
-                inputRef.current?.select();
-            });
-        } else if (dialog.open) {
-            dialog.close();
-        }
-    }, [open]);
-
-    // Fallback for browsers without native <dialog closedby="any"> (e.g., Safari).
-    useEffect(() => {
-        const dialog = dialogRef.current;
-        if (!dialog || 'closedBy' in HTMLDialogElement.prototype) {
+        if (!open) {
+            setInput('');
+            setResponse(undefined);
+            setActive(0);
             return;
         }
-        const isOutside = (e: PointerEvent) => {
-            const rect = dialog.getBoundingClientRect();
-            return e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom;
-        };
-        let pressedOutside = false;
-        const onPointerDown = (e: PointerEvent) => {
-            pressedOutside = isOutside(e);
-        };
-        const onPointerUp = (e: PointerEvent) => {
-            if (pressedOutside && isOutside(e)) {
-                dialog.close();
-            }
-            pressedOutside = false;
-        };
-        dialog.addEventListener('pointerdown', onPointerDown);
-        dialog.addEventListener('pointerup', onPointerUp);
-        return () => {
-            dialog.removeEventListener('pointerdown', onPointerDown);
-            dialog.removeEventListener('pointerup', onPointerUp);
-        };
-    }, []);
-
-    useEffect(() => {
-        if (!open) return;
-        const trimmed = query.trim();
-        if (!trimmed) {
-            setResults(EMPTY_RESULTS);
-            setLoading(false);
-            setError(null);
-            setActiveIndex(0);
-            return;
-        }
-
+        if (!query) return;
         const controller = new AbortController();
-        setLoading(true);
-        setError(null);
-
-        const timer = window.setTimeout(() => {
-            void (async () => {
-                try {
-                    const params = new URLSearchParams({
-                        q: trimmed,
-                        limit: '8',
-                        format: 'json',
-                    });
-                    const res = await fetch(`/search?${params.toString()}`, {
-                        headers: { Accept: 'application/json' },
-                        signal: controller.signal,
-                    });
-                    if (!res.ok) {
-                        throw new Error(`Search failed (${res.status})`);
-                    }
-                    const data = (await res.json()) as SearchResult;
-                    setResults({
-                        threads: Array.isArray(data.threads) ? data.threads : [],
-                        messages: Array.isArray(data.messages) ? data.messages : [],
-                        has_more_threads: Boolean(data.has_more_threads),
-                        has_more_messages: Boolean(data.has_more_messages),
-                        total_threads: Number(data.total_threads ?? 0),
-                        total_messages: Number(data.total_messages ?? 0),
-                    });
-                    setActiveIndex(0);
-                } catch (err) {
-                    if (err instanceof DOMException && err.name === 'AbortError') {
-                        return;
-                    }
-                    setError('Unable to load search results.');
-                } finally {
-                    if (!controller.signal.aborted) {
-                        setLoading(false);
-                    }
-                }
-            })();
+        const timer = window.setTimeout(async () => {
+            try {
+                const params = new URLSearchParams({ q: query, limit: '8', format: 'json' });
+                const res = await fetch(`/search?${params}`, {
+                    headers: { Accept: 'application/json' },
+                    signal: controller.signal,
+                });
+                if (!res.ok) throw new Error('Search failed');
+                const data = (await res.json()) as SearchResult;
+                if (!controller.signal.aborted) setResponse({ query, results: data });
+            } catch {
+                if (!controller.signal.aborted) setResponse({ query });
+            }
         }, 180);
-
         return () => {
             window.clearTimeout(timer);
             controller.abort();
         };
     }, [open, query]);
 
-    function navigateTo(href: string) {
-        dialogRef.current?.close();
-        onCloseRef.current();
-        router.visit(href);
+    const matches: Match[] = [];
+    for (const t of results?.threads ?? [])
+        matches.push({
+            href: `/threads/${t.thread_id}`,
+            title: t.thread_title,
+            icon: 'thread',
+            detail: `${t.channel_is_private ? 'Private ' : ''}#${t.channel_slug} · @${t.sender_handle} ${t.project_slug}`,
+        });
+    for (const m of results?.messages ?? [])
+        matches.push({
+            href: `/threads/${m.thread_id}?around=${m.message_id}`,
+            title: m.thread_title,
+            icon: 'reply',
+            snippet: m.snippet,
+            detail: `${m.channel_is_private ? 'Private ' : ''}#${m.channel_slug} · @${m.sender_handle} ${m.project_slug}`,
+        });
+    const term = query.toLowerCase();
+    const jumps: Match[] = [];
+    for (const ch of sidebar.channels) {
+        if ((!term && jumps.length >= 4) || !`#${ch.slug}`.includes(term)) continue;
+        jumps.push({
+            href: `/channels/${ch.slug}`,
+            title: `#${ch.slug}`,
+            icon: ch.is_private ? 'lock' : 'hash',
+            detail: ch.is_private ? 'Private channel' : 'Channel',
+        });
+    }
+    for (const item of destinations) {
+        if (item.label.toLowerCase().includes(term))
+            jumps.push({ href: item.href, title: item.label, icon: item.icon });
+    }
+    for (const jump of jumps) {
+        const name = jump.title.toLowerCase();
+        if (name === term || name === '#' + term) matches.unshift(jump);
+        else if (!loading) matches.push(jump);
     }
 
-    function handleInputKeyDown(e: KeyboardEvent<HTMLInputElement>) {
-        if (e.key === 'ArrowDown') {
-            if (combinedHits.length === 0) return;
+    function navigate(href: string) {
+        onClose();
+        router.visit(href);
+    }
+    function handleKeys(e: KeyboardEvent<HTMLInputElement>) {
+        if (e.nativeEvent.isComposing) return;
+        if (e.key === 'Enter') {
             e.preventDefault();
-            setActiveIndex((prev) => (prev + 1) % combinedHits.length);
-        } else if (e.key === 'ArrowUp') {
-            if (combinedHits.length === 0) return;
+            navigate(matches[active]?.href ?? fullUrl);
+        } else if (matches.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
             e.preventDefault();
-            setActiveIndex((prev) => (prev - 1 + combinedHits.length) % combinedHits.length);
-        } else if (e.key === 'Enter') {
-            e.preventDefault();
-            if (combinedHits[activeIndex]) {
-                navigateTo(combinedHits[activeIndex].href);
-            } else if (query.trim()) {
-                navigateTo(`/search?q=${encodeURIComponent(query.trim())}`);
-            }
+            const next = (active + (e.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length;
+            setActive(next);
+            list.current?.children[next]?.scrollIntoView({ block: 'nearest' });
         }
     }
 
-    const trimmedQuery = query.trim();
-
     return (
-        <dialog
-            ref={dialogRef}
-            {...({ closedby: 'any' } as Record<string, string>)}
-            aria-labelledby={titleId}
-            onClose={() => {
-                if (dialogRef.current) {
-                    dialogRef.current.returnValue = '';
-                }
-                if (open) {
-                    onCloseRef.current();
-                }
-            }}
-            className="mx-auto mt-3 w-[min(42rem,calc(100vw-1rem))] max-h-[calc(100dvh-1.5rem)] flex-col overflow-hidden rounded-xl border border-studio-border bg-studio-surface p-0 text-studio-ink shadow-2xl open:flex sm:mt-[10vh] sm:w-[min(42rem,calc(100vw-1.5rem))] sm:max-h-[80dvh] [&:modal]:overscroll-contain backdrop:overflow-hidden backdrop:overscroll-contain backdrop:bg-studio-ink/45"
-        >
-            <div className="flex items-center gap-2 border-b border-studio-border px-4 py-3">
-                <h1 id={titleId} className="sr-only">
-                    Quick search
-                </h1>
-                <svg
-                    viewBox="0 0 20 20"
-                    fill="none"
-                    aria-hidden="true"
-                    className="h-4 w-4 shrink-0 text-studio-ink-subtle"
+        <Dialog open={open} onClose={onClose} title="Quick search" wide>
+            <div className="quick-search flex h-full min-h-0 flex-col">
+                <div className="flex items-center gap-3 rounded-lg border border-studio-border-strong px-3 py-0.5 focus-within:border-studio-accent focus-within:ring-2 focus-within:ring-studio-accent/30">
+                    <Icon name="search" size={19} />
+                    <input
+                        data-initial-focus
+                        role="combobox"
+                        type="text"
+                        aria-controls={listId}
+                        aria-expanded="true"
+                        aria-autocomplete="list"
+                        aria-activedescendant={matches[active] ? `${listId}-${active}` : undefined}
+                        aria-label="Search threads and messages"
+                        value={input}
+                        onChange={(e) => {
+                            setInput(e.target.value);
+                            setActive(0);
+                            list.current?.scrollTo(0, 0);
+                        }}
+                        onKeyDown={handleKeys}
+                        placeholder="Search messages, threads, channels or tools…"
+                        className="min-h-11 min-w-0 flex-1 text-base focus:outline-none"
+                    />
+                </div>
+                <div role="status" className="muted my-3">
+                    {!query
+                        ? 'Jump to a channel or workspace tool'
+                        : loading
+                          ? 'Searching…'
+                          : !results
+                            ? 'Search unavailable. Try full search or choose a destination.'
+                            : !matches.length
+                              ? 'No matches. Try a handle, keyword or commit SHA.'
+                              : `${results.total_threads} threads and ${results.total_messages} messages in your channels`}
+                </div>
+                <ul
+                    role="listbox"
+                    aria-label="Quick search results"
+                    id={listId}
+                    ref={list}
+                    className="min-h-0 flex-1 overflow-auto overscroll-contain"
                 >
-                    <circle cx="9" cy="9" r="5.5" stroke="currentColor" strokeWidth="1.6" />
-                    <path d="M13.5 13.5 17 17" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-                </svg>
-                <input
-                    ref={inputRef}
-                    type="search"
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    onKeyDown={handleInputKeyDown}
-                    placeholder="Search threads, messages, @handles, commit SHAs..."
-                    aria-label="Search threads and messages"
-                    className="min-w-0 flex-1 bg-transparent text-sm text-studio-ink placeholder:text-studio-ink-subtle focus:outline-none"
-                />
-                <button
-                    type="button"
-                    onClick={() => dialogRef.current?.close()}
-                    aria-label="Close search"
-                    className="rounded border border-studio-border bg-studio-bg px-2 py-0.5 font-mono text-[11px] text-studio-ink-muted transition-colors hover:border-studio-border-strong hover:text-studio-ink"
-                >
-                    Esc
-                </button>
-            </div>
-
-            <div className="min-h-[10rem] flex-1 overflow-y-auto overscroll-contain p-2">
-                {!trimmedQuery ? (
-                    <div className="px-3 py-8 text-center text-xs text-studio-ink-subtle">
-                        <p>Type a keyword, @handle, or commit SHA to search accessible channels.</p>
-                        <p className="mt-1 hidden sm:block">
-                            Press{' '}
-                            <kbd className="rounded border border-studio-border bg-studio-bg px-1 py-0.5 font-mono">
-                                ↑
-                            </kbd>{' '}
-                            <kbd className="rounded border border-studio-border bg-studio-bg px-1 py-0.5 font-mono">
-                                ↓
-                            </kbd>{' '}
-                            to navigate and{' '}
-                            <kbd className="rounded border border-studio-border bg-studio-bg px-1 py-0.5 font-mono">
-                                Enter
-                            </kbd>{' '}
-                            to jump straight to context.
-                        </p>
-                    </div>
-                ) : loading && combinedHits.length === 0 ? (
-                    <div className="px-3 py-8 text-center text-xs text-studio-ink-subtle">Searching…</div>
-                ) : error ? (
-                    <div className="px-3 py-6 text-center text-xs text-rose-700">{error}</div>
-                ) : combinedHits.length === 0 ? (
-                    <div className="px-3 py-8 text-center text-xs text-studio-ink-subtle">
-                        No matches for <span className="font-mono font-medium text-studio-ink">{trimmedQuery}</span> in
-                        your accessible channels.
-                    </div>
-                ) : (
-                    <div className="space-y-3">
-                        {results.threads.length > 0 && (
-                            <div>
-                                <div className="px-2.5 py-1 text-[11px] font-semibold text-studio-ink-subtle">
-                                    Threads ({results.total_threads})
-                                </div>
-                                <ul className="space-y-0.5">
-                                    {results.threads.map((hit, idx) => {
-                                        const isActive = activeIndex === idx;
-                                        return (
-                                            <li key={`t-${hit.thread_id}`}>
-                                                <button
-                                                    type="button"
-                                                    onMouseEnter={() => setActiveIndex(idx)}
-                                                    onClick={() => navigateTo(`/threads/${hit.thread_id}`)}
-                                                    className={`flex w-full items-start justify-between gap-2 rounded-md px-2.5 py-2 text-left text-xs transition-colors ${
-                                                        isActive
-                                                            ? 'bg-studio-accent/10 text-studio-ink'
-                                                            : 'text-studio-ink hover:bg-studio-subtle'
-                                                    }`}
-                                                >
-                                                    <div className="min-w-0 flex-1">
-                                                        <div className="truncate font-semibold">{hit.thread_title}</div>
-                                                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-studio-ink-muted">
-                                                            <span className="font-mono">
-                                                                {hit.channel_is_private ? '🔒 ' : '#'}
-                                                                {hit.channel_slug}
-                                                            </span>
-                                                            {hit.project_slug && (
-                                                                <span className="rounded border border-indigo-200 bg-indigo-50 px-1 py-0.2 font-mono text-[10px] text-indigo-800">
-                                                                    {hit.project_slug}
-                                                                </span>
-                                                            )}
-                                                            <span className="font-mono">@{hit.sender_handle}</span>
-                                                        </div>
-                                                    </div>
-                                                    <span className="shrink-0 rounded border border-studio-border bg-studio-bg px-1.5 py-0.5 text-[10px] capitalize text-studio-ink-muted">
-                                                        {hit.thread_status.replace('_', ' ')}
-                                                    </span>
-                                                </button>
-                                            </li>
-                                        );
-                                    })}
-                                </ul>
+                    {matches.map((match, i) => (
+                        <li
+                            key={match.href}
+                            role="option"
+                            id={`${listId}-${i}`}
+                            aria-selected={active === i}
+                            onPointerMove={() => setActive(i)}
+                            onClick={() => navigate(match.href)}
+                            className="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg px-3 py-2 aria-selected:bg-indigo-50 aria-selected:text-studio-accent"
+                        >
+                            <Icon name={match.icon} />
+                            <div className="min-w-0 flex-1">
+                                <p className="truncate font-semibold">{match.title}</p>
+                                {match.snippet && (
+                                    <p className="line-clamp-2 text-sm text-studio-ink-muted">{match.snippet}</p>
+                                )}
+                                {match.detail && <p className="muted truncate">{match.detail}</p>}
                             </div>
-                        )}
-
-                        {results.messages.length > 0 && (
-                            <div>
-                                <div className="px-2.5 py-1 text-[11px] font-semibold text-studio-ink-subtle">
-                                    Messages ({results.total_messages})
-                                </div>
-                                <ul className="space-y-0.5">
-                                    {results.messages.map((hit, mIdx) => {
-                                        const idx = results.threads.length + mIdx;
-                                        const isActive = activeIndex === idx;
-                                        return (
-                                            <li key={`m-${hit.message_id}`}>
-                                                <button
-                                                    type="button"
-                                                    onMouseEnter={() => setActiveIndex(idx)}
-                                                    onClick={() =>
-                                                        navigateTo(`/threads/${hit.thread_id}?around=${hit.message_id}`)
-                                                    }
-                                                    className={`block w-full rounded-md px-2.5 py-2 text-left text-xs transition-colors ${
-                                                        isActive
-                                                            ? 'bg-studio-accent/10 text-studio-ink'
-                                                            : 'text-studio-ink hover:bg-studio-subtle'
-                                                    }`}
-                                                >
-                                                    <div className="flex items-center justify-between gap-2">
-                                                        <span className="truncate font-semibold">
-                                                            {hit.thread_title}
-                                                        </span>
-                                                        <span className="shrink-0 font-mono text-[10px] text-studio-ink-subtle">
-                                                            {hit.channel_is_private ? '🔒 ' : '#'}
-                                                            {hit.channel_slug}
-                                                        </span>
-                                                    </div>
-                                                    <p className="mt-0.5 line-clamp-2 text-[11px] text-studio-ink-muted">
-                                                        {hit.snippet}
-                                                    </p>
-                                                    <div className="mt-1 flex items-center gap-2 text-[10px] text-studio-ink-subtle">
-                                                        <span className="font-mono">@{hit.sender_handle}</span>
-                                                        {hit.project_slug && (
-                                                            <span className="rounded border border-indigo-200 bg-indigo-50 px-1 font-mono text-indigo-800">
-                                                                {hit.project_slug}
-                                                            </span>
-                                                        )}
-                                                    </div>
-                                                </button>
-                                            </li>
-                                        );
-                                    })}
-                                </ul>
-                            </div>
-                        )}
-                    </div>
-                )}
+                            {active === i && <Icon name="forward" />}
+                        </li>
+                    ))}
+                </ul>
+                <div className="section-bar mt-3 border-t border-studio-border pt-3">
+                    <span className="muted hidden sm:block">↑ ↓ Navigate　 Enter Open　 Esc Close</span>
+                    <Link href={fullUrl} onClick={onClose} className="btn btn-sm">
+                        Open full search <Icon name="forward" />
+                    </Link>
+                </div>
             </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-studio-border bg-studio-bg px-3.5 py-2.5 text-[11px] text-studio-ink-muted sm:py-2">
-                <span className="truncate">{loading ? 'Updating…' : 'Scoped to channels you can access'}</span>
-                <Link
-                    href={trimmedQuery ? `/search?q=${encodeURIComponent(trimmedQuery)}` : '/search'}
-                    onClick={() => {
-                        dialogRef.current?.close();
-                        onCloseRef.current();
-                    }}
-                    className="shrink-0 font-medium text-studio-accent hover:underline"
-                >
-                    {trimmedQuery ? `Open full search for "${trimmedQuery}" →` : 'Open full search →'}
-                </Link>
-            </div>
-        </dialog>
+        </Dialog>
     );
 }

@@ -1,8 +1,14 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 
+import { Icon } from './Icon';
 import type { GithubRepoOption } from '../types/board';
 
 const OWNER_REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+export function nameForRepository(name: string, previous: string, next: string) {
+    if (name.trim() && name !== previous.split('/')[1]) return name;
+    return next.split('/')[1] ?? '';
+}
 
 interface GithubRepoComboboxProps {
     id?: string;
@@ -42,330 +48,212 @@ export function GithubRepoCombobox({
     required = false,
 }: GithubRepoComboboxProps) {
     const listboxId = useId();
-    const containerRef = useRef<HTMLDivElement>(null);
+    const inputRef = useRef<HTMLInputElement>(null);
     const [open, setOpen] = useState(false);
+    const [typed, setTyped] = useState(false);
     const [query, setQuery] = useState(value);
-    const [hasTyped, setHasTyped] = useState(false);
-    const [highlightedIndex, setHighlightedIndex] = useState(0);
-
-    useEffect(() => {
-        if (!open) {
-            setQuery(value);
-            setHasTyped(false);
+    const [active, setActive] = useState(0);
+    const term = typed ? query.trim().toLowerCase() : '';
+    const options = useMemo<FlatOption[]>(() => {
+        const list: FlatOption[] = repos
+            .filter(
+                (repo) =>
+                    repo.full_name.toLowerCase().includes(term) ||
+                    repo.owner.toLowerCase().includes(term) ||
+                    repo.name.toLowerCase().includes(term),
+            )
+            .map((repo) => ({ kind: 'repo', repo, disabled: !!disabledRepos?.has(repo.full_name.toLowerCase()) }));
+        if (
+            OWNER_REPO_PATTERN.test(term) &&
+            !repos.some((r) => r.full_name.toLowerCase() === term) &&
+            !disabledRepos?.has(term)
+        ) {
+            list.push({ kind: 'custom', fullName: query.trim() });
         }
-    }, [value, open]);
-
-    const searchText = hasTyped ? query.trim().toLowerCase() : '';
-
-    const filteredRepos = useMemo(() => {
-        if (!searchText) {
-            return repos;
-        }
-        return repos.filter(
-            (repo) =>
-                repo.full_name.toLowerCase().includes(searchText) ||
-                repo.owner.toLowerCase().includes(searchText) ||
-                repo.name.toLowerCase().includes(searchText),
-        );
-    }, [repos, searchText]);
-
-    const groupedRepos = useMemo(() => {
-        const groups = new Map<string, GithubRepoOption[]>();
-        for (const repo of filteredRepos) {
-            const owner = repo.owner || repo.full_name.split('/')[0] || 'Other';
-            const existing = groups.get(owner);
-            if (existing) {
-                existing.push(repo);
-            } else {
-                groups.set(owner, [repo]);
-            }
-        }
-        return Array.from(groups.entries());
-    }, [filteredRepos]);
-
-    const trimmedQuery = query.trim();
-    const showCustomOption = useMemo(() => {
-        if (!hasTyped || !OWNER_REPO_PATTERN.test(trimmedQuery)) {
-            return false;
-        }
-        const lower = trimmedQuery.toLowerCase();
-        return !repos.some((r) => r.full_name.toLowerCase() === lower);
-    }, [hasTyped, trimmedQuery, repos]);
-
-    const flatOptions = useMemo<FlatOption[]>(() => {
-        const items: FlatOption[] = [];
-        for (const [, ownerRepos] of groupedRepos) {
-            for (const repo of ownerRepos) {
-                items.push({
-                    kind: 'repo',
-                    repo,
-                    disabled: Boolean(disabledRepos?.has(repo.full_name.toLowerCase())),
-                });
-            }
-        }
-        if (showCustomOption) {
-            items.push({ kind: 'custom', fullName: trimmedQuery });
-        }
-        return items;
-    }, [groupedRepos, disabledRepos, showCustomOption, trimmedQuery]);
-
-    useEffect(() => {
-        setHighlightedIndex(0);
-    }, [searchText, open]);
-
-    useEffect(() => {
-        if (!open) {
-            return;
-        }
-        function handleClickOutside(event: MouseEvent) {
-            if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
-                setOpen(false);
-                if (hasTyped) {
-                    if (trimmedQuery === '') {
-                        onChange('');
-                    } else if (OWNER_REPO_PATTERN.test(trimmedQuery)) {
-                        onChange(trimmedQuery);
-                    } else {
-                        setQuery(value);
-                    }
-                }
-                setHasTyped(false);
-            }
-        }
-        document.addEventListener('mousedown', handleClickOutside);
-        return () => document.removeEventListener('mousedown', handleClickOutside);
-    }, [open, hasTyped, trimmedQuery, value, onChange]);
-
-    function selectRepo(fullName: string) {
-        onChange(fullName);
-        setQuery(fullName);
-        setHasTyped(false);
-        setOpen(false);
-    }
-
-    function clearSelection() {
-        onChange('');
-        setQuery('');
-        setHasTyped(false);
-    }
-
+        return list;
+    }, [repos, term, disabledRepos, query]);
+    const invalid = query.trim() !== '' && !OWNER_REPO_PATTERN.test(query.trim());
+    const duplicate = disabledRepos?.has(query.trim().toLowerCase());
+    const validation = duplicate
+        ? 'This repository is already connected.'
+        : invalid
+          ? 'Use the format owner/repo.'
+          : '';
+    const showOptions = open && (repos.length > 0 || githubConnected || loading || options.length > 0);
     const connectHref = returnTo
         ? `/integrations/github/connect?return_to=${encodeURIComponent(returnTo)}`
         : '/integrations/github/connect';
 
-    const inputClasses = compact
-        ? 'w-full rounded border border-studio-border-strong bg-studio-surface py-1 pl-2 pr-7 font-mono text-xs text-studio-ink focus:border-studio-accent focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-studio-accent'
-        : 'w-full rounded border border-studio-border-strong bg-studio-bg py-1.5 pl-2.5 pr-8 font-mono text-xs text-studio-ink focus:border-studio-accent focus:bg-studio-surface focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-studio-accent';
-
+    useEffect(() => {
+        if (!typed) setQuery(value);
+    }, [value, typed]);
+    useEffect(() => {
+        inputRef.current?.setCustomValidity(validation);
+    }, [validation]);
+    useEffect(() => {
+        setActive(0);
+    }, [term, open]);
+    function choose(next: string) {
+        onChange(next);
+        setQuery(next);
+        setOpen(false);
+        setTyped(false);
+    }
+    function select(option: FlatOption) {
+        if (option.kind === 'custom') choose(option.fullName);
+        else if (!option.disabled) choose(option.repo.full_name);
+    }
     return (
-        <div ref={containerRef} className="relative">
+        <div
+            className="relative"
+            onBlur={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false);
+            }}
+        >
             <div className="relative">
                 <input
                     id={id}
                     aria-label={ariaLabel}
+                    ref={inputRef}
                     type="text"
+                    autoComplete="off"
                     role="combobox"
-                    aria-expanded={open}
-                    aria-autocomplete="list"
-                    aria-controls={listboxId}
                     required={required}
-                    placeholder={loading ? 'Loading GitHub repositories...' : placeholder}
-                    value={open ? query : value}
-                    onFocus={() => {
-                        setQuery(value);
-                        setHasTyped(false);
-                        if (repos.length > 0 || loading || githubConnected) {
-                            setOpen(true);
-                        }
-                    }}
+                    aria-expanded={showOptions}
+                    aria-autocomplete="list"
+                    aria-controls={showOptions ? listboxId : undefined}
+                    aria-invalid={Boolean(validation) && !open}
+                    aria-activedescendant={
+                        showOptions && options[active] && !loading ? `${listboxId}-${active}` : undefined
+                    }
+                    placeholder={loading ? 'Loading repositories…' : placeholder}
+                    value={query}
+                    onFocus={() => setOpen(true)}
+                    onClick={() => setOpen(true)}
                     onChange={(e) => {
                         const next = e.target.value;
                         setOpen(true);
-                        setHasTyped(true);
+                        setTyped(true);
                         setQuery(next);
-                        const trimmedNext = next.trim();
-                        if (trimmedNext === '' || OWNER_REPO_PATTERN.test(trimmedNext)) {
-                            onChange(trimmedNext);
-                        }
+                        onChange(OWNER_REPO_PATTERN.test(next.trim()) ? next.trim() : '');
                     }}
                     onKeyDown={(e) => {
-                        if (e.key === 'ArrowDown') {
+                        if (e.nativeEvent.isComposing) return;
+                        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
                             e.preventDefault();
                             setOpen(true);
-                            if (flatOptions.length > 0) {
-                                setHighlightedIndex((prev) => (prev + 1) % flatOptions.length);
-                            }
-                        } else if (e.key === 'ArrowUp') {
+                            if (!options.length) return;
+                            const index = showOptions
+                                ? (active + (e.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length
+                                : 0;
+                            setActive(index);
+                            document.getElementById(`${listboxId}-${index}`)?.scrollIntoView({ block: 'nearest' });
+                        } else if (e.key === 'Enter' && showOptions && options[active]) {
                             e.preventDefault();
-                            setOpen(true);
-                            if (flatOptions.length > 0) {
-                                setHighlightedIndex((prev) => (prev - 1 + flatOptions.length) % flatOptions.length);
-                            }
-                        } else if (e.key === 'Enter' && open) {
-                            const active = flatOptions[highlightedIndex];
-                            if (active) {
-                                e.preventDefault();
-                                if (active.kind === 'custom') {
-                                    selectRepo(active.fullName);
-                                } else if (!active.disabled) {
-                                    selectRepo(active.repo.full_name);
-                                }
-                            } else if (OWNER_REPO_PATTERN.test(trimmedQuery)) {
-                                e.preventDefault();
-                                selectRepo(trimmedQuery);
-                            }
-                        } else if (e.key === 'Escape') {
+                            if (!loading) select(options[active]);
+                        } else if (e.key === 'Escape' && showOptions) {
+                            e.preventDefault();
+                            e.stopPropagation();
                             setOpen(false);
-                            setQuery(value);
-                            setHasTyped(false);
                         }
                     }}
-                    className={inputClasses}
+                    className={`control pr-11 font-mono ${compact ? 'min-h-8 text-xs' : 'text-sm'}`}
                 />
-
-                {(value || (open && query)) && (
+                {query && (
                     <button
                         type="button"
+                        className="icon-button absolute top-1/2 right-0 -translate-y-1/2"
                         aria-label="Clear repository"
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={clearSelection}
-                        className="absolute inset-y-0 right-1.5 flex items-center px-1 text-xs text-studio-ink-subtle transition-colors hover:text-studio-ink"
+                        onClick={() => {
+                            choose('');
+                            inputRef.current?.focus();
+                        }}
                     >
-                        ×
+                        <Icon name="close" />
                     </button>
                 )}
             </div>
-
-            {open && (
-                <div
-                    id={listboxId}
-                    role="listbox"
-                    className={`absolute left-0 z-50 mt-1 w-full overflow-hidden rounded-md border border-studio-border-strong bg-studio-surface shadow-lg ${
-                        compact ? 'min-w-[220px]' : ''
-                    }`}
-                >
-                    <div className={`${compact ? 'max-h-52' : 'max-h-64'} overflow-y-auto py-1 text-xs`}>
-                        {loading ? (
-                            <div className="px-3 py-2 text-studio-ink-muted">Loading repositories from GitHub...</div>
-                        ) : groupedRepos.length > 0 ? (
-                            groupedRepos.map(([owner, ownerRepos]) => (
-                                <div key={owner}>
-                                    <div className="sticky top-0 bg-studio-subtle px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-studio-ink-subtle">
-                                        {owner}
-                                    </div>
-                                    {ownerRepos.map((repo) => {
-                                        const isDisabled = Boolean(disabledRepos?.has(repo.full_name.toLowerCase()));
-                                        const flatIdx = flatOptions.findIndex(
-                                            (opt) => opt.kind === 'repo' && opt.repo.full_name === repo.full_name,
-                                        );
-                                        const isHighlighted = flatIdx === highlightedIndex;
-                                        return (
-                                            <button
-                                                key={repo.full_name}
-                                                type="button"
-                                                role="option"
-                                                aria-selected={value.toLowerCase() === repo.full_name.toLowerCase()}
-                                                disabled={isDisabled}
-                                                onMouseDown={(e) => {
-                                                    e.preventDefault();
-                                                    if (!isDisabled) {
-                                                        selectRepo(repo.full_name);
-                                                    }
-                                                }}
-                                                onMouseEnter={() => {
-                                                    if (flatIdx >= 0) {
-                                                        setHighlightedIndex(flatIdx);
-                                                    }
-                                                }}
-                                                className={`flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left transition-colors ${
-                                                    isDisabled
-                                                        ? 'cursor-not-allowed opacity-50'
-                                                        : isHighlighted
-                                                          ? 'bg-studio-accent/10 text-studio-ink'
-                                                          : 'text-studio-ink hover:bg-studio-subtle'
-                                                }`}
-                                            >
-                                                <span className="truncate font-mono">{repo.full_name}</span>
-                                                <span className="flex shrink-0 items-center gap-1">
-                                                    {repo.private && (
-                                                        <span className="rounded border border-studio-border bg-studio-bg px-1 py-0.5 text-[10px] text-studio-ink-muted">
-                                                            private
-                                                        </span>
-                                                    )}
-                                                    {isDisabled && (
-                                                        <span className="rounded border border-studio-border bg-studio-bg px-1 py-0.5 text-[10px] text-studio-ink-subtle">
-                                                            connected
-                                                        </span>
-                                                    )}
-                                                </span>
-                                            </button>
-                                        );
-                                    })}
-                                </div>
-                            ))
-                        ) : (
-                            <div className="px-3 py-2 text-studio-ink-muted">
-                                {repos.length === 0
-                                    ? 'No repositories loaded yet. Type owner/repo or connect GitHub.'
-                                    : 'No matching repositories.'}
-                            </div>
-                        )}
-
-                        {showCustomOption && (
-                            <button
-                                type="button"
-                                role="option"
-                                aria-selected={false}
-                                onMouseDown={(e) => {
-                                    e.preventDefault();
-                                    selectRepo(trimmedQuery);
-                                }}
-                                className="flex w-full items-center justify-between border-t border-studio-border px-2.5 py-1.5 text-left text-studio-accent hover:bg-studio-subtle"
-                            >
-                                <span className="truncate font-mono">Use &quot;{trimmedQuery}&quot;</span>
-                            </button>
-                        )}
+            {showOptions && (
+                <div className="absolute right-0 left-0 z-30 mt-1 overflow-hidden rounded-lg border border-studio-border bg-white font-normal shadow-lg">
+                    <div
+                        role="listbox"
+                        aria-label="Repositories"
+                        id={listboxId}
+                        aria-busy={loading}
+                        className="max-h-[min(15rem,34dvh)] overflow-auto overscroll-contain text-sm"
+                    >
+                        {!loading &&
+                            options.map((option, i) => {
+                                const custom = option.kind === 'custom';
+                                const name = custom ? option.fullName : option.repo.full_name;
+                                const disabled = !custom && option.disabled;
+                                return (
+                                    <button
+                                        key={name}
+                                        type="button"
+                                        tabIndex={-1}
+                                        role="option"
+                                        id={`${listboxId}-${i}`}
+                                        aria-selected={active === i}
+                                        disabled={disabled}
+                                        className="flex min-h-10 w-full items-center justify-between gap-2 px-3 py-2 text-left aria-selected:bg-indigo-50 aria-selected:text-studio-accent disabled:text-studio-ink-subtle"
+                                        onPointerMove={() => setActive(i)}
+                                        onMouseDown={(e) => e.preventDefault()}
+                                        onClick={() => select(option)}
+                                    >
+                                        <span>
+                                            {custom ? 'Use ' : ''}
+                                            {name}
+                                        </span>
+                                        {!custom && (
+                                            <span className="text-xs">
+                                                {disabled ? 'Connected' : option.repo.private ? 'Private' : ''}
+                                            </span>
+                                        )}
+                                    </button>
+                                );
+                            })}
                     </div>
-
-                    <div className="flex items-center justify-between gap-2 border-t border-studio-border bg-studio-bg px-2.5 py-1.5 text-[11px] text-studio-ink-muted">
-                        {!githubConnected && githubOAuthEnabled ? (
-                            <a
-                                href={connectHref}
-                                onMouseDown={(e) => e.stopPropagation()}
-                                className="font-medium text-studio-accent hover:underline"
-                            >
-                                Connect GitHub to load repos
-                            </a>
-                        ) : (
+                    {(loading || !options.length) && (
+                        <p role="status" className="muted p-3">
+                            {loading
+                                ? 'Loading repositories…'
+                                : repos.length
+                                  ? 'No matches. Type owner/repo to add a repository.'
+                                  : 'Enter owner/repo to continue.'}
+                        </p>
+                    )}
+                    {onRefresh && (githubConnected || repos.length > 0) && (
+                        <div className="section-bar border-t border-studio-border px-3 py-1 text-xs">
                             <span>{repos.length} loaded</span>
-                        )}
-                        {onRefresh && (githubConnected || repos.length > 0) && (
                             <button
                                 type="button"
                                 disabled={loading}
-                                onMouseDown={(e) => {
-                                    e.preventDefault();
-                                    onRefresh();
-                                }}
-                                className="font-medium text-studio-ink transition-colors hover:text-studio-accent disabled:opacity-50"
+                                className="btn btn-plain btn-sm"
+                                onClick={onRefresh}
                             >
-                                {loading ? 'Refreshing…' : 'Refresh'}
+                                Refresh
                             </button>
-                        )}
-                    </div>
+                        </div>
+                    )}
                 </div>
             )}
-
-            {error && <p className="mt-1 text-[11px] text-rose-700">{error}</p>}
-            {!open && !githubConnected && githubOAuthEnabled && repos.length === 0 && !loading && (
-                <p className="mt-1 text-[11px] text-studio-ink-muted">
-                    <a
-                        href={connectHref}
-                        className="font-medium text-studio-accent underline decoration-studio-accent/40 underline-offset-2 hover:text-studio-accent-hover"
-                    >
+            {validation && !open && (
+                <p role="alert" className="mt-1 text-sm text-rose-800">
+                    {validation}
+                </p>
+            )}
+            {error && (
+                <p role="alert" className="mt-1 text-sm text-rose-800">
+                    {error}
+                </p>
+            )}
+            {!githubConnected && githubOAuthEnabled && !repos.length && !loading && (
+                <p className="muted mt-1">
+                    <a className="font-semibold text-studio-accent hover:underline" href={connectHref}>
                         Connect GitHub
                     </a>{' '}
-                    to search your repos.
+                    to search repositories.
                 </p>
             )}
         </div>

@@ -17,12 +17,12 @@ export const DELIVERY_STAGE_META: Record<DeliveryStage, { label: string; classNa
     dispatching: {
         label: 'Dispatching',
         className: 'border-sky-200 bg-sky-50 text-sky-800',
-        hint: 'Handoff to the agent runtime is currently in progress. Check status rather than replaying.',
+        hint: 'The agent runtime is receiving this request. Check its status before taking further action.',
     },
     queued: {
         label: 'Queued',
         className: 'border-indigo-200 bg-indigo-50 text-indigo-800',
-        hint: 'Queued inside an open agent session. Check status rather than starting a duplicate run.',
+        hint: 'An open agent session has queued the request. A second run could duplicate work.',
     },
     dispatched: {
         label: 'Dispatched',
@@ -37,7 +37,7 @@ export const DELIVERY_STAGE_META: Record<DeliveryStage, { label: string; classNa
     uncertain: {
         label: 'Uncertain',
         className: 'border-amber-200 bg-amber-50 text-amber-800',
-        hint: 'Handoff started, but its outcome could not be confirmed. Check status rather than replaying.',
+        hint: 'Handoff started, but its outcome could not be confirmed. Check the agent session before sending another request.',
     },
 };
 
@@ -106,7 +106,7 @@ export function primaryDeliveryTimestamp(item: {
         return { label: 'Claimed', iso: item.claimed_at };
     }
     if (item.acked_at) {
-        return { label: 'Acked', iso: item.acked_at };
+        return { label: 'Acknowledged', iso: item.acked_at };
     }
     if (item.updated_at) {
         return { label: 'Updated', iso: item.updated_at };

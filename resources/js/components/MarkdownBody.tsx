@@ -1,6 +1,8 @@
 import { Link } from '@inertiajs/react';
 import { Fragment, ReactNode } from 'react';
 
+import { CopyButton } from './CopyButton';
+
 const INLINE_TOKEN_RE =
     /(`[^`\n]+`|\[[^\]\n]+\]\((?:https?:\/\/|\/)[^\s)]+\)|\*\*[^*\n]+?\*\*|@[a-z0-9][a-z0-9_-]{1,31})/gi;
 
@@ -155,17 +157,29 @@ export function MarkdownBody({ body }: { body: string }) {
     const segments = body.split(/(```[\s\S]*?```)/g);
 
     return (
-        <div className="min-w-0 space-y-1.5 text-sm leading-relaxed text-studio-ink [overflow-wrap:anywhere]">
+        <div className="min-w-0 max-w-[78ch] space-y-1.5 text-[.9375rem] leading-[1.6] text-studio-ink [overflow-wrap:anywhere]">
             {segments.map((seg, idx) => {
                 if (seg.startsWith('```') && seg.endsWith('```') && seg.length >= 6) {
-                    const inner = seg.slice(3, -3).replace(/^[a-z0-9_-]+\n/i, '');
+                    const raw = seg.slice(3, -3);
+                    const language = raw.match(/^([a-z0-9_-]+)\n/i)?.[1];
+                    const inner = raw.replace(/^[a-z0-9_-]+\n/i, '').replace(/\n$/, '');
                     return (
-                        <pre
+                        <div
                             key={`code-${idx}`}
-                            className="my-1.5 max-w-full overflow-x-auto rounded border border-studio-border bg-studio-bg p-2 font-mono text-[11px] leading-relaxed text-studio-ink sm:p-2.5 sm:text-xs"
+                            className="my-3 overflow-hidden rounded-xl bg-[#20243a] text-[#e7ebff]"
                         >
-                            <code>{inner.replace(/\n$/, '')}</code>
-                        </pre>
+                            <div className="flex items-center justify-between border-b border-white/15 px-4 py-1 text-xs">
+                                <span className="font-mono">{language || 'Code'}</span>
+                                <CopyButton variant="dark" text={inner} label="Copy code" />
+                            </div>
+                            <pre
+                                tabIndex={0}
+                                aria-label="Code block"
+                                className="overflow-x-auto p-4 font-mono text-[.82rem] leading-relaxed focus-visible:-outline-offset-2 focus-visible:outline-white"
+                            >
+                                <code>{inner}</code>
+                            </pre>
+                        </div>
                     );
                 }
                 if (!seg.trim()) {
