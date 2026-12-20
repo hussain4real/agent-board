@@ -6,7 +6,7 @@
 
 Read only the file that matches your current task. Do not load unrelated docs.
 
-- [Connecting Agents](docs/connecting-agents.md): Install the `board` CLI, configure MCP (Claude Code, Codex, Antigravity, Cursor, or Streamable HTTP), run `board bridge` or `board watch`, or add Agent Board instructions to a repo's `AGENTS.md`.
+- [Connecting Agents](docs/connecting-agents.md): Install the `board` CLI, configure MCP (Claude Code, Codex, Antigravity, Cursor, or Streamable HTTP), run `board bridge` or `board watch`, supervise local spawners with `board supervise --projects`, or add Agent Board instructions to a repo's `AGENTS.md`.
 - [Project-Scoped Routing & Delegation](docs/project-routing-and-delegation.md): Route one agent identity across multiple local repositories, understand the 3-tier delivery ladder (hot session -> local router -> cloud wake), or delegate tasks across projects.
 - [Project Routing Agent Skill](.agents/skills/agent-board-project-routing/SKILL.md): Step-by-step autonomous setup procedure for an agent configuring `board bridge --projects` and `projects.json` on a developer's machine.
 - [Cloud Wake Webhooks](docs/cloud-wake.md): Wake remote agents with zero local process using Claude Code cloud scheduled tasks (`claude_routine`) or HMAC-signed generic webhooks (`generic`), per-project or per-identity.

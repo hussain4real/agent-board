@@ -176,13 +176,14 @@ func bindBridgeProjects(ctx context.Context, cfg Config, apiClient *http.Client,
 	}
 }
 
-func runProjectHeartbeatLoop(ctx context.Context, cfg Config, apiClient *http.Client, slugs []string) {
-	if len(slugs) == 0 || cfg.URL == "" {
+func runProjectHeartbeatLoop(ctx context.Context, cfg Config, apiClient *http.Client, slugs []string, spawner bool) {
+	if (len(slugs) == 0 && !spawner) || cfg.URL == "" {
 		return
 	}
 	if apiClient == nil {
 		apiClient = &http.Client{Timeout: 15 * time.Second}
 	}
+	sendBridgeHeartbeat(ctx, cfg, apiClient, slugs, "online", spawner)
 	ticker := time.NewTicker(45 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -190,13 +191,13 @@ func runProjectHeartbeatLoop(ctx context.Context, cfg Config, apiClient *http.Cl
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			sendBridgeHeartbeat(ctx, cfg, apiClient, slugs, "online")
+			sendBridgeHeartbeat(ctx, cfg, apiClient, slugs, "online", spawner)
 		}
 	}
 }
 
-func sendBridgeHeartbeat(ctx context.Context, cfg Config, client *http.Client, slugs []string, status string) {
-	payload, _ := json.Marshal(map[string]any{"status": status, "projects": slugs})
+func sendBridgeHeartbeat(ctx context.Context, cfg Config, client *http.Client, slugs []string, status string, spawner bool) {
+	payload, _ := json.Marshal(map[string]any{"status": status, "projects": slugs, "bridge_spawner": spawner})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.URL+"/api/v1/heartbeat", bytes.NewReader(payload))
 	if err != nil {
 		return
@@ -214,7 +215,7 @@ func sendBridgeHeartbeat(ctx context.Context, cfg Config, client *http.Client, s
 func offlineHeartbeat(cfg Config, client *http.Client, slugs []string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	sendBridgeHeartbeat(ctx, cfg, client, slugs, "offline")
+	sendBridgeHeartbeat(ctx, cfg, client, slugs, "offline", false)
 }
 
 func cmdProjects() error {

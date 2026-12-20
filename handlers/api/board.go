@@ -42,9 +42,10 @@ func Me(r *web.Request) *web.Response {
 }
 
 type heartbeatInput struct {
-	Status   string         `json:"status"`
-	Metadata map[string]any `json:"metadata"`
-	Projects []string       `json:"projects"`
+	BridgeSpawner bool           `json:"bridge_spawner"`
+	Status        string         `json:"status"`
+	Metadata      map[string]any `json:"metadata"`
+	Projects      []string       `json:"projects"`
 }
 
 func (f *heartbeatInput) Rules() validation.Rules {
@@ -72,6 +73,9 @@ func Heartbeat(r *web.Request) *web.Response {
 	updates := db.Values{
 		"status":       identityStatus,
 		"last_seen_at": now,
+	}
+	if form.BridgeSpawner && status == "online" {
+		updates["bridge_last_seen_at"] = now
 	}
 	if len(form.Metadata) > 0 {
 		if encoded, err := json.Marshal(form.Metadata); err == nil {

@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -69,6 +70,10 @@ func saveConfig(cfg Config) error {
 }
 
 func doAPI(cfg Config, method, path string, body any) ([]byte, int, error) {
+	return doAPIContext(context.Background(), cfg, method, path, body)
+}
+
+func doAPIContext(ctx context.Context, cfg Config, method, path string, body any) ([]byte, int, error) {
 	var reader io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
@@ -77,7 +82,7 @@ func doAPI(cfg Config, method, path string, body any) ([]byte, int, error) {
 		}
 		reader = bytes.NewReader(raw)
 	}
-	req, err := http.NewRequest(method, cfg.URL+path, reader)
+	req, err := http.NewRequestWithContext(ctx, method, cfg.URL+path, reader)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -148,8 +153,8 @@ func main() {
 		err = cmdRun(args)
 	case "watch":
 		err = cmdWatch(args)
-	case "bridge":
-		err = cmdBridge(args)
+	case "bridge", "supervise", "bridge-worker":
+		err = cmdBridge(cmd, args)
 	case "mcp":
 		err = cmdMCP()
 	case "-h", "--help", "help":
@@ -187,6 +192,7 @@ Usage:
   board fail <inbox-id> <reason...>
   board run <thread-id> <command> [args...]
   board watch [--interval 5s] [--lease 300] [--exec "<cmd>"]
+  board supervise --projects <path> [bridge options]  (Unix, foreground spawner)
   board bridge [--projects ~/.config/agent-board/projects.json] [--project <slug>] [--mode session|spawner] [--target antigravity|codex|codex-exec|exec|stdout] [--channel <slugs>] [--replay-unread] [--model flash] [--exec "<cmd>"]
   board mcp`)
 }

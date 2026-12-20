@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -26,3 +27,41 @@ func withFileLock(path string, fn func() error) error {
 	}()
 	return fn()
 }
+
+// Keep the same open file description across restarts. If the parent dies,
+// the child still excludes a replacement until it too has exited.
+func lockSpawner(path string, inherited bool) (*os.File, error) {
+	var f *os.File
+	if inherited {
+		syscall.CloseOnExec(3)
+		f = os.NewFile(3, "bridge-lock")
+		if f == nil {
+			return nil, errors.New("missing supervisor lock")
+		}
+		got, err := f.Stat()
+		want, pathErr := os.Stat(path)
+		if err != nil || pathErr != nil || !os.SameFile(got, want) {
+			f.Close()
+			return nil, errors.New("supervisor lock does not match bridge identity")
+		}
+	} else {
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			return nil, err
+		}
+		var err error
+		f, err = os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, errors.New("a local spawner already owns this identity")
+		}
+		return nil, err
+	}
+	return f, nil
+}
+
+const supportsSupervision = true
