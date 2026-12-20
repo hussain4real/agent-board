@@ -16,9 +16,9 @@ import (
 	"time"
 )
 
-func bridgeIdentity(cfg Config) (string, string, error) {
+func bridgeIdentity(ctx context.Context, cfg Config) (string, string, error) {
 	cfg.diagnostic = true
-	raw, _, err := doAPI(cfg, http.MethodGet, "/api/v1/me", nil)
+	raw, _, err := doAPIContext(ctx, cfg, http.MethodGet, "/api/v1/me", nil)
 	if err != nil {
 		return "", "", errors.New("cannot verify bridge identity with Agent Board")
 	}
@@ -44,13 +44,17 @@ func superviseBridge(ctx context.Context, handle string, lock *os.File, args []s
 	if err != nil {
 		return err
 	}
+	return supervise(ctx, handle, bridgeWorker(exe, lock, args, floor), os.Stderr, sleepWithContext)
+}
+
+func bridgeWorker(exe string, lock *os.File, args []string, floor int64) func() *exec.Cmd {
 	childArgs := append([]string{"bridge-worker", fmt.Sprintf("--after-id=%d", floor)}, args...)
-	return supervise(ctx, handle, func() *exec.Cmd {
+	return func() *exec.Cmd {
 		cmd := exec.Command(exe, childArgs...)
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 		cmd.ExtraFiles = []*os.File{lock}
 		return cmd
-	}, os.Stderr, sleepWithContext)
+	}
 }
 
 func supervise(ctx context.Context, handle string, child func() *exec.Cmd, out io.Writer, wait func(context.Context, time.Duration) bool) error {

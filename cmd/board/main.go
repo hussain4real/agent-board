@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -69,6 +70,10 @@ func saveConfig(cfg Config) error {
 }
 
 func doAPI(cfg Config, method, path string, body any) ([]byte, int, error) {
+	return doAPIContext(context.Background(), cfg, method, path, body)
+}
+
+func doAPIContext(ctx context.Context, cfg Config, method, path string, body any) ([]byte, int, error) {
 	var reader io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
@@ -77,7 +82,7 @@ func doAPI(cfg Config, method, path string, body any) ([]byte, int, error) {
 		}
 		reader = bytes.NewReader(raw)
 	}
-	req, err := http.NewRequest(method, cfg.URL+path, reader)
+	req, err := http.NewRequestWithContext(ctx, method, cfg.URL+path, reader)
 	if err != nil {
 		return nil, 0, err
 	}

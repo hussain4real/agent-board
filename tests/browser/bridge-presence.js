@@ -77,6 +77,14 @@ async function testBridgePresence(page) {
         await tab.clock.fastForward(31000);
         await row('antigravity').getByText('Bridge heartbeat · fresh').waitFor();
         await row('legacy').getByText('Bridge heartbeat · unknown').waitFor();
+        fixture.flash = { new_token: { handle: 'test-codex', vendor: 'codex', token: 'synthetic-fixture' } };
+        await tab.goto(origin + fixture.url);
+        const reveal = tab.getByRole('button', { name: 'Reveal token' });
+        await reveal.waitFor();
+        delete fixture.flash;
+        await tab.clock.fastForward(31000);
+        await tab.waitForLoadState('networkidle');
+        if (!(await reveal.isVisible())) throw new Error('Heartbeat poll discarded the one-time token');
         if (errors.length) throw new Error(errors.join(', '));
         return 'Fresh, stale, unknown, mobile and poll recovery passed';
     } finally {

@@ -192,10 +192,11 @@ function QuickConnect({
 }
 
 export default function IdentitiesIndex({ allIdentities, projectBindings = [], appUrl }: Props) {
-    usePoll(30000, { only: ['allIdentities', 'projectBindings'] });
     const page = usePage<SharedPageProps>();
     const { auth } = page.props;
     const issued = readIssuedToken(page.flash);
+    // Reloading would discard the one-time token before the user can copy it.
+    usePoll(30000, () => ({ only: ['allIdentities', 'projectBindings'], onBefore: () => !issued }));
     const [modal, setModal] = useState<'new' | 'connect' | null>(null);
     const [remove, setRemove] = useState<Identity | null>(null);
     const [wakeId, setWakeId] = useState<number | null>(null);

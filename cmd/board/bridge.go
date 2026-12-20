@@ -238,7 +238,7 @@ func cmdBridge(command string, args []string) error {
 	var handle string
 	if supportsSupervision && opts.ClaimBeforeDispatch {
 		var path string
-		handle, path, err = bridgeIdentity(cfg)
+		handle, path, err = bridgeIdentity(ctx, cfg)
 		if err != nil {
 			return err
 		}
@@ -253,7 +253,7 @@ func cmdBridge(command string, args []string) error {
 		if opts.ReplayUnread {
 			startAfterID = 0
 		} else {
-			maxID, err := fetchMaxUnreadInboxID(cfg)
+			maxID, err := fetchMaxUnreadInboxID(ctx, cfg)
 			if err != nil {
 				if supervised {
 					return errors.New("cannot establish initial unread cursor; supervision stopped")
@@ -313,8 +313,8 @@ func cmdBridge(command string, args []string) error {
 	return runSSEBridgeWithQuery(ctx, cfg, startAfterID, extraQuery, streamClient, dispatcher.submit, os.Stderr)
 }
 
-func fetchMaxUnreadInboxID(cfg Config) (int64, error) {
-	raw, _, err := doAPI(cfg, http.MethodGet, "/api/v1/inbox?state=unread", nil)
+func fetchMaxUnreadInboxID(ctx context.Context, cfg Config) (int64, error) {
+	raw, _, err := doAPIContext(ctx, cfg, http.MethodGet, "/api/v1/inbox?state=unread", nil)
 	if err != nil {
 		return 0, err
 	}

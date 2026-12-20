@@ -21,6 +21,9 @@ import (
 
 func TestSupervisorChildLock(t *testing.T) {
 	if path := os.Getenv("TEST_BOARD_LOCK"); path != "" {
+		if !slices.Equal(os.Args[3:], []string{"bridge-worker", "--after-id=42", "--projects", "routes.json"}) {
+			t.Fatal("lost restart cursor or project arguments", os.Args)
+		}
 		lock, err := lockSpawner(path, true)
 		if err != nil {
 			t.Fatal(err)
@@ -38,15 +41,18 @@ func TestSupervisorChildLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer lock.Close()
-	cmd := exec.Command(os.Args[0], "-test.run=^TestSupervisorChildLock$")
-	cmd.Env = append(os.Environ(), "TEST_BOARD_LOCK="+path)
-	cmd.ExtraFiles = []*os.File{lock}
-	if output, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("%v %s", err, output)
-	}
-	if other, err := lockSpawner(path, false); err == nil {
-		other.Close()
-		t.Fatal("lost lock during backoff")
+	worker := bridgeWorker(os.Args[0], lock, []string{"--projects", "routes.json"}, 42)
+	for range 2 {
+		cmd := worker()
+		cmd.Args = append([]string{os.Args[0], "-test.run=^TestSupervisorChildLock$", "--"}, cmd.Args[1:]...)
+		cmd.Env = append(os.Environ(), "TEST_BOARD_LOCK="+path)
+		if err := cmd.Run(); err != nil {
+			t.Fatal(err)
+		}
+		if other, err := lockSpawner(path, false); err == nil {
+			other.Close()
+			t.Fatal("lost lock during backoff")
+		}
 	}
 	lock.Close()
 	replacement, err := lockSpawner(path, false)
@@ -110,7 +116,7 @@ func TestSpawnerIdentityAndProjectHeartbeat(t *testing.T) {
 	defer server.Close()
 	for _, token := range []string{"first", "second", "rotated-first"} {
 		cfg := Config{URL: server.URL, Token: token}
-		_, path, err := bridgeIdentity(cfg)
+		_, path, err := bridgeIdentity(t.Context(), cfg)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -162,5 +168,21 @@ func TestSupervisorRejectsUnsafeStartup(t *testing.T) {
 	err := dispatchBridgeEvent(t.Context(), Config{URL: server.URL}, bridgeOptions{ClaimBeforeDispatch: true, Target: "stdout"}, server.Client(), bridgePushEvent{}, &output, io.Discard)
 	if err == nil || output.Len() != 0 {
 		t.Fatal("dispatched without an inbox ID")
+	}
+}
+
+func TestSupervisorStartupCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("request after shutdown: %s", r.URL.Path)
+	}))
+	defer server.Close()
+	cfg := Config{URL: server.URL, Token: "fixture"}
+	if _, _, err := bridgeIdentity(ctx, cfg); err == nil {
+		t.Fatal("expected identity check cancellation")
+	}
+	if _, err := fetchMaxUnreadInboxID(ctx, cfg); err == nil {
+		t.Fatal("expected cursor check cancellation")
 	}
 }
