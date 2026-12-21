@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -34,6 +35,9 @@ func SetSSEHeaders(h http.Header) {
 	h.Set("X-Accel-Buffering", "no")
 }
 
+// Reconcile finds missed events using the attempts already written on this stream.
+type Reconcile func(context.Context, map[int64]int) ([]InboxPushEvent, error)
+
 // ServeStream writes SSE retry directive, replays catchUp events, and streams live events
 // until ctx cancels or the client disconnects.
 func ServeStream(
@@ -41,6 +45,7 @@ func ServeStream(
 	w io.Writer,
 	catchUp []InboxPushEvent,
 	subCh <-chan InboxPushEvent,
+	reconcile Reconcile,
 	encode func(InboxPushEvent) (eventName string, payload []byte, err error),
 ) error {
 	if _, err := io.WriteString(w, "retry: 2000\n\n"); err != nil {
@@ -87,6 +92,24 @@ func ServeStream(
 		case <-ticker.C:
 			if _, err := io.WriteString(w, ": keepalive\n\n"); err != nil {
 				return nil
+			}
+			if reconcile == nil {
+				continue
+			}
+			poll, cancel := context.WithTimeout(ctx, 5*time.Second)
+			missed, err := reconcile(poll, sent)
+			cancel()
+			if ctx.Err() != nil {
+				return nil
+			}
+			if err != nil {
+				slog.WarnContext(ctx, "Could not reconcile spawner inbox", "error", err)
+				continue
+			}
+			for _, ev := range missed {
+				if !emit(ev) {
+					return nil
+				}
 			}
 		}
 	}

@@ -17,7 +17,6 @@ import (
 	"go.laravel.com/web"
 
 	"app/models"
-	"app/services"
 	"app/services/board"
 	"app/services/commands"
 	"app/services/githubclient"
@@ -619,24 +618,15 @@ func StreamInbox(r *web.Request) *web.Response {
 		unsubscribe()
 		return web.Fail(err)
 	}
+	var reconcile inboxhub.Reconcile
 	if mode == inboxhub.ModeSpawner {
-		if svcs := services.From(r); svcs != nil && svcs.InboxHub != nil && svcs.WakeGraceDelay > 0 {
-			now := date.Now(r).UTC()
-			ready := make([]inboxhub.InboxPushEvent, 0, len(catchUp))
-			for _, ev := range catchUp {
-				if svcs.InboxHub.HasSubscriber(actor.ID, ev.ProjectID, inboxhub.ModeSession) &&
-					now.Sub(ev.CreatedAt) < svcs.WakeGraceDelay {
-					continue
-				}
-				ready = append(ready, ev)
-			}
-			catchUp = ready
-		}
+		catchUp = board.ReadyForSpawner(r, actor.ID, catchUp)
+		reconcile = board.SpawnerReconciler(actor, afterID, projectIDs)
 	}
 
 	res := web.Stream(func(w io.Writer) error {
 		defer unsubscribe()
-		return inboxhub.ServeStream(r.Context(), w, catchUp, subCh, func(ev inboxhub.InboxPushEvent) (string, []byte, error) {
+		return inboxhub.ServeStream(r.Context(), w, catchUp, subCh, reconcile, func(ev inboxhub.InboxPushEvent) (string, []byte, error) {
 			data, marshalErr := json.Marshal(ev)
 			return "inbox.item", data, marshalErr
 		})
