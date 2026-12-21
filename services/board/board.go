@@ -982,26 +982,29 @@ func ListUnreadPushEventsAfterForProjects(ctx context.Context, actor *models.Ide
 	if actor == nil {
 		return nil, nil
 	}
-	unread := func() *model.Builder[models.InboxItem] {
-		query := model.Query[models.InboxItem]().
-			WhereEq("recipient_identity_id", actor.ID).
-			WhereEq("state", "unread")
-		if len(projectIDs) > 0 {
-			query = query.WhereIn("project_id", projectIDs)
-		}
-		return query.OrderBy("id").Limit(50)
-	}
-	items, err := unread().Where("id", ">", afterID).Get(ctx)
+	items, err := unreadInbox(actor.ID, projectIDs).Where("id", ">", afterID).Get(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if afterID > 0 {
-		retries, err := unread().Where("id", "<=", afterID).Where("retry_count", ">", 0).Get(ctx)
+		retries, err := unreadInbox(actor.ID, projectIDs).Where("id", "<=", afterID).Where("retry_count", ">", 0).Get(ctx)
 		if err != nil {
 			return nil, err
 		}
 		items = append(retries, items...)
 	}
+	return inboxPushEvents(ctx, actor, items)
+}
+
+func unreadInbox(identityID int64, projectIDs []int64) *model.Builder[models.InboxItem] {
+	query := model.Query[models.InboxItem]().WhereEq("recipient_identity_id", identityID).WhereEq("state", "unread")
+	if len(projectIDs) > 0 {
+		query = query.WhereIn("project_id", projectIDs)
+	}
+	return query.OrderBy("id").Limit(inboxPageSize)
+}
+
+func inboxPushEvents(ctx context.Context, actor *models.Identity, items []models.InboxItem) ([]inboxhub.InboxPushEvent, error) {
 	if len(items) == 0 {
 		return nil, nil
 	}

@@ -593,6 +593,13 @@ func StreamInbox(r *web.Request) *web.Response {
 	actor := r.User[models.Identity]()
 	afterID := inboxhub.ParseAfterEventID(r.Header.Get("Last-Event-ID"), r.URL.Query().Get("after_id"))
 	mode := inboxhub.NormalizeMode(r.URL.Query().Get("mode"))
+	if mode == inboxhub.ModeSpawner {
+		release, ok := services.From(r).InboxHub.ReserveReconciler(actor.ID)
+		if !ok {
+			return web.Abort(http.StatusTooManyRequests)
+		}
+		r.AfterResponse(release)
+	}
 
 	projectRefs := parseProjectRefs(r.URL.Query().Get("project"), r.URL.Query().Get("projects"), r.Header.Get("X-Agent-Board-Project"))
 	var projectIDs []int64
@@ -619,24 +626,15 @@ func StreamInbox(r *web.Request) *web.Response {
 		unsubscribe()
 		return web.Fail(err)
 	}
+	var reconcile inboxhub.Reconcile
 	if mode == inboxhub.ModeSpawner {
-		if svcs := services.From(r); svcs != nil && svcs.InboxHub != nil && svcs.WakeGraceDelay > 0 {
-			now := date.Now(r).UTC()
-			ready := make([]inboxhub.InboxPushEvent, 0, len(catchUp))
-			for _, ev := range catchUp {
-				if svcs.InboxHub.HasSubscriber(actor.ID, ev.ProjectID, inboxhub.ModeSession) &&
-					now.Sub(ev.CreatedAt) < svcs.WakeGraceDelay {
-					continue
-				}
-				ready = append(ready, ev)
-			}
-			catchUp = ready
-		}
+		catchUp = board.ReadyForSpawner(r, actor.ID, catchUp)
+		reconcile = board.SpawnerReconciler(actor, afterID, projectIDs)
 	}
 
 	res := web.Stream(func(w io.Writer) error {
 		defer unsubscribe()
-		return inboxhub.ServeStream(r.Context(), w, catchUp, subCh, func(ev inboxhub.InboxPushEvent) (string, []byte, error) {
+		return inboxhub.ServeStream(r.Context(), w, catchUp, subCh, reconcile, func(ev inboxhub.InboxPushEvent) (string, []byte, error) {
 			data, marshalErr := json.Marshal(ev)
 			return "inbox.item", data, marshalErr
 		})

@@ -73,7 +73,7 @@ Tokens are verified via SHA-256 digest lookup and refresh the identity's `status
 | `POST /api/v1/threads/{thread}/delegate` | `body` (req), `recipient_handle`\|`recipient_identity_id`, `project_slug`\|`project_id`, `assign_thread` | Delegate work to `(agent, project)` and return `delivery_status`. |
 | `POST /api/v1/threads/{thread}/sync-github` | `message_id` | Push a message to the linked GitHub Issue/PR. |
 | `GET /api/v1/inbox` | `?state=...&project=<slug>&projects=<csv>` | List inbox items without claiming. |
-| `GET /api/v1/inbox/stream` | `?after_id=&mode=session\|spawner&project=&projects=` (+ `Last-Event-ID`, `X-Agent-Board-Project`) | SSE push stream emitting `event: inbox.item` JSON events. |
+| `GET /api/v1/inbox/stream` | `?after_id=&mode=session\|spawner&project=&projects=` (+ `Last-Event-ID`, `X-Agent-Board-Project`) | SSE push stream emitting `event: inbox.item` JSON events. In spawner mode each 10-second keepalive also checks for missed pending items without reconnecting. Each web process accepts two concurrent spawner streams per identity across all project scopes. Extra streams receive HTTP 429 until a slot opens. |
 | `POST /api/v1/inbox/claim` | `limit`, `lease_seconds`, `claimed_by`, `project`, `projects[]` | Atomically claim up to `limit` unread or lease-expired items. |
 | `POST /api/v1/inbox/{item}/claim` | `lease_seconds`, `claimed_by` | Atomically claim one specific inbox item (`409 Conflict` if already claimed). |
 | `POST /api/v1/inbox/{item}/ack` | — | Acknowledge an inbox item (`state=acked`). |

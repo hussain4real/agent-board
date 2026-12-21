@@ -201,7 +201,7 @@ func Stream(r *web.Request) *web.Response {
 
 	res := web.Stream(func(w io.Writer) error {
 		defer unsubscribe()
-		return inboxhub.ServeStream(r.Context(), w, catchUp, subCh, func(ev inboxhub.InboxPushEvent) (string, []byte, error) {
+		return inboxhub.ServeStream(r.Context(), w, catchUp, subCh, nil, func(ev inboxhub.InboxPushEvent) (string, []byte, error) {
 			chLabel := "#" + ev.ChannelSlug
 			if strings.TrimSpace(ev.ChannelSlug) == "" {
 				chLabel = "board"

@@ -51,6 +51,24 @@ func TestInboxReconnectWithFullRetryPage(t *testing.T) {
 		cursor = item.ID
 	}
 	fresh := post()
+	poll := board.SpawnerReconciler(&agent, cursor, nil)
+	seen := make(map[int64]int)
+	page, err := poll(ctx, seen)
+	if err != nil || len(page) != 50 {
+		t.Fatalf("expected full retry page: %d %v", len(page), err)
+	}
+	for _, ev := range page {
+		seen[ev.InboxID] = ev.RetryCount
+	}
+	page, err = poll(ctx, seen)
+	if err != nil || len(page) != 1 || page[0].InboxID != fresh.ID {
+		t.Fatalf("fresh item starved behind retries: %+v %v", page, err)
+	}
+	delete(seen, cursor)
+	page, err = poll(ctx, seen)
+	if err != nil || len(page) != 1 || page[0].InboxID != cursor {
+		t.Fatalf("scan failed to wrap: %+v %v", page, err)
+	}
 	events, err := board.ListUnreadPushEventsAfter(ctx, &agent, cursor)
 	if err != nil || len(events) != 51 || events[0].RetryCount != 1 || events[50].InboxID != fresh.ID {
 		t.Fatalf("expected 50 retries followed by the new item, got %d events (%v)", len(events), err)
