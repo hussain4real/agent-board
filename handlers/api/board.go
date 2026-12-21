@@ -17,6 +17,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/models"
+	"app/services"
 	"app/services/board"
 	"app/services/commands"
 	"app/services/githubclient"
@@ -592,6 +593,13 @@ func StreamInbox(r *web.Request) *web.Response {
 	actor := r.User[models.Identity]()
 	afterID := inboxhub.ParseAfterEventID(r.Header.Get("Last-Event-ID"), r.URL.Query().Get("after_id"))
 	mode := inboxhub.NormalizeMode(r.URL.Query().Get("mode"))
+	if mode == inboxhub.ModeSpawner {
+		release, ok := services.From(r).InboxHub.ReserveReconciler(actor.ID)
+		if !ok {
+			return web.Abort(http.StatusTooManyRequests)
+		}
+		r.AfterResponse(release)
+	}
 
 	projectRefs := parseProjectRefs(r.URL.Query().Get("project"), r.URL.Query().Get("projects"), r.Header.Get("X-Agent-Board-Project"))
 	var projectIDs []int64

@@ -61,15 +61,36 @@ type subscriber struct {
 
 // Hub is an in-process per-identity pub/sub hub for real-time inbox notifications.
 type Hub struct {
-	mu   sync.RWMutex
-	subs map[int64]map[*subscriber]struct{}
+	mu          sync.RWMutex
+	subs        map[int64]map[*subscriber]struct{}
+	reconcilers map[int64]int
 }
 
 // New creates a ready-to-use Hub.
 func New() *Hub {
 	return &Hub{
-		subs: make(map[int64]map[*subscriber]struct{}),
+		subs:        make(map[int64]map[*subscriber]struct{}),
+		reconcilers: make(map[int64]int),
 	}
+}
+
+// ReserveReconciler allows one reconnect to overlap a draining stream.
+// All project scopes share the same identity budget in this web process.
+func (h *Hub) ReserveReconciler(identityID int64) (release func(), ok bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.reconcilers[identityID] >= 2 {
+		return nil, false
+	}
+	h.reconcilers[identityID]++
+	return sync.OnceFunc(func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.reconcilers[identityID]--
+		if h.reconcilers[identityID] == 0 {
+			delete(h.reconcilers, identityID)
+		}
+	}), true
 }
 
 // Subscribe registers an unscoped hot-session listener for identityID.

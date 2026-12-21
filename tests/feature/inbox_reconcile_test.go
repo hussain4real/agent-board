@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -191,4 +193,48 @@ func TestInboxReconciliationRespectsScopeGraceAndLeases(t *testing.T) {
 	if _, err := board.ClaimInboxItem(ctx, agent.ID, uncertain, 300, "duplicate"); !errors.Is(err, board.ErrInboxAlreadyClaimed) {
 		t.Fatalf("uncertain handoff reclaimed: %v", err)
 	}
+}
+
+func TestInboxSpawnerStreamLimit(t *testing.T) {
+	client := tests.New(t)
+	hub := services.From(client.Context()).InboxHub
+	agent, token := createAgentWithToken(t, client, "stream-worker", "codex")
+	other, otherToken := createAgentWithToken(t, client, "second-worker", "codex")
+	project := client.Create(factories.Project)
+	const path = "/api/v1/inbox/stream?mode=spawner"
+	connect := func(id int64, auth, url string, want int) func() {
+		t.Helper()
+		cancel, response := startAsyncStream(t, client, auth, url, "")
+		closeStream := sync.OnceFunc(func() {
+			cancel()
+			(<-response).AssertOK()
+		})
+		t.Cleanup(closeStream)
+		deadline := time.Now().Add(2 * time.Second)
+		for hub.SubscriberCount(id) != want {
+			if time.Now().After(deadline) {
+				t.Fatalf("expected %d subscribers for identity %d", want, id)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		return closeStream
+	}
+	first := connect(agent.ID, token, path, 1)
+	connect(agent.ID, token, path+"&project="+project.Slug, 2)
+	for _, url := range []string{path, "/api/v1/inbox/stream?mode=SPAWNER&projects=" + project.Slug} {
+		reqCtx, cancel := context.WithTimeout(t.Context(), time.Second)
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, url, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Accept", "text/event-stream")
+		res := client.Do(req)
+		cancel()
+		res.AssertStatus(http.StatusTooManyRequests)
+	}
+	connect(other.ID, otherToken, path, 1)
+	connect(agent.ID, token, "/api/v1/inbox/stream?mode=session", 3)
+	first()
+	connect(agent.ID, token, path, 3)
 }
