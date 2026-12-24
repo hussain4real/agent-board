@@ -176,3 +176,22 @@ func TestRefusesNonShadowDatabase(t *testing.T) {
 		t.Fatal("unrelated database accepted")
 	}
 }
+func TestShadowBindsResolvedSourceBeyondDatabaseAndSchemaNames(t *testing.T) {
+	first, second := fixture(t), fixture(t)
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "source.sqlite")
+	original, err := Reconcile(ctx, first, path, "shadow-test")
+	ok(t, err)
+
+	// Independent sessions have the same database and current schema name
+	// but different source tables, just as when a snapshot is replaced.
+	execSQL(t, second, "UPDATE pg_temp.messages SET body='Other snapshot' WHERE id=7")
+	if _, err = Reconcile(ctx, second, path, "shadow-test"); err == nil {
+		t.Fatal("accepted an unrelated source with the same database and schema names")
+	}
+	unchanged, err := Verify(ctx, path)
+	ok(t, err)
+	if unchanged.Generation != original.Generation || unchanged.Projection != original.Projection {
+		t.Fatal("changed a verified checkpoint after a source mismatch")
+	}
+}

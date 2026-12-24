@@ -2,6 +2,7 @@ package shadow
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	_ "embed"
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strings"
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -60,15 +62,24 @@ func begin(ctx context.Context, pg *sql.DB) (*sql.Tx, string, string, error) {
 	if err != nil {
 		return nil, "", "", errors.New("cannot open read-only source snapshot")
 	}
-	var ro, dbKey string
-	var stamp time.Time
-	err = tx.QueryRowContext(ctx, `SELECT current_setting('transaction_read_only'),
-        current_database() || '/' || current_schema(),transaction_timestamp()`).Scan(&ro, &dbKey, &stamp)
-	if err != nil || ro != "on" {
-		tx.Rollback()
-		return nil, "", "", errors.New("source must be read-only PostgreSQL")
+	// Database and schema names survive unrelated restores. Bind the snapshot
+	// to the cluster and the actual tables visible through this search path.
+	tables := make([]string, len(sources))
+	for i, s := range sources {
+		tables[i] = s.table
 	}
-	return tx, dbKey, stamp.UTC().Format(time.RFC3339Nano), nil
+	var ro, source string
+	var stamp time.Time
+	err = tx.QueryRowContext(ctx, `SELECT current_setting('transaction_read_only'),transaction_timestamp(),
+        json_build_array(c.system_identifier,d.oid,d.datname,n.oid,n.nspname,
+            ARRAY(SELECT name::regclass::oid FROM unnest(string_to_array($1,',')) AS r(name)))::text
+        FROM pg_catalog.pg_control_system() c,pg_catalog.pg_database d,pg_catalog.pg_namespace n
+        WHERE d.datname=current_database() AND n.nspname=current_schema()`, strings.Join(tables, ",")).Scan(&ro, &stamp, &source)
+	if err != nil || ro != "on" || source == "" {
+		tx.Rollback()
+		return nil, "", "", errors.New("cannot verify read-only PostgreSQL cluster and source tables")
+	}
+	return tx, fmt.Sprintf("%x", sha256.Sum256([]byte(source))), stamp.UTC().Format(time.RFC3339Nano), nil
 }
 
 // Reconcile creates a private shadow or advances a previously verified one.
