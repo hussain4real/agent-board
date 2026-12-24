@@ -2,6 +2,7 @@ import { guardUser, limit, type Principal } from './auth.ts';
 import { routeStatus } from './delivery.ts';
 import {
     Board,
+    Problem,
     check,
     hash,
     integer,
@@ -14,6 +15,14 @@ import {
     type Body,
     type Statement,
 } from './runtime.ts';
+
+export class ExpiredPairing extends Problem {
+    ref: string;
+    constructor(ref: string) {
+        super(410, 'Setup expired. Start again from your computer.');
+        this.ref = ref;
+    }
+}
 
 const supported = ['codex', 'claude-code', 'antigravity'];
 const validRepo = /^[a-z0-9][a-z0-9-]{0,38}\/[a-z0-9_][a-z0-9._-]{0,99}$/i;
@@ -49,6 +58,10 @@ async function pairing(b: Board, ref: string, u?: Principal, recoverConfirmed = 
         FROM pairings WHERE ref=?`,
         opaque(ref),
     );
+    // Cleanup only removes unconfirmed sessions. A committed confirmation
+    // remains recoverable even when its original approval window has closed.
+    if (recoverConfirmed && (!p || p.denied_at || (!p.confirmed_at && p.expires_at <= b.now)))
+        throw new ExpiredPairing(ref);
     check(p && (!u || !p.owner || p.owner === u.owner), 'Setup unavailable.', 404);
     check(
         !p.denied_at && (p.expires_at > b.now || ((u || recoverConfirmed) && p.confirmed_at)),

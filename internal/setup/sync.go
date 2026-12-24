@@ -105,6 +105,13 @@ func (c Client) Request(ctx context.Context, token, path string, input, output a
 		}
 		return ErrOffline
 	case 410:
+		if proof, ok := input.(setupProof); ok {
+			var expiry struct{ Code, Workspace, Ref string }
+			if json.NewDecoder(io.LimitReader(resp.Body, 2048)).Decode(&expiry) != nil || expiry.Code != "setup_expired" ||
+				c.Workspace == "" || expiry.Workspace != c.Workspace || expiry.Ref != proof.Ref {
+				return ErrUnavailable
+			}
+		}
 		return ErrExpired
 	case 409:
 		return ErrConflict

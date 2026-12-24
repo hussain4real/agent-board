@@ -312,3 +312,27 @@ func TestAddProjectRetainsCredentialAndRunningClaim(t *testing.T) {
 		t.Fatal("incorrect local routing")
 	}
 }
+func TestRemovedPendingApprovalAllowsFreshSetup(t *testing.T) {
+	api := relay(t)
+	ctx := t.Context()
+	vault := &memoryVault{}
+	p := Pairer{Client: Client{Origin: api.Origin}, Root: t.TempDir(), Vault: vault}
+	workspace, err := p.Client.Capabilities(ctx)
+	must(t, err)
+	st := staged{Owner: 2, Origin: api.Origin, Workspace: workspace, Folder: t.TempDir(), Ref: Secret(), Vendors: []string{"codex"}}
+	for _, v := range []string{"device", "codex"} {
+		must(t, vault.Store(ctx, grantRef(st.Ref, v), Secret()))
+	}
+	stagedData, err := json.Marshal(st)
+	must(t, err)
+	must(t, atomicWrite(p.pending(), stagedData))
+	if _, err = p.Resume(ctx); !errors.Is(err, ErrExpired) || len(vault.data) != 0 {
+		t.Fatalf("stale stage prevented fresh approval: %v", err)
+	}
+	p.Open = approveBrowser(t, api.Origin, api.Erastus, map[string]int64{"codex": 3}, 1, 3, false)
+	config, err := p.Pair(ctx, st.Folder, st.Vendors)
+	must(t, err)
+	if len(config.Routes) != 1 {
+		t.Fatal("fresh approval missing")
+	}
+}

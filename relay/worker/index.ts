@@ -4,7 +4,7 @@ import { RevokedDevice, invite, principal, signIn, signOut } from './auth.ts';
 import { beginLogin, finishLogin } from './github.ts';
 import { createSchedule, tick } from './cron.ts';
 import { job, manage } from './delivery.ts';
-import { approve, confirm, exchange, preview, review, start } from './pairing.ts';
+import { ExpiredPairing, approve, confirm, exchange, preview, review, start } from './pairing.ts';
 import { isConflict, sync } from './sync.ts';
 
 async function api(b: Board, req: Request) {
@@ -59,6 +59,8 @@ export async function handle(req: Request, b: Board) {
         return await api(b, req);
     } catch (e) {
         if (e instanceof Problem) {
+            if (e instanceof ExpiredPairing)
+                return json({ error: e.message, code: 'setup_expired', workspace: b.env.WORKSPACE, ref: e.ref }, 410);
             if (e instanceof RevokedDevice)
                 return json(
                     { error: e.message, code: 'device_revoked', workspace: b.env.WORKSPACE, device_id: e.device },

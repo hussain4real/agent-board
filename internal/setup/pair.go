@@ -71,6 +71,12 @@ type Pairer struct {
 	Root   string
 	Open   func(url, match string) error
 }
+type setupProof struct {
+	Ref    string            `json:"ref"`
+	Device string            `json:"device"`
+	Known  map[string]string `json:"known,omitempty"`
+}
+
 type staged struct {
 	Owner     int64     `json:"owner"`
 	Origin    string    `json:"origin"`
@@ -337,7 +343,7 @@ func (p Pairer) known(ctx context.Context, st staged, device string) (map[string
 		ConfirmedAt int64   `json:"confirmed_at"`
 		Existing    []Route `json:"existing"`
 	}
-	req := map[string]string{"ref": st.Ref, "device": device}
+	req := setupProof{Ref: st.Ref, Device: device}
 	if err := p.Client.Request(ctx, "", "setup-preview", req, &preview); err != nil {
 		return nil, err
 	}
@@ -388,14 +394,18 @@ func (p Pairer) known(ctx context.Context, st staged, device string) (map[string
 
 func (p Pairer) confirm(ctx context.Context, st staged, device string) (Installation, error) {
 	var config Installation
+	p.Client.Workspace = st.Workspace
 	known, err := p.known(ctx, st, device)
 	if err == nil {
-		input := map[string]any{"device": device, "ref": st.Ref, "known": known}
+		input := setupProof{Ref: st.Ref, Device: device, Known: known}
 		err = p.Client.Request(ctx, "", "setup-confirmations", input, &config)
 	}
 	if err != nil {
 		if errors.Is(err, ErrConflict) || errors.Is(err, ErrExpired) {
 			p.forgetStage(ctx, st)
+			if errors.Is(err, ErrExpired) {
+				return Installation{}, fmt.Errorf("%w, start setup again", ErrExpired)
+			}
 			return Installation{}, errors.New("approval changed or this project already has a different folder. Check existing connections and start setup again")
 		}
 		return Installation{}, ErrInterrupted

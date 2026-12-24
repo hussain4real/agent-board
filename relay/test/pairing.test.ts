@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { hash, secret } from '../worker/runtime.ts';
+import { tick } from '../worker/cron.ts';
+import { Board, hash, secret } from '../worker/runtime.ts';
 import { fixture, send } from './local.ts';
 
 async function pending() {
@@ -173,4 +174,29 @@ void test('a tab that changed accounts cannot submit the previous review, send p
     assert.equal(sql.prepare('SELECT count(*) AS n FROM messages').get()?.n, 0);
     assert.equal(sql.prepare('SELECT denied_at FROM pairings').get()?.denied_at, null);
     assert.equal((await request(erastus, path + '/approval', { deny: true }, reviewed)).status, 200);
+});
+void test('hourly cleanup expires only unfinished staging and preserves a lost confirmation', async (t) => {
+    for (const confirmed of [false, true]) {
+        const f = await pending();
+        t.after(() => f.sql.close());
+        const { code } = await (await f.approve()).json();
+        assert.ok((await f.exchange(code)).ok);
+        const previous = confirmed ? await (await f.confirm()).json() : null;
+        f.clock.now = (Math.floor(f.clock.now / 3600000) + 2) * 3600000;
+        await tick(new Board(f.env, f.clock.now));
+        const res = await f.request(null, 'setup-preview', { ref: f.ref, device: f.credentials.device });
+        if (confirmed) {
+            assert.equal(res.status, 200);
+            assert.deepEqual(await (await f.confirm()).json(), previous);
+        } else {
+            for (const response of [res, await f.confirm()]) {
+                assert.equal(response.status, 410);
+                const body = await response.json();
+                assert.equal(body.code, 'setup_expired');
+                assert.equal(body.ref, f.ref);
+                assert.equal(body.workspace, f.env.WORKSPACE);
+            }
+            assert.equal((await f.request(f.erastus, f.path)).status, 404);
+        }
+    }
 });
