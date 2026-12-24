@@ -403,7 +403,7 @@ func runHelper(ctx context.Context, root, exe string, startup, staged bool) erro
 	return runLocalHost(ctx, root, exe, startup, staged, setup.SystemVault{}, openSystem, configureStartup)
 }
 func runLocalHost(ctx context.Context, root, exe string, startup, staged bool, vault setup.Vault, opener func(string) error, register func(string, string, bool) error) error {
-	lock, err := lockSpawner(filepath.Join(root, "helper.lock"), false)
+	lock, err := lockSpawner(filepath.Join(root, "helper.lock"))
 	if err != nil {
 		return errors.New("local helper already running or unavailable")
 	}

@@ -42,8 +42,8 @@ func withFileLock(path string, fn func() error) error {
 	defer f.Close()
 	return fn()
 }
-func lockSpawner(path string, inherited bool) (*os.File, error) {
-	if inherited {
+func openSpawnerLock(path string, inheritedFD int) (*os.File, error) {
+	if inheritedFD != 0 {
 		return nil, errors.New("legacy lock inheritance is unavailable")
 	}
 	return windowsLock(path, false)

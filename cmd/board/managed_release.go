@@ -94,7 +94,7 @@ func (h *localHost) activate(key string) error {
 }
 
 func upgrade(ctx context.Context, root, exe string) error {
-	change, err := lockSpawner(filepath.Join(root, "change.lock"), false)
+	change, err := lockSpawner(filepath.Join(root, "change.lock"))
 	if err != nil {
 		return errors.New("another installation change is in progress")
 	}
@@ -141,7 +141,7 @@ func upgrade(ctx context.Context, root, exe string) error {
 func waitForExit(root string) bool {
 	// A missing control socket says nothing about children still shutting down.
 	for range 300 {
-		lock, err := lockSpawner(filepath.Join(root, "helper.lock"), false)
+		lock, err := lockSpawner(filepath.Join(root, "helper.lock"))
 		if err == nil {
 			lock.Close()
 			return true
@@ -217,12 +217,12 @@ func activateCandidate(pid int, key string, call func(localRequest) (localRespon
 }
 
 func uninstall(ctx context.Context, root, exe string, vault setup.Vault, register func(string, string, bool) error) error {
-	change, err := lockSpawner(filepath.Join(root, "change.lock"), false)
+	change, err := lockSpawner(filepath.Join(root, "change.lock"))
 	if err != nil {
 		return err
 	}
 	defer change.Close()
-	lock, err := lockSpawner(filepath.Join(root, "helper.lock"), false)
+	lock, err := lockSpawner(filepath.Join(root, "helper.lock"))
 	if err != nil {
 		return errors.New("quit the helper before uninstalling")
 	}

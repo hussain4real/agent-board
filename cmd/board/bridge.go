@@ -234,19 +234,19 @@ func cmdBridge(command string, args []string) error {
 			return errors.New("supervision manages the inbox cursor and does not accept replay or positional arguments")
 		}
 	}
-	var lock *os.File
+	var locks spawnerLocks
 	var handle string
 	if supportsSpawnerLock && opts.ClaimBeforeDispatch {
-		var path string
-		handle, path, err = bridgeIdentity(ctx, cfg)
+		var paths []string
+		handle, paths, err = bridgeIdentity(ctx, cfg)
 		if err != nil {
 			return err
 		}
-		lock, err = lockSpawner(path, command == "bridge-worker")
+		locks, err = lockIdentity(paths, command == "bridge-worker")
 		if err != nil {
 			return fmt.Errorf("@%s: %w", handle, err)
 		}
-		defer lock.Close()
+		defer locks.Close()
 	}
 	startAfterID := opts.AfterID
 	if startAfterID < 0 {
@@ -267,7 +267,7 @@ func cmdBridge(command string, args []string) error {
 	}
 
 	if command == "supervise" {
-		return superviseBridge(ctx, handle, lock, args, startAfterID)
+		return superviseBridge(ctx, handle, locks, args, startAfterID)
 	}
 	if ctx.Err() != nil {
 		return nil

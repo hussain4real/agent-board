@@ -76,13 +76,13 @@ func TestManagedControlRoundTrip(t *testing.T) {
 
 func TestManagedLegacyWorkerExclusion(t *testing.T) {
 	root := t.TempDir()
-	path := spawnerPath(root, "https://PILOT.invalid:443/", 3)
-	lock, err := lockSpawner(path, false)
+	path := spawnerPaths(root, "https://PILOT.invalid:443/", 3)[0]
+	lock, err := lockSpawner(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer lock.Close()
-	different, err := lockSpawner(spawnerPath(root, "https://pilot.invalid", 4), false)
+	different, err := lockSpawner(spawnerPaths(root, "https://pilot.invalid", 4)[0])
 	if err != nil {
 		t.Fatal("unrelated identity blocked", err)
 	}
@@ -103,7 +103,7 @@ func TestManagedLegacyWorkerExclusion(t *testing.T) {
 		t.Fatal("opened the profile during a lock conflict")
 	}
 	lock.Close()
-	available, err := lockSpawner(spawnerPath(root, cfg.Profile.Origin, cfg.Identity), false)
+	available, err := lockSpawner(spawnerPaths(root, cfg.Profile.Origin, cfg.Identity)[0])
 	if err != nil {
 		t.Fatal("stale lock", err)
 	}
@@ -167,7 +167,7 @@ func TestManagedExplicitPortExcludesOlderManualSpawners(t *testing.T) {
 	origin := "https://pilot.invalid"
 	normal := legacySpawnerPath(root, origin, 2)
 	older := legacySpawnerPath(root, origin+":443", 2)
-	active, err := lockSpawner(older, false)
+	active, err := lockSpawner(older)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,14 +181,14 @@ func TestManagedExplicitPortExcludesOlderManualSpawners(t *testing.T) {
 		t.Fatal("a partial acquisition left the canonical lock held", err)
 	}
 	for _, path := range []string{normal, older} {
-		if other, err := lockSpawner(path, false); err == nil {
+		if other, err := lockSpawner(path); err == nil {
 			other.Close()
 			t.Fatal("manual worker could start over an existing managed worker")
 		}
 	}
 	release()
 	for _, path := range []string{normal, older} {
-		other, err := lockSpawner(path, false)
+		other, err := lockSpawner(path)
 		if err != nil {
 			t.Fatal("child retained its lock", err)
 		}

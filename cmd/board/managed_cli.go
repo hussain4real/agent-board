@@ -46,7 +46,7 @@ func managedCommand(action string, args []string) error {
 	case "local-helper":
 		staged := len(args) == 1 && args[0] == "--staged"
 		if !staged {
-			lock, err := lockSpawner(filepath.Join(root, "change.lock"), false)
+			lock, err := lockSpawner(filepath.Join(root, "change.lock"))
 			if err != nil {
 				return errors.New("wait for the pending update")
 			}

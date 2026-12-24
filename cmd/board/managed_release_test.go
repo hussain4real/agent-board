@@ -76,7 +76,7 @@ func TestManagedSwitchRestoresPreviousHelper(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "restored") || strings.Join(calls, ",") != "next,previous" {
 		t.Fatal(err, calls)
 	}
-	lock, err := lockSpawner(filepath.Join(root, "helper.lock"), false)
+	lock, err := lockSpawner(filepath.Join(root, "helper.lock"))
 	if err != nil {
 		t.Fatal(err)
 	}

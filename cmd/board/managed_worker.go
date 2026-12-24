@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"math/rand/v2"
-	"net/url"
 	"os/exec"
 	"path/filepath"
 	"sync"
@@ -33,27 +32,14 @@ type workerInfo struct {
 	Restarts              int    `json:"restarts"`
 }
 
-// Older spawners hashed the configured authority, including an explicit
-// HTTPS default port. Hold both names for the lifetime of the managed child.
 func lockManagedSpawner(root, origin string, identity int64) (func(), error) {
-	u, err := url.Parse(origin)
+	locks, err := lockIdentity(spawnerPaths(root, origin, identity), false)
 	if err != nil {
 		return nil, err
 	}
-	main, err := lockSpawner(spawnerPath(root, origin, identity), false)
-	if err != nil {
-		return nil, err
-	}
-	if u.Scheme != "https" || u.Port() != "" {
-		return func() { main.Close() }, nil
-	}
-	legacy, err := lockSpawner(legacySpawnerPath(root, origin+":443", identity), false)
-	if err != nil {
-		main.Close()
-		return nil, err
-	}
-	return func() { legacy.Close(); main.Close() }, nil
+	return locks.Close, nil
 }
+
 func managedWorker(ctx context.Context, root, exe string, input io.Reader, output io.Writer) error {
 	return runIdentity(ctx, root, exe, input, output, setup.SystemVault{})
 }
