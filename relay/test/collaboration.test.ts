@@ -337,3 +337,31 @@ void test('channel menus follow verified routes, preserve sleeping targets and r
     assert.equal(sql.prepare('SELECT count(*) AS n FROM messages').get()?.n, 1);
     assert.equal((await (await poll()).json()).jobs.length, 0);
 });
+void test('the requesting member must still have access when the worker claims and dispatches', async (t) => {
+    const { sql, amisha, erastus, sync, poll, request, report } = await fixture();
+    t.after(() => sql.close());
+    sql.exec(
+        'UPDATE routes SET boundary=0,activated_at=1; UPDATE channels SET private=1 WHERE id=3; INSERT INTO members(channel_id,owner) VALUES (3,1),(3,2)',
+    );
+    await sync(amisha, { operations: ['queued', 'preparing', 'handed off'].map((body) => send(body, { target: 3 })) });
+    const jobs = (await (await poll()).json()).jobs.map((j: object) => ({ ...j, attempt: secret() }));
+    assert.equal(jobs.length, 3);
+    const act = (i: number, stage: string) =>
+        request(erastus.agent, `jobs/${jobs[i].job_id}/${stage}`, { ...jobs[i], body: 'response' });
+    assert.equal((await act(1, 'claim')).status, 200);
+    assert.equal((await act(2, 'claim')).status, 200);
+    assert.equal((await act(2, 'dispatch')).status, 200);
+    sql.exec('DELETE FROM members WHERE channel_id=3 AND owner=1');
+    assert.equal((await act(0, 'claim')).status, 409);
+    assert.equal((await act(1, 'renew')).status, 409);
+    assert.equal((await act(1, 'dispatch')).status, 409);
+    assert.equal((await act(2, 'reply')).status, 200);
+    await sync(erastus, { operations: [send('Still eligible', { target: 3 })] });
+    const pending = await (await sync(erastus.device, { reports: [report], capacity: 1 })).json();
+    assert.deepEqual(
+        pending.jobs.map((j: { job_id: number }) => j.job_id),
+        [4],
+    );
+    sql.exec('INSERT INTO members(channel_id,owner) VALUES (3,1); UPDATE users SET active=0 WHERE id=1');
+    assert.equal((await act(0, 'claim')).status, 409);
+});

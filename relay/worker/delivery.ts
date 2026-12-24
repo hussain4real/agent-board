@@ -190,7 +190,7 @@ export async function job(b: Board, req: Request, id: number, action: string, bo
     ];
     const owned = `${where} AND e.assigned_route=e.route_id AND e.assigned_revision=e.revision AND e.attempt=?`;
     const running =
-        " AND e.paused=0 AND e.worker='running' AND e.reported_at>=? AND EXISTS(SELECT 1 FROM routes WHERE id=e.route_id AND issue='')";
+        " AND e.paused=0 AND e.worker='running' AND e.reported_at>=? AND EXISTS(SELECT 1 FROM routes WHERE id=e.route_id AND issue='') AND EXISTS(SELECT 1 FROM current_requests WHERE parent_id=e.parent_id)";
     if (action === 'claim') {
         const [won] = await b.batch([
             b.sql(

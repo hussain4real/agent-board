@@ -141,3 +141,13 @@ void test('rollback quarantines an unconfirmed manual failure without queuing it
     assert.deepEqual(review.quarantined, [1]);
     assert.deepEqual(review.pending, [3]);
 });
+void test('manual spawners also recheck the requesting member before handoff', async (t) => {
+    const { sql, call, sync, amisha } = await client();
+    t.after(() => sql.close());
+    await sync(amisha, { operations: [send('queued', { target: 3 }), send('preparing', { target: 3 })] });
+    const attempt = { claimed_by: 'fixture' };
+    assert.equal((await call('inbox/2/claim', attempt)).status, 200);
+    sql.exec('UPDATE users SET active=0 WHERE id=1');
+    assert.equal((await call('inbox/1/claim', attempt)).status, 409);
+    assert.equal((await call('inbox/2/delivery', { ...attempt, stage: 'dispatching' })).status, 409);
+});

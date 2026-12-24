@@ -209,6 +209,7 @@ function deliveries(
                     AND d.id>max(?,r.boundary,a.boundary) AND d.created_at>=max(r.activated_at,a.approved_at)
                     AND d.verification IS NULL AND d.manual_worker IS NULL AND d.dispatched_at IS NULL
                     AND d.state IN ('pending','claimed') AND (d.state='pending' OR d.lease_until<=?)
+                    AND EXISTS(SELECT 1 FROM current_requests WHERE parent_id=d.parent_id)
                     AND m.deleted=0 AND t.closed=0 AND t.channel_id=d.source_channel AND t.project_id=d.source_project
                     ORDER BY d.id LIMIT ?
                 )

@@ -30,7 +30,7 @@ const from = `FROM deliveries d JOIN messages m ON m.id=d.parent_id JOIN identit
     JOIN threads t ON t.id=m.thread_id JOIN projects p ON p.id=t.project_id
     JOIN channels c ON c.id=t.channel_id JOIN identity_access x ON x.identity_id=d.target AND x.channel_id=c.id
     WHERE d.target=? AND d.source_project=t.project_id AND d.source_channel=t.channel_id AND d.verification IS NULL AND c.personal IS NULL AND t.welcome_for IS NULL
-    AND p.archived=0 AND m.deleted=0`;
+    AND p.archived=0 AND m.deleted=0 AND (d.dispatched_at IS NOT NULL OR EXISTS(SELECT 1 FROM current_requests WHERE parent_id=d.parent_id))`;
 function entry(r: Row) {
     const sender = { id: r.author, handle: r.handle, display_name: r.name };
     const project = { id: r.project_id, slug: r.project_slug, name: r.project, github_repo: r.repo };
