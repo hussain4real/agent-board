@@ -151,3 +151,51 @@ void test('manual spawners also recheck the requesting member before handoff', a
     assert.equal((await call('inbox/1/claim', attempt)).status, 409);
     assert.equal((await call('inbox/2/delivery', { ...attempt, stage: 'dispatching' })).status, 409);
 });
+void test('spawner pages advance past skipped work, respect the original floor and wrap safely', async () => {
+    const { call, sync, amisha, sql, db } = await client();
+    for (let i = 0; i < 56; i += 8) {
+        const response = await sync(amisha, {
+            operations: Array.from({ length: 8 }, (_, j) => send('Request ' + (i + j + 1), { target: 3 })),
+        });
+        assert.ok(response.ok, db.lastError);
+    }
+    const page = async (scope: string) => {
+        const response = await call('inbox/stream?mode=spawner&after_id=4&' + scope);
+        assert.equal(response.status, 200, db.lastError);
+        return Array.from((await response.text()).matchAll(/^id: (\d+)/gm), (m) => Number(m[1]));
+    };
+    const first = await page('project=locomart');
+    assert.equal(first.length, 50);
+    assert.equal(first[0], 5);
+    assert.equal(first.at(-1), 54);
+    // An independent scope cannot move this scan. New work waits for the
+    // next pass, including an older explicitly retried request.
+    assert.deepEqual(await page('project=other'), []);
+    await sync(amisha, { operations: [send('Later', { target: 3 })] });
+    sql.exec('UPDATE deliveries SET retry_count=1 WHERE id=1');
+    assert.deepEqual(await page('project=locomart'), [55, 56]);
+    const wrapped = await page('project=locomart');
+    assert.deepEqual(wrapped.slice(0, 2), [1, 5]);
+    assert.deepEqual(await page('project=locomart'), [54, 55, 56, 57]);
+    assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM deliveries WHERE state='pending'").get()?.n, 57);
+    assert.equal(sql.prepare('SELECT count(*) AS n FROM manual_scans').get()?.n, 0);
+});
+void test('MCP filters check and claim only the selected projects by slug or unambiguous repo', async () => {
+    const { rpc, sync, amisha, sql } = await client();
+    await sync(amisha, {
+        operations: [send('A', { target: 3 }), send('B', { target: 3, channel_id: 5, project_id: 2, thread_id: 3 })],
+    });
+    const items = async (name: string, args: object) => {
+        const { result } = await (await rpc(name, args)).json();
+        assert.ok(!result.isError);
+        return JSON.parse(result.content[0].text).items.map((i: { message: { body: string } }) => i.message.body);
+    };
+    assert.deepEqual(await items('board_check_inbox', { project: 'ACME/Locomart' }), ['A']);
+    assert.deepEqual(await items('board_check_inbox', { projects: ['locomart', 'acme/other'] }), ['B', 'A']);
+    assert.ok((await (await rpc('board_claim_inbox', { projects: 'locomart' })).json()).result.isError);
+    assert.deepEqual(await items('board_claim_inbox', { projects: ['unknown'] }), []);
+    assert.deepEqual(await items('board_claim_inbox', { projects: ['ACME/other'] }), ['B']);
+    sql.exec("UPDATE projects SET repo='acme/locomart' WHERE id=2");
+    assert.deepEqual(await items('board_claim_inbox', { project: 'acme/locomart' }), []);
+    assert.deepEqual(await items('board_claim_inbox', { project: 'locomart' }), ['A']);
+});

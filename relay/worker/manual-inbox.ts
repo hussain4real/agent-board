@@ -75,33 +75,86 @@ function entry(r: Row) {
     };
 }
 function scope(body: Body) {
-    const names = list(body.projects ?? [], 32).map((v) => string(v, 100));
-    if (body.project) names.push(string(body.project, 100));
-    return names.length ? JSON.stringify(names) : null;
+    const names = list(body.projects === undefined ? [] : body.projects, 32).map((v) => string(v, 256));
+    if (body.project !== undefined) names.push(string(body.project, 256));
+    return names.length ? JSON.stringify([...new Set(names.map((n) => n.toLowerCase()))].sort()) : null;
 }
-const matching = ` AND (? IS NULL OR p.slug IN (SELECT value FROM json_each(?)))`;
-async function read(b: Board, a: Manual, v: Body, stream: boolean) {
-    const status = stream ? 'unread' : string(v.state ?? '', 30, 0);
-    const projects = scope(v);
-    const floor = integer(v.after_id ?? 0, 0);
-    const result = await b.batch([
+// Multiple projects can refer to the same repository. An ambiguous reference
+// must not broaden an agent's selection to every project sharing the repo.
+const matching = ` AND (? IS NULL OR EXISTS(SELECT 1 FROM json_each(?) j WHERE p.slug=j.value OR
+    (p.repo=j.value AND instr(j.value,'/')>0 AND (SELECT count(*) FROM projects q WHERE q.archived=0 AND q.repo=j.value)=1)))`;
+async function streamPage(b: Board, a: Manual, projects: string | null, floor: number) {
+    // Existing spawners reconnect with the original floor. Scan a bounded
+    // snapshot and wrap so retries below the floor and skipped rows resurface.
+    const key = await hash(JSON.stringify([floor, projects]));
+    const cursor = `SELECT last_id,through_id FROM manual_scans WHERE identity_id=? AND scope=?`;
+    const [, saved, high, page] = await b.batch([
         guard(b, a),
+        b.sql(cursor, a.id, key),
+        b.sql("SELECT MAX(id) AS id FROM deliveries WHERE target=? AND state='pending'", a.id),
         b.sql(
-            `SELECT ${fields} ${from} ${matching} AND (?='' OR ${state}=?)
-          ${stream ? 'AND (d.id>? OR d.retry_count>0) AND t.closed=0 AND d.manual_worker IS NULL ORDER BY d.id' : 'ORDER BY d.id DESC'} LIMIT 50`,
+            `WITH scan AS (${cursor}) SELECT ${fields} ${from} ${matching}
+            AND d.state='pending' AND d.manual_worker IS NULL AND d.dispatched_at IS NULL AND t.closed=0
+            AND (d.id>? OR d.retry_count>0) AND d.id>coalesce((SELECT last_id FROM scan),0)
+            AND d.id<=coalesce((SELECT through_id FROM scan),9007199254740991) ORDER BY d.id LIMIT 51`,
+            a.id,
+            key,
             a.id,
             projects,
             projects,
-            status,
-            status,
-            ...(stream ? [floor] : []),
+            floor,
         ),
     ]);
-    const rows = result[1].results;
-    if (!stream) return json({ items: rows.map(entry) });
-    // Finite SSE batches force a fresh permission and generation check at
-    // each reconciliation. Only claim-aware spawners use this pilot endpoint.
+    const prev = saved.results[0];
+    const rows = page.results.slice(0, 50);
+    if (page.results.length > rows.length) {
+        await b.batch([
+            guard(b, a),
+            b.sql(
+                `INSERT INTO manual_scans(identity_id,scope,last_id,through_id,touched_at) VALUES(?,?,?,?,?)
+                ON CONFLICT(identity_id,scope) DO UPDATE SET last_id=excluded.last_id,touched_at=excluded.touched_at
+                WHERE last_id=? AND through_id=excluded.through_id`,
+                a.id,
+                key,
+                rows[rows.length - 1].id,
+                prev?.through_id ?? high.results[0].id,
+                b.now,
+                prev?.last_id ?? 0,
+            ),
+        ]);
+    } else if (prev) {
+        await b.batch([
+            guard(b, a),
+            b.sql(
+                'DELETE FROM manual_scans WHERE identity_id=? AND scope=? AND last_id=? AND through_id=?',
+                a.id,
+                key,
+                prev.last_id,
+                prev.through_id,
+            ),
+        ]);
+    }
+    return rows;
+}
+async function read(b: Board, a: Manual, v: Body, stream: boolean) {
+    const projects = scope(v);
+    if (!stream) {
+        const status = string(v.state ?? '', 30, 0);
+        const [, result] = await b.batch([
+            guard(b, a),
+            b.sql(
+                `SELECT ${fields} ${from} ${matching} AND (?='' OR ${state}=?) ORDER BY d.id DESC LIMIT 50`,
+                a.id,
+                projects,
+                projects,
+                status,
+                status,
+            ),
+        ]);
+        return json({ items: result.results.map(entry) });
+    }
     check(v.mode === 'spawner', 'This pilot requires a claim-aware spawner.', 409);
+    const rows = await streamPage(b, a, projects, integer(v.after_id ?? 0, 0));
     let text = 'retry: 30000\n\n';
     for (const r of rows) {
         const event = {

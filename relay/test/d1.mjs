@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash, randomBytes } from 'node:crypto';
 import { test } from 'node:test';
 import { checkpoint, rehearseRollback } from '../rehearsal/rollback.ts';
 import { secret } from '../worker/runtime.ts';
@@ -96,4 +97,29 @@ void test('static navigation serves only the compiled client, while API and MCP 
             assert.equal(await response.text(), index, path);
         }
     }
+});
+void test('D1 advances a manual scan without giving it a claim and rechecks access on the next page', async (t) => {
+    const { db, mf } = await sandbox(t);
+    const token = 'ab_' + randomBytes(24).toString('hex');
+    await db.batch([
+        db
+            .prepare('UPDATE identities SET token_hash=? WHERE id=3')
+            .bind(createHash('sha256').update(token).digest('hex')),
+        db.prepare(`WITH RECURSIVE ids(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM ids WHERE n<101)
+            INSERT INTO messages(id,thread_id,author,body,created_at) SELECT n,1,1,'Request '||n,1 FROM ids`),
+        db.prepare('INSERT INTO deliveries(parent_id,target,created_at) SELECT id,3,1 FROM messages ORDER BY id'),
+    ]);
+    const page = async () => {
+        const response = await mf.dispatchFetch(origin + '/api/v1/inbox/stream?mode=spawner&project=acme/locomart', {
+            headers: { authorization: 'Bearer ' + token },
+        });
+        assert.equal(response.status, 200, await response.clone().text());
+        return Array.from((await response.text()).matchAll(/^id: (\d+)/gm), (m) => Number(m[1]));
+    };
+    assert.equal((await page()).at(-1), 50);
+    assert.equal((await page()).at(-1), 100);
+    await db.prepare('UPDATE channels SET private=1 WHERE id=3').run();
+    assert.deepEqual(await page(), []);
+    assert.equal(await db.prepare('SELECT count(*) AS n FROM manual_scans').first('n'), 0);
+    assert.equal(await db.prepare("SELECT count(*) AS n FROM deliveries WHERE state='pending'").first('n'), 101);
 });

@@ -353,12 +353,12 @@ const tools: Record<string, Tool> = {
         'threads/{thread_id}/messages',
         ['thread_id', 'body', 'reply_to_message_id?'],
     ],
-    board_check_inbox: ['Read ordinary requests', 'GET', 'inbox', ['state?', 'project?']],
+    board_check_inbox: ['Read ordinary requests', 'GET', 'inbox', ['state?', 'project?', 'projects?']],
     board_claim_inbox: [
         'Claim ordinary requests',
         'POST',
         'inbox/claim',
-        ['limit?', 'lease_seconds?', 'claimed_by?', 'project?'],
+        ['limit?', 'lease_seconds?', 'claimed_by?', 'project?', 'projects?'],
     ],
     board_claim_inbox_item: [
         'Claim an exact request',
@@ -380,6 +380,7 @@ function toolSpec(name: string, [description, , , fields]: Tool) {
     const properties = Object.fromEntries(
         fields.map((f) => {
             const key = f.replace('?', '');
+            if (key === 'projects') return [key, { type: 'array', items: { type: 'string' }, maxItems: 32 }];
             return [key, { type: /_id$|^limit$|^lease_seconds$/.test(key) ? 'integer' : 'string' }];
         }),
     );
