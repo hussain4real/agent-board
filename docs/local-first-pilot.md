@@ -151,7 +151,13 @@ Use `npm run report:budget -- --check < usage.json` with anonymous totals for co
 }
 ```
 
-The account-only report adds each projected load to the baseline and always leaves qualification open. For measured data use `source` of `hosted-pilot`, the confirmed `plan` (`free`, `paid` or `unknown`), and `pilot_bytes` instead of the two projections. Daily totals must already include the pilot. In each day add a `pilot` object with the pilot's own `requests`, `reads`, `writes`, `load` (`idle` or `busy`), `peak_cpu_ms` and `quota_errors`. Include both kinds of day. Missing plan evidence, an exhausted daily limit, quota errors or excess CPU or storage fail the check. Measure throttled invocations as well as successful responses. Check the remaining margin before proceeding.
+The account-only report adds each projected load to the baseline and always leaves qualification open. For a hosted pilot replace the projections with anonymous measurements.
+
+- Set `source` to `hosted-pilot`. Specify `plan` (`free`, `paid` or `unknown`), `isolated` and `reset_observed` (booleans), and `billing` (`zero`, `charged` or `unknown`). Use `zero` only when billing records confirm no hosting charges for the observation period. Retain the supporting evidence privately.
+- Supply consecutive completed UTC `days` covering idle and busy usage across a verified quota reset. Each day contains `date`, `account_bytes`, `requests`, `reads`, `writes` and a `pilot` object. Account totals already include the pilot. Move `account_bytes` into each day for this report.
+- In `pilot` supply the pilot database's `bytes`, `requests`, `reads`, `writes`, `load` (`idle` or `busy`), `peak_cpu_ms` and `quota_errors`. Include throttled invocations. Measure storage at the same UTC boundary each day. The report shows peak storage and the change from the first to last reading.
+
+The report evaluates supplied totals. It cannot authenticate billing evidence, verify two people's participation or guarantee future cost. Missing evidence, a non-isolated account, any exhausted limit (including CPU), or quota errors block qualification. Check the remaining margin and long-term storage growth before proceeding.
 
 ### Read-only import and rollback
 
