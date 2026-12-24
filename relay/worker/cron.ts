@@ -91,24 +91,42 @@ const accessible = `FROM schedules s JOIN threads t ON t.id=s.thread_id
 export async function createSchedule(b: Board, u: Principal, body: Body) {
     const expr = string(body.cron_expr, 100),
         zone = string(body.timezone, 60);
-    const next = nextRun(expr, zone, b.now);
+    const op = string(body.op_id, 64);
+    check(/^[a-zA-Z0-9_-]{16,64}$/.test(op), 'Use a stable schedule operation ID.');
+    const input = [
+        u.actor,
+        op,
+        integer(body.target),
+        integer(body.thread_id),
+        string(body.name),
+        string(body.body, 8192),
+        expr,
+        zone,
+    ];
     const result = await b.batch([
         guardUser(b, u),
         b.sql(
-            `INSERT INTO schedules(owner,target,thread_id,name,body,cron_expr,timezone,next_at)
-        VALUES(?,?,?,?,?,?,?,?) RETURNING id,next_at`,
-            u.actor,
-            integer(body.target),
-            integer(body.thread_id),
-            string(body.name),
-            string(body.body, 8192),
-            expr,
-            zone,
-            next,
+            `INSERT INTO schedules(owner,op_id,target,thread_id,name,body,cron_expr,timezone,next_at)
+            VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(owner,op_id) DO NOTHING`,
+            ...input,
+            nextRun(expr, zone, b.now),
         ),
-        b.assert(`EXISTS(SELECT 1 ${accessible} AND s.id=last_insert_rowid())`),
+        b.assert(
+            `EXISTS(SELECT 1 ${accessible} AND s.owner=? AND s.op_id=? AND s.target=? AND s.thread_id=?
+           AND s.name=? AND s.body=? AND s.cron_expr=? AND s.timezone=?)`,
+            ...input,
+        ),
+        b.sql('SELECT id,next_at,enabled FROM schedules WHERE owner=? AND op_id=?', u.actor, op),
     ]);
-    return json(result[1].results[0], 201);
+    return json(result[3].results[0], 201);
+}
+export async function cancelSchedule(b: Board, u: Principal, id: number) {
+    await b.batch([
+        guardUser(b, u),
+        b.sql('UPDATE schedules SET enabled=0,version=version+1 WHERE owner=? AND id=? AND enabled=1', u.actor, id),
+        b.assert('EXISTS(SELECT 1 FROM schedules WHERE owner=? AND id=? AND enabled=0)', u.actor, id),
+    ]);
+    return json({ id, enabled: 0 });
 }
 async function fire(b: Board, s: Schedule) {
     const source = `schedule/${s.id}/${s.next_at}`;

@@ -32,6 +32,7 @@ void test('rollback retains target-only edits, deletions, access changes, schedu
     await handle(true);
     const schedule = await (
         await request(amisha, 'schedules', {
+            op_id: secret(),
             target: 3,
             thread_id: 1,
             name: 'Daily',

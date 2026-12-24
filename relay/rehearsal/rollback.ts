@@ -15,7 +15,7 @@ const tables = {
     threads: 'id,channel_id,project_id,title,welcome_for,source,closed',
     messages: 'id,thread_id,author,parent_id,body,kind,source,created_at,version,deleted',
     operations: 'actor,op_id,digest,result',
-    schedules: 'id,owner,target,thread_id,body,timezone,name,cron_expr,next_at,enabled,version',
+    schedules: 'id,owner,op_id,target,thread_id,body,timezone,name,cron_expr,next_at,enabled,version',
     occurrences: 'schedule_id,instant,message_id',
     deliveries: `id,parent_id,source_project,source_channel,target,verification,created_at,state,route_id,revision,lease_until,dispatched_at,
         claimed_at,reply_id,completed_at,retry_count,manual_stage,attempt IS NOT NULL AS attempted,manual_worker IS NOT NULL AS manual`,

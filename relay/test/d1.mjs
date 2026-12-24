@@ -38,16 +38,20 @@ void test('workerd and D1 binding use one winner across parallel requests and on
         assert.equal(response.status, 200);
         assert.equal((await response.json()).accepted[0].status, 'accepted');
     }
-    const scheduled = await post('schedules', seed.amisha, {
+    const schedule = {
+        op_id: secret(),
         name: 'Qatar triage',
         target: 3,
         thread_id: 1,
         body: 'Triage',
         timezone: 'Asia/Qatar',
         cron_expr: '0 9 * * *',
-    });
+    };
+    const [scheduled, duplicate] = await Promise.all([1, 2].map(() => post('schedules', seed.amisha, schedule)));
     assert.equal(scheduled.status, 201, await scheduled.clone().text());
-    const { next_at } = await scheduled.json();
+    const created = await scheduled.json();
+    assert.deepEqual(await duplicate.json(), created);
+    const { next_at } = created;
     const worker = await mf.getWorker();
     await Promise.all([1, 2].map(() => worker.scheduled({ scheduledTime: next_at, cron: '* * * * *' })));
     assert.equal(await db.prepare('SELECT count(*) AS n FROM occurrences').first('n'), 1);

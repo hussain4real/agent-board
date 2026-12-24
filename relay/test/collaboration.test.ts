@@ -91,6 +91,7 @@ void test('scheduled request appears without reconnect, expired preparation can 
     const early = await (await poll()).json();
     assert.equal(early.jobs.length, 0);
     const scheduled = await request(amisha, 'schedules', {
+        op_id: secret(),
         target: 3,
         thread_id: 1,
         name: 'Triage',
@@ -160,6 +161,7 @@ void test('a newly permitted channel and late cron tick cannot revive previous w
     const fromSupport = (text: string) => send(text, { thread_id: 2, channel_id: 4, target: 3 });
     await sync(amisha, { operations: [fromSupport('already assigned')] });
     const schedule = await request(amisha, 'schedules', {
+        op_id: secret(),
         target: 3,
         thread_id: 2,
         name: 'Daily',
@@ -276,6 +278,7 @@ void test('the sync limit counts Unicode characters in the same way as the helpe
 void test('a long scheduler outage follows existing coalescing behavior without a replay storm', async () => {
     const { env, sql, amisha, request } = await fixture();
     const created = await request(amisha, 'schedules', {
+        op_id: secret(),
         target: 3,
         thread_id: 1,
         name: 'Check',
@@ -364,4 +367,29 @@ void test('the requesting member must still have access when the worker claims a
     );
     sql.exec('INSERT INTO members(channel_id,owner) VALUES (3,1); UPDATE users SET active=0 WHERE id=1');
     assert.equal((await act(0, 'claim')).status, 409);
+});
+void test('lost creation receipts and cancellation never duplicate or resurrect a recurring request', async (t) => {
+    const { request, amisha, erastus, sql, env } = await fixture();
+    t.after(() => sql.close());
+    const schedule = {
+        op_id: secret(),
+        target: 3,
+        thread_id: 1,
+        name: 'Daily',
+        body: 'Check',
+        timezone: 'Asia/Qatar',
+        cron_expr: '0 9 * * *',
+    };
+    const create = (extra: object = {}) => request(amisha, 'schedules', { ...schedule, ...extra });
+    const first = await (await create()).json();
+    assert.deepEqual(await (await create()).json(), first);
+    assert.equal((await create({ body: 'Changed' })).status, 409);
+    assert.equal((await create({ op_id: undefined })).status, 400);
+    const cancel = `schedules/${first.id}/cancel`;
+    assert.equal((await request(erastus, cancel, {})).status, 409);
+    assert.equal((await request(amisha, cancel, {})).status, 200);
+    assert.equal((await request(amisha, cancel, {})).status, 200);
+    assert.equal((await (await create()).json()).enabled, 0);
+    assert.equal(sql.prepare('SELECT count(*) AS n FROM schedules').get()?.n, 1);
+    assert.equal(await tick(new Board(env, first.next_at)), 0);
 });

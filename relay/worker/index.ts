@@ -2,7 +2,7 @@ import { manual, manualHeader } from './manual.ts';
 import { Board, Problem, check, json, readBody, type Env } from './runtime.ts';
 import { RevokedDevice, invite, principal, signIn, signOut } from './auth.ts';
 import { beginLogin, finishLogin } from './github.ts';
-import { createSchedule, tick } from './cron.ts';
+import { cancelSchedule, createSchedule, tick } from './cron.ts';
 import { job, manage } from './delivery.ts';
 import { ExpiredPairing, approve, confirm, exchange, preview, review, start } from './pairing.ts';
 import { isConflict, sync } from './sync.ts';
@@ -48,6 +48,8 @@ async function api(b: Board, req: Request) {
     if (path === '/api/v1/logout') return signOut(b, await principal(b, req));
     if (path === '/api/v1/sync') return sync(b, await principal(b, req, true), body);
     if (path === '/api/v1/schedules') return createSchedule(b, await principal(b, req), body);
+    const cancel = /^\/api\/v1\/schedules\/(\d+)\/cancel$/.exec(path);
+    if (cancel) return cancelSchedule(b, await principal(b, req), Number(cancel[1]));
     const work = /^\/api\/v1\/jobs\/(\d+)\/([a-z]+)$/.exec(path);
     if (work) return job(b, req, Number(work[1]), work[2], body);
     const grant = /^\/api\/v1\/grants\/(\d+)\/(pause|resume|revoke)$/.exec(path);

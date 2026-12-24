@@ -96,10 +96,10 @@ The static React UI uses the HTTPS API. The desktop build serves the same UI on 
 The helper batches changes, draft sends, cursor and identity reports in `POST /api/v1/sync` per account and device. Idle polling is normally every 30 seconds and speeds up during activation. D1 deduplicates an operation by actor and client ID within the workspace. SQLite commits accepted IDs, changes, deletions and cursor together. A changed permission revision or expired cursor triggers a refreshed snapshot. Snapshot and outbox processing are paginated.
 
 - **Welcome** uses a private verification delivery, excluded from the ordinary inbox. Only a matching local dispatch, fresh worker report and authenticated reply unlock that route. A queue acknowledgement, generic presence or unrelated reply is insufficient.
-- **Ordinary work** requires the approved device, identity, project, originating channel, active permissions, activation boundary and canonical local folder. Pre-activation deliveries stay excluded, including overdue schedules. The helper reconciles on each sync. No open SSE session is needed.
+- **Ordinary work** requires the approved device, identity, project, originating channel, current sender and receiver permissions at launch, activation boundary and canonical local folder. Pre-activation deliveries stay excluded, including overdue schedules. The helper reconciles on each sync. No open SSE session is needed.
 - **Claim** is a conditional D1 update. The matching attempt owns a 45-second lease. Dependent writes use [transactional D1 batches](https://developers.cloudflare.com/d1/worker-api/d1-database/) with guard assertions. A failed predicate rolls back the batch. There are no PostgreSQL row-lock assumptions. Only preparation leases can expire into another attempt.
 - **Dispatch** is recorded before giving the runner the prompt. Work that may have started stays attached to that attempt. A lost response or a crash never authorizes replay. A saved reply can be submitted with the same proof and content. Conflicting replies stay visible for review.
-- **Schedules** use one [UTC Cron trigger](https://developers.cloudflare.com/workers/configuration/cron-triggers/) per minute, with five-field expressions evaluated in each schedule's time zone. Occurrences are unique by schedule and original UTC due time. After downtime a single overdue request represents the gap and the schedule advances to the next future run.
+- **Schedules** use one [UTC Cron trigger](https://developers.cloudflare.com/workers/configuration/cron-triggers/) per minute, with five-field expressions evaluated in each schedule's time zone. Send `POST /api/v1/schedules` with a stable `op_id` of 16–64 letters, digits, underscores or hyphens. Repeat the same ID and payload if the receipt is lost. The owner can stop future occurrences with `POST /api/v1/schedules/{id}/cancel`. This leaves any existing deliveries intact. Occurrences are unique by schedule and original UTC due time. After downtime a single overdue request represents the gap and the schedule advances to the next future run.
 
 The pilot implements a limited manual REST, MCP and inbox client contract. The original service remains responsible for existing manual credentials, long-lived sessions, cloud wake, attachments, slash commands, GitHub integrations and the rest of the existing product. Keep those consumers on their original authority until feature and migration parity are proven.
 
@@ -132,7 +132,7 @@ A representative **local simulation** used two helpers, six workers, 5,000 compl
 | Simulated day | Requests including ticks | D1 rows read | D1 rows written |
 | --- | ---: | ---: | ---: |
 | Idle | 7,200 | 607,848 | 17,280 |
-| Busy with two tabs, 150 tasks and 15 duplicate sends | 19,935 | 1,629,693 | 24,780 |
+| Busy with two tabs, 150 tasks and 15 duplicate sends | 19,935 | 1,634,193 | 24,780 |
 
 These projections exclude ongoing login traffic, attachments, other applications and network failures beyond the simulated retries. They cannot establish hosted CPU cost or a free bill. Measure the real account over busy and idle days and a UTC reset. Compare application counters with Cloudflare analytics, include storage growth and retain margin. Stop qualification if evidence or headroom is missing. Keep offline saves available during throttling. There is no automatic plan change.
 
@@ -147,7 +147,7 @@ Use `npm run report:budget -- --check < usage.json` with anonymous totals for co
     {"date":"2026-12-16","requests":5000,"reads":4000000,"writes":24000}
   ],
   "idle": {"requests":7200,"reads":607848,"writes":17280},
-  "busy": {"requests":19935,"reads":1629693,"writes":24780}
+  "busy": {"requests":19935,"reads":1634193,"writes":24780}
 }
 ```
 
