@@ -125,14 +125,15 @@ export function rehearseRollback(base: Snapshot, restored: Snapshot, target: Sna
             .prepare('SELECT kind,operation,count(*) AS n FROM delta GROUP BY kind,operation ORDER BY kind,operation')
             .all();
         const jobs = rows.filter((r) => r.table === 'deliveries').map((r) => JSON.parse(r.value) as Row);
-        const quarantined = jobs
-            .filter(
-                (j) =>
-                    !['completed', 'failed'].includes(String(j.state)) &&
-                    (j.attempted || j.manual || j.dispatched_at != null || j.state !== 'pending'),
-            )
-            .map((j) => j.id);
-        const pending = jobs.filter((j) => j.state === 'pending' && !quarantined.includes(j.id)).map((j) => j.id);
+        const quarantined: Row['id'][] = [];
+        const pending: Row['id'][] = [];
+        for (const j of jobs) {
+            if (j.state === 'completed') continue;
+            // Only the manual delivery protocol can confirm failure before handoff.
+            if (j.state === 'failed' && j.manual_stage === 'failed' && j.dispatched_at == null) continue;
+            if (j.state === 'pending' && !j.attempted && !j.manual && j.dispatched_at == null) pending.push(j.id);
+            else quarantined.push(j.id);
+        }
         return { candidate, summary, pending, quarantined };
     } finally {
         review.close();

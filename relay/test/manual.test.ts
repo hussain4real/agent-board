@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { test } from 'node:test';
+import { checkpoint, rehearseRollback } from '../rehearsal/rollback.ts';
 import { Board, secret } from '../worker/runtime.ts';
 import { handle } from '../worker/index.ts';
 import { fixture, send } from './local.ts';
@@ -120,4 +121,23 @@ void test('manual and paired claims share a winner, ambiguous handoffs remain bl
     assert.equal((await paired(3)).status, 200);
     assert.equal((await manual(4, 'ack')).status, 409);
     assert.equal((await manual(4, 'fail')).status, 409);
+});
+void test('rollback quarantines an unconfirmed manual failure without queuing it or a confirmed failure', async (t) => {
+    const { db, env, sql, amisha, sync, call } = await client();
+    t.after(() => sql.close());
+    const base = await checkpoint(db, env.WORKSPACE);
+    const operations = ['Unconfirmed', 'Prior to handoff', 'Unclaimed'].map((body) => send(body, { target: 3 }));
+    assert.ok((await sync(amisha, { operations })).ok);
+    const act = (id: number, action: string, stage = '') =>
+        call(`inbox/${id}/${action}`, { claimed_by: 'cli:review', stage });
+    assert.equal((await act(1, 'claim')).status, 200);
+    assert.equal((await act(1, 'fail')).status, 200);
+    assert.equal((await act(1, 'retry')).status, 409);
+    assert.equal((await act(2, 'claim')).status, 200);
+    assert.equal((await act(2, 'delivery', 'dispatching')).status, 200);
+    assert.equal((await act(2, 'delivery', 'failed')).status, 200);
+    sql.exec("UPDATE workspace SET authority='fenced',generation=generation+1");
+    const review = rehearseRollback(base, base, await checkpoint(db, env.WORKSPACE));
+    assert.deepEqual(review.quarantined, [1]);
+    assert.deepEqual(review.pending, [3]);
 });
