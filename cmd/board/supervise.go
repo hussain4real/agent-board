@@ -35,8 +35,20 @@ func bridgeIdentity(ctx context.Context, cfg Config) (string, string, error) {
 	if err != nil {
 		return "", "", err
 	}
-	key := fmt.Sprintf("%x-%d.lock", sha256.Sum256([]byte(strings.ToLower(cfg.URL))), me.Identity.ID)
-	return me.Identity.Handle, filepath.Join(filepath.Dir(path), "bridges", key), nil
+	return me.Identity.Handle, spawnerPath(filepath.Dir(path), cfg.URL, me.Identity.ID), nil
+}
+
+func spawnerPath(root, origin string, id int64) string {
+	origin = strings.TrimRight(strings.ToLower(origin), "/")
+	if strings.HasPrefix(origin, "https://") {
+		origin = strings.TrimSuffix(origin, ":443")
+	}
+	return legacySpawnerPath(root, origin, id)
+}
+
+func legacySpawnerPath(root, origin string, id int64) string {
+	key := fmt.Sprintf("%x-%d.lock", sha256.Sum256([]byte(origin)), id)
+	return filepath.Join(root, "bridges", key)
 }
 
 func superviseBridge(ctx context.Context, handle string, lock *os.File, args []string, floor int64) error {

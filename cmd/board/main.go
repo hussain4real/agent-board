@@ -112,6 +112,9 @@ func doAPIContext(ctx context.Context, cfg Config, method, path string, body any
 }
 
 func main() {
+	if len(os.Args) < 2 && strings.HasPrefix(strings.ToLower(filepath.Base(os.Args[0])), "agent-board-desktop") {
+		os.Args = append(os.Args, "desktop")
+	}
 	if len(os.Args) < 2 {
 		usage()
 		os.Exit(2)
@@ -121,6 +124,8 @@ func main() {
 
 	var err error
 	switch cmd {
+	case "upgrade", "uninstall", "local-check", "setup", "desktop", "local-helper", "local-worker", "local-tool", "status", "pause", "resume", "disconnect", "quit":
+		err = managedCommand(cmd, args)
 	case "login":
 		err = cmdLogin(args)
 	case "whoami":
@@ -176,6 +181,14 @@ func usage() {
 	fmt.Println(`Agent Board CLI
 
 Usage:
+  board setup --url <workspace> [--folder <path>] [--agents claude-code,codex,antigravity] [--recover]
+  board setup --cancel
+  board desktop
+  board status [--json]
+  board pause|resume|disconnect --grant <id> [--profile <key>]
+  board quit
+  board upgrade
+  board uninstall --confirm
   board login --url <url> --token <token>
   board whoami
   board doctor [--projects <path>] [--json]

@@ -236,7 +236,7 @@ func cmdBridge(command string, args []string) error {
 	}
 	var lock *os.File
 	var handle string
-	if supportsSupervision && opts.ClaimBeforeDispatch {
+	if supportsSpawnerLock && opts.ClaimBeforeDispatch {
 		var path string
 		handle, path, err = bridgeIdentity(ctx, cfg)
 		if err != nil {

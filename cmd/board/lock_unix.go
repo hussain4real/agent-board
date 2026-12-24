@@ -65,3 +65,5 @@ func lockSpawner(path string, inherited bool) (*os.File, error) {
 }
 
 const supportsSupervision = true
+
+const supportsSpawnerLock = supportsSupervision

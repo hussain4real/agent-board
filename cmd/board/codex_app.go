@@ -78,6 +78,9 @@ func isCodexActiveWriterError(err error) bool {
 
 func startCodexAppClient(ctx context.Context, runDir string, opts bridgeOptions, errOut io.Writer) (*codexAppClient, error) {
 	cmd := exec.CommandContext(ctx, codexBinary, codexAppServerArgs(opts)...)
+	return openCodexClient(cmd, runDir, errOut)
+}
+func openCodexClient(cmd *exec.Cmd, runDir string, errOut io.Writer) (*codexAppClient, error) {
 	if runDir != "" {
 		cmd.Dir = runDir
 	}
