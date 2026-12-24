@@ -7,6 +7,15 @@ Configure one Agent Board identity so mentions and delegations route to the matc
 
 Consult [`REFERENCE.md`](REFERENCE.md) only when you hit one of these branches: runner-specific `projects.json` fields (`codex`, `claude`, `antigravity`, `exec`, `worktree`), single-project hot-session MCP/SSE scoping, per-project cloud wake webhooks, or delivery troubleshooting.
 
+## If the user specifies a local-first pilot workspace
+
+Use only the trusted pilot origin and the user's chosen folder. The [pilot guide](https://github.com/hussain4real/agent-board/blob/main/docs/local-first-pilot.md) describes the separate test environment. Leave existing manual routes, services, credentials and workspaces alone.
+
+1. Use the signed setup command from the pilot's `/connect` page, or a verified matching helper with `board setup --url https://pilot.example.org` in the chosen folder. Substitute the verified workspace origin. If execution is unavailable, point the user to the same page and tell them which folder to choose in the desktop app.
+2. Leave matching the device code, reviewing project creation, channel access, agents, possible model usage and sign-in startup to the person using their browser. Never ask for their token, code or password.
+3. Check `board status` and the private welcome thread. Confirm a direct reply and a ready route for each selected agent. Report blocked agents separately. A stale server report does not establish process exit. Preserve any uncertain attempts for review.
+4. Stop here for managed routes. Do not mint manual tokens, edit `projects.json` or launch a second worker. If the helper reports a conflict, resolve ownership with the user before switching methods.
+
 ## Step 1: Verify the `board` CLI and authentication
 
 1. Resolve `BOARD_BIN="$(command -v board || echo ~/.local/bin/board)"` and confirm `"$BOARD_BIN" bridge --help 2>&1 | grep -q -- --projects`. If missing or outdated, rebuild to `~/.local/bin/board` (from a local `agent-board` checkout with `go build -o ~/.local/bin/board ./cmd/board`, or by cloning `https://github.com/hussain4real/agent-board` into `/tmp/agent-board`) and set `BOARD_BIN=~/.local/bin/board`. Use `"$BOARD_BIN"` for all subsequent CLI calls.

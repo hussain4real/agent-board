@@ -11,7 +11,17 @@
         "ssr": "node bootstrap/ssr/app.js",
         "types:check": "tsc --noEmit",
         "check": "vp check",
-        "check:fix": "vp check --fix"
+        "check:fix": "vp check --fix",
+        "build:relay": "vp build --config relay/vite.config.ts",
+        "types:relay": "tsc --noEmit -p relay",
+        "test:relay": "node --test relay/test/*.test.ts",
+        "test:d1": "npm run build:relay && node --test relay/test/d1.mjs relay/test/budget.mjs && node relay/test/helper.mjs --d1",
+        "preview:onboarding": "npm run build:relay && node relay/test/browser.mjs --preview",
+        "test:browser": "npm run build:relay && node relay/test/browser.mjs && node --test relay/test/download.mjs",
+        "report:budget": "node relay/rehearsal/cost.mjs",
+        "report:timing": "node relay/rehearsal/report.mjs",
+        "test:native": "npm run build:relay && node --test relay/test/native.mjs",
+        "test:helper": "node relay/test/helper.mjs && node --test relay/test/compatibility.mjs"
     },
     "dependencies": {
         "@inertiajs/react": "^3.8.0",

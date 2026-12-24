@@ -25,14 +25,56 @@ jobs:
             APP_ENV: testing
             DATABASE_URL: postgres://postgres:testing@127.0.0.1:5432/board_testing?sslmode=disable
             OTEL_SDK_DISABLED: 'true'
+            BOARD_TEST_RELAY: '1'
         steps:
             - uses: actions/checkout@v4
             - uses: actions/setup-go@v5
               with:
                   go-version-file: go.mod
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: 24
             - name: Set ephemeral test key
               run: echo "APP_KEY=base64:$(openssl rand -base64 32)" >> "$GITHUB_ENV"
             - run: go vet ./...
-            - run: go test -race -count=1 ./cmd/board
-            - run: go test -race -count=1 ./services/livehub
-            - run: go test -count=1 ./tests/feature -run 'Inbox|MCP|MessageDeliveries|Presence|WaitingOn|Nudge|Search|Pagination|Broadcast|LiveEvents|Phase3|Wake|DelayedSpawner|GitHub|Github|Workflow|Phase4'
+            - name: Migrate the disposable source for the read-only shadow test
+              run: go run . migrate
+            - run: BOARD_SHADOW_TEST_DSN="$DATABASE_URL" go test -mod=readonly -count=1 ./internal/shadow
+            - run: go test -mod=readonly -count=1 ./...
+            - run: go test -race -count=1 ./cmd/board ./internal/... ./services/inboxhub ./services/board ./services/livehub
+            - run: node --test relay/test/compatibility.mjs
+            - run: npm run test:relay
+
+    helper:
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - runner: ubuntu-latest
+                      targets: linux/amd64 linux/arm64
+                    - runner: macos-latest
+                      targets: darwin/arm64 darwin/amd64
+                    - runner: windows-latest
+                      targets: windows/amd64 windows/arm64
+        runs-on: ${{ matrix.runner }}
+        timeout-minutes: 20
+        env:
+            BOARD_TEST_RELAY: '1'
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setup-go@v5
+              with:
+                  go-version-file: go.mod
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: 24
+                  cache: npm
+            - run: npm ci
+            - if: runner.os == 'Linux'
+              run: npm run types:check && npm run check && npm run build
+            - run: npm run types:relay
+            - run: npm run build:relay
+            - run: go test -mod=readonly -count=1 ./internal/setup ./internal/release
+            - run: go test -mod=readonly -count=1 ./cmd/board -run 'TestManaged|TestDesktop'
+            - run: node --test relay/test/native.mjs
+            - run: node relay/release/build.mjs --check ${{ matrix.targets }}

@@ -1,0 +1,18 @@
+{
+    "extends": "../tsconfig.json",
+    "compilerOptions": {
+        "allowImportingTsExtensions": true,
+        "erasableSyntaxOnly": true,
+        "lib": ["ESNext", "DOM", "DOM.Iterable"]
+    },
+    "include": [
+        "release/**/*.ts",
+        "rehearsal/**/*.ts",
+        "worker/**/*.ts",
+        "web/**/*.ts",
+        "web/**/*.tsx",
+        "test/**/*.ts",
+        "cloudflare.config.ts",
+        "vite.config.ts"
+    ]
+}
