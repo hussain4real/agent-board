@@ -1,4 +1,4 @@
-//go:build !unix
+//go:build !unix && !windows
 
 package main
 
@@ -13,6 +13,8 @@ func withFileLock(_ string, fn func() error) error {
 	return fn()
 }
 
-func lockSpawner(string, bool) (*os.File, error) {
+func openSpawnerLock(string, int) (*os.File, error) {
 	return nil, errors.New("supervision requires Unix file locks")
 }
+
+const supportsSpawnerLock = supportsSupervision

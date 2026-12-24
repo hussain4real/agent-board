@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,11 +17,11 @@ import (
 	"time"
 )
 
-func bridgeIdentity(ctx context.Context, cfg Config) (string, string, error) {
+func bridgeIdentity(ctx context.Context, cfg Config) (string, []string, error) {
 	cfg.diagnostic = true
 	raw, _, err := doAPIContext(ctx, cfg, http.MethodGet, "/api/v1/me", nil)
 	if err != nil {
-		return "", "", errors.New("cannot verify bridge identity with Agent Board")
+		return "", nil, errors.New("cannot verify bridge identity with Agent Board")
 	}
 	var me struct {
 		Identity struct {
@@ -29,30 +30,75 @@ func bridgeIdentity(ctx context.Context, cfg Config) (string, string, error) {
 		} `json:"identity"`
 	}
 	if json.Unmarshal(raw, &me) != nil || me.Identity.ID <= 0 || me.Identity.Handle == "" {
-		return "", "", errors.New("invalid bridge identity")
+		return "", nil, errors.New("invalid bridge identity")
 	}
 	path, err := configPath()
 	if err != nil {
-		return "", "", err
+		return "", nil, err
 	}
-	key := fmt.Sprintf("%x-%d.lock", sha256.Sum256([]byte(strings.ToLower(cfg.URL))), me.Identity.ID)
-	return me.Identity.Handle, filepath.Join(filepath.Dir(path), "bridges", key), nil
+	return me.Identity.Handle, spawnerPaths(filepath.Dir(path), cfg.URL, me.Identity.ID), nil
 }
 
-func superviseBridge(ctx context.Context, handle string, lock *os.File, args []string, floor int64) error {
+func spawnerPaths(root, origin string, id int64) []string {
+	origin = strings.TrimRight(strings.ToLower(origin), "/")
+	// Older manual clients hash the configured authority verbatim. Keep
+	// both lock names for the full lifetime of the parent and each child.
+	if u, err := url.Parse(origin); err == nil && u.Scheme == "https" && u.Host != "" && u.Path == "" &&
+		u.RawQuery == "" && u.Fragment == "" && (u.Port() == "" || u.Port() == "443") {
+		origin = strings.TrimSuffix(origin, ":443")
+		return []string{legacySpawnerPath(root, origin, id), legacySpawnerPath(root, origin+":443", id)}
+	}
+	return []string{legacySpawnerPath(root, origin, id)}
+}
+
+type spawnerLocks []*os.File
+
+func (locks spawnerLocks) Close() {
+	for _, lock := range locks {
+		lock.Close()
+	}
+}
+
+func lockSpawner(path string) (*os.File, error) {
+	return openSpawnerLock(path, 0)
+}
+
+func lockIdentity(paths []string, inherited bool) (spawnerLocks, error) {
+	var locks spawnerLocks
+	for i, path := range paths {
+		fd := 0
+		if inherited {
+			fd = 3 + i // os/exec maps ExtraFiles to descriptors starting at 3.
+		}
+		lock, err := openSpawnerLock(path, fd)
+		if err != nil {
+			locks.Close()
+			return nil, err
+		}
+		locks = append(locks, lock)
+	}
+	return locks, nil
+}
+
+func legacySpawnerPath(root, origin string, id int64) string {
+	key := fmt.Sprintf("%x-%d.lock", sha256.Sum256([]byte(origin)), id)
+	return filepath.Join(root, "bridges", key)
+}
+
+func superviseBridge(ctx context.Context, handle string, locks spawnerLocks, args []string, floor int64) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	return supervise(ctx, handle, bridgeWorker(exe, lock, args, floor), os.Stderr, sleepWithContext)
+	return supervise(ctx, handle, bridgeWorker(exe, locks, args, floor), os.Stderr, sleepWithContext)
 }
 
-func bridgeWorker(exe string, lock *os.File, args []string, floor int64) func() *exec.Cmd {
+func bridgeWorker(exe string, locks spawnerLocks, args []string, floor int64) func() *exec.Cmd {
 	childArgs := append([]string{"bridge-worker", fmt.Sprintf("--after-id=%d", floor)}, args...)
 	return func() *exec.Cmd {
 		cmd := exec.Command(exe, childArgs...)
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-		cmd.ExtraFiles = []*os.File{lock}
+		cmd.ExtraFiles = locks
 		return cmd
 	}
 }

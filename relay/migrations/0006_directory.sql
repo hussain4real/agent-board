@@ -1,0 +1,9 @@
+CREATE TRIGGER new_channel AFTER INSERT ON channels BEGIN UPDATE workspace SET revision=revision+1; END;
+CREATE TRIGGER channel_removed AFTER DELETE ON channels BEGIN UPDATE workspace SET revision=revision+1; END;
+CREATE TRIGGER new_identity AFTER INSERT ON identities BEGIN UPDATE workspace SET revision=revision+1; END;
+CREATE TRIGGER identity_changed AFTER UPDATE OF owner,handle,name,vendor,archived ON identities BEGIN UPDATE workspace SET revision=revision+1; END;
+CREATE TRIGGER identity_removed AFTER DELETE ON identities BEGIN UPDATE workspace SET revision=revision+1; END;
+CREATE TRIGGER account_changed AFTER UPDATE OF active ON users BEGIN UPDATE workspace SET revision=revision+1; END;
+CREATE TRIGGER new_project AFTER INSERT ON projects BEGIN UPDATE workspace SET revision=revision+1; END;
+CREATE TRIGGER name_changed AFTER UPDATE OF name ON projects BEGIN UPDATE workspace SET revision=revision+1; END;
+CREATE TRIGGER device_revoked AFTER UPDATE OF revoked_at ON devices BEGIN UPDATE workspace SET revision=revision+1; END;

@@ -1,0 +1,1 @@
+ALTER TABLE profile ADD COLUMN snapshot_floor INTEGER NOT NULL DEFAULT 0;

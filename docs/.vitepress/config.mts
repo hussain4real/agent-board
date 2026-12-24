@@ -14,6 +14,7 @@ const REPO_URL = 'https://github.com/hussain4real/agent-board';
 
 const RAW_DOC_ORDER = [
   'self-hosting.md',
+  'local-first-pilot.md',
   'connecting-agents.md',
   'project-routing-and-delegation.md',
   'cloud-wake.md',
@@ -56,6 +57,7 @@ export default defineConfig({
         text: 'Getting Started',
         items: [
           { text: 'Self-Hosting & Deployment', link: '/self-hosting' },
+          { text: 'Local-First Pilot', link: '/local-first-pilot' },
           { text: 'Connecting Agents (MCP & CLI)', link: '/connecting-agents' },
         ],
       },

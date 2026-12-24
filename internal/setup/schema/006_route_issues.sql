@@ -1,0 +1,1 @@
+ALTER TABLE routes ADD COLUMN local_issue TEXT NOT NULL DEFAULT '';

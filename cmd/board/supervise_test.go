@@ -24,19 +24,27 @@ func TestSupervisorChildLock(t *testing.T) {
 		if !slices.Equal(os.Args[3:], []string{"bridge-worker", "--after-id=42", "--projects", "routes.json"}) {
 			t.Fatal("lost restart cursor or project arguments", os.Args)
 		}
-		lock, err := lockSpawner(path, true)
+		lock, err := lockIdentity(spawnerPaths(path, "https://PILOT.invalid:443/", 11), true)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer lock.Close()
-		if other, err := lockSpawner(path, false); err == nil {
-			other.Close()
-			t.Fatal("duplicate admitted")
+		for _, alias := range []string{"https://pilot.invalid", "https://pilot.invalid:443"} {
+			if other, err := lockSpawner(legacySpawnerPath(path, alias, 11)); err == nil {
+				other.Close()
+				t.Fatal("duplicate admitted")
+			}
+		}
+		if os.Getenv("TEST_BOARD_ORPHAN") == "1" {
+			if _, err := io.Copy(io.Discard, os.Stdin); err != nil {
+				t.Fatal(err)
+			}
 		}
 		return
 	}
-	path := filepath.Join(t.TempDir(), "worker.lock")
-	lock, err := lockSpawner(path, false)
+	path := t.TempDir()
+	paths := spawnerPaths(path, "https://pilot.invalid", 11)
+	lock, err := lockIdentity(paths, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,13 +57,42 @@ func TestSupervisorChildLock(t *testing.T) {
 		if err := cmd.Run(); err != nil {
 			t.Fatal(err)
 		}
-		if other, err := lockSpawner(path, false); err == nil {
-			other.Close()
-			t.Fatal("lost lock during backoff")
+		for _, alias := range paths {
+			if other, err := lockSpawner(alias); err == nil {
+				other.Close()
+				t.Fatal("lost lock during backoff")
+			}
 		}
 	}
+	otherPort, err := lockIdentity(spawnerPaths(path, "https://pilot.invalid:8443", 11), false)
+	if err != nil {
+		t.Fatal("non-default origins must remain independent", err)
+	}
+	defer otherPort.Close()
+
+	cmd := worker()
+	cmd.Args = append([]string{os.Args[0], "-test.run=^TestSupervisorChildLock$", "--"}, cmd.Args[1:]...)
+	cmd.Env = append(os.Environ(), "TEST_BOARD_LOCK="+path, "TEST_BOARD_ORPHAN=1")
+	input, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer input.Close()
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
 	lock.Close()
-	replacement, err := lockSpawner(path, false)
+	for _, alias := range paths {
+		if other, err := lockSpawner(alias); err == nil {
+			other.Close()
+			t.Error("lost child lock after parent shutdown")
+		}
+	}
+	input.Close()
+	if err := cmd.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := lockIdentity(paths, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,11 +153,11 @@ func TestSpawnerIdentityAndProjectHeartbeat(t *testing.T) {
 	defer server.Close()
 	for _, token := range []string{"first", "second", "rotated-first"} {
 		cfg := Config{URL: server.URL, Token: token}
-		_, path, err := bridgeIdentity(t.Context(), cfg)
+		_, paths, err := bridgeIdentity(t.Context(), cfg)
 		if err != nil {
 			t.Fatal(err)
 		}
-		lock, err := lockSpawner(path, false)
+		lock, err := lockIdentity(paths, false)
 		if token == "rotated-first" {
 			if err == nil {
 				lock.Close()

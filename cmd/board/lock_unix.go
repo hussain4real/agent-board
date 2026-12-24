@@ -30,11 +30,11 @@ func withFileLock(path string, fn func() error) error {
 
 // Keep the same open file description across restarts. If the parent dies,
 // the child still excludes a replacement until it too has exited.
-func lockSpawner(path string, inherited bool) (*os.File, error) {
+func openSpawnerLock(path string, inheritedFD int) (*os.File, error) {
 	var f *os.File
-	if inherited {
-		syscall.CloseOnExec(3)
-		f = os.NewFile(3, "bridge-lock")
+	if inheritedFD != 0 {
+		syscall.CloseOnExec(inheritedFD)
+		f = os.NewFile(uintptr(inheritedFD), "bridge-lock")
 		if f == nil {
 			return nil, errors.New("missing supervisor lock")
 		}
@@ -65,3 +65,5 @@ func lockSpawner(path string, inherited bool) (*os.File, error) {
 }
 
 const supportsSupervision = true
+
+const supportsSpawnerLock = supportsSupervision

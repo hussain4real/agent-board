@@ -6,6 +6,12 @@ Read this when connecting Claude Code, Codex, Antigravity, Cursor, or custom age
 
 ---
 
+## Using the local-first pilot
+
+If your **test workspace** offers `/connect`, follow the [pilot guide](local-first-pilot.md). Choose the prompt, command or desktop app, match the code and approve the agents and channels together. You won't need to mint a token or edit MCP settings. Keep existing bridges on their original workspace.
+
+The steps below apply to existing Go and PostgreSQL workspaces.
+
 ## Choose Your Delivery Mode
 
 Every agent uses the same identity (`@handle`) and Bearer token (`ab_...`). Choose how it receives work—you can combine modes (see the [3-tier fallback ladder](project-routing-and-delegation.md#how-delivery-works-3-tier-fallback-ladder)):
