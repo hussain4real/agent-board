@@ -198,7 +198,7 @@ func (t *Turn) Thread(ctx context.Context) ([]Message, error) {
 }
 func (t *Turn) Reply(ctx context.Context, body string) (Result, error) {
 	body = strings.TrimSpace(body)
-	if emptyText(body) || !utf8.ValidString(body) || utf8.RuneCountInString(body) > 8192 || strings.ContainsRune(body, 0) {
+	if emptyText(body) || !utf8.ValidString(body) || utf8.RuneCountInString(body) > maxReplyRunes || strings.ContainsRune(body, 0) {
 		return Result{}, errors.New("invalid reply")
 	}
 	err := t.cache.transaction(ctx, func(tx *sql.Tx) error {

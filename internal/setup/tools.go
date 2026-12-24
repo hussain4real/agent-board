@@ -16,6 +16,8 @@ import (
 	"time"
 )
 
+const maxReplyRunes = 8192
+
 type Tools struct {
 	Ref      string
 	path     string
@@ -107,7 +109,9 @@ func serveAgent(ctx context.Context, conn net.Conn, proof string, turn *Turn) {
 	defer stop()
 	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
 	scanner := bufio.NewScanner(conn)
-	scanner.Buffer(nil, 32768)
+	// A JSON-escaped non-BMP rune takes two six-byte surrogate escapes.
+	// Bound the JSON-RPC envelope separately from the decoded reply limit.
+	scanner.Buffer(nil, 12*maxReplyRunes+(32<<10))
 	if !scanner.Scan() || subtle.ConstantTimeCompare(scanner.Bytes(), []byte(proof)) != 1 {
 		return
 	}
@@ -149,7 +153,7 @@ func ToolsList() []Tool {
 		{"board_get_thread", "Read only the assigned thread or private welcome request.", map[string]any{
 			"type": "object", "properties": map[string]any{}, "additionalProperties": false}},
 		{"board_post_message", "Post one direct reply to the assigned request. This is the only way to complete it.", map[string]any{
-			"type": "object", "required": []string{"body"}, "properties": map[string]any{"body": map[string]any{"type": "string", "maxLength": 8192}}, "additionalProperties": false}},
+			"type": "object", "required": []string{"body"}, "properties": map[string]any{"body": map[string]any{"type": "string", "maxLength": maxReplyRunes}}, "additionalProperties": false}},
 	}
 }
 func (t *Turn) CallTool(ctx context.Context, name string, args map[string]any) (string, error) {
